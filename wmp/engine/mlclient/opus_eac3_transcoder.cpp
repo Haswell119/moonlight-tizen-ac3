@@ -218,17 +218,19 @@ bool OpusDolbyTranscoder::Initialize(
 }
 
 
-bool OpusDolbyTranscoder::PublishUpmixFailure(int code) {
+bool OpusDolbyTranscoder::PublishUpmixFailure(int code, int stage, int avError) {
   int expected = 0;
   if (!m_UpmixFailureCode.compare_exchange_strong(expected, code,
         std::memory_order_relaxed, std::memory_order_relaxed)) return false;
+  m_UpmixFailureStage.store(stage, std::memory_order_relaxed);
+  m_UpmixFailureAvError.store(avError, std::memory_order_relaxed);
   m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
   m_UpmixFailed.store(true, std::memory_order_release);
   return true;
 }
 
-void OpusDolbyTranscoder::MarkUpmixFailed(int code) {
-  if (!PublishUpmixFailure(code)) return;
+void OpusDolbyTranscoder::MarkUpmixFailed(int code, int stage, int avError) {
+  if (!PublishUpmixFailure(code, stage, avError)) return;
   m_UpmixEnabled.store(false, std::memory_order_release);
   m_UpmixFilter.Cleanup();
   m_UpmixStagedSamples = 0;
@@ -241,7 +243,7 @@ bool OpusDolbyTranscoder::PrepareUpmixStaging() {
   m_UpmixStagingFrame = av_frame_alloc();
   m_BypassStagingFrame = av_frame_alloc();
   if (!m_UpmixStagingFrame || !m_BypassStagingFrame) {
-    MarkUpmixFailed(1);
+    MarkUpmixFailed(1, SurroundUpmixStages::TranscoderStagingAllocate, 0);
     av_frame_free(&m_UpmixStagingFrame);
     av_frame_free(&m_BypassStagingFrame);
     return false;
@@ -253,7 +255,7 @@ bool OpusDolbyTranscoder::PrepareUpmixStaging() {
     frame->nb_samples = 6336;
     if (av_channel_layout_from_mask(&frame->ch_layout, m_ChannelLayout) < 0 ||
         av_frame_get_buffer(frame, 0) < 0) {
-      MarkUpmixFailed(1);
+      MarkUpmixFailed(1, SurroundUpmixStages::TranscoderStagingAllocate, 0);
       av_frame_free(&m_UpmixStagingFrame);
       av_frame_free(&m_BypassStagingFrame);
       return false;
@@ -496,13 +498,23 @@ bool OpusDolbyTranscoder::Transcode(
   std::vector<std::vector<uint8_t>>& encodedPackets,
   bool collectStats
 ) {
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
+  int exceptionStage = SurroundUpmixStages::TranscoderPacketInput;
+  struct PacketGuard {
+    AVPacket* packet;
+    ~PacketGuard() { if (packet) av_packet_free(&packet); }
+  };
+  struct DecodedFrameGuard {
+    AVFrame* frame;
+    ~DecodedFrameGuard() { if (frame) av_frame_unref(frame); }
+  } decodedFrameGuard{m_DecodedFrame};
+  try {
 #ifdef MOONLIGHT_UPMIX_TESTING
   m_TestLastTranscodeFailureStage = 0;
   m_TestLastFailureFifoSize = -1;
   m_TestLastFailureFifoSpace = -1;
   m_TestLastBypassStagedSamples = -1;
 #endif
-  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   encodedPackets.clear();
   const auto processingStart = collectStats
     ? std::chrono::steady_clock::now()
@@ -513,15 +525,14 @@ bool OpusDolbyTranscoder::Transcode(
     return false;
   }
 
-  AVPacket* inputPacket = av_packet_alloc();
-  if (inputPacket == nullptr || av_new_packet(inputPacket, size) < 0) {
-    av_packet_free(&inputPacket);
-    return false;
-  }
-  std::memcpy(inputPacket->data, data, static_cast<size_t>(size));
+  exceptionStage = SurroundUpmixStages::TranscoderPacketInput;
+  PacketGuard inputPacket{av_packet_alloc()};
+  if (inputPacket.packet == nullptr ||
+      av_new_packet(inputPacket.packet, size) < 0) return false;
+  std::memcpy(inputPacket.packet->data, data, static_cast<size_t>(size));
 
-  const int sendResult = avcodec_send_packet(m_DecoderContext, inputPacket);
-  av_packet_free(&inputPacket);
+  exceptionStage = SurroundUpmixStages::TranscoderDecoderSend;
+  const int sendResult = avcodec_send_packet(m_DecoderContext, inputPacket.packet);
   if (sendResult < 0) {
     return false;
   }
@@ -550,7 +561,7 @@ bool OpusDolbyTranscoder::Transcode(
     if (EnsureBypassShadow()) {
       useBypassStaging = true;
     } else {
-      MarkUpmixFailed(2); // Preserve the original SwrContext and bypass directly.
+      MarkUpmixFailed(2, SurroundUpmixStages::TranscoderBypassShadow, 0); // Preserve the original SwrContext and bypass directly.
       swr_free(&m_BypassResampler);
       m_BypassShadowPrepared = false;
       if (!CommitBypassStaging()) return false;
@@ -562,10 +573,12 @@ bool OpusDolbyTranscoder::Transcode(
   }
 
   while (true) {
+    exceptionStage = SurroundUpmixStages::TranscoderDecoderReceive;
     const int receiveResult = avcodec_receive_frame(m_DecoderContext, m_DecodedFrame);
     if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
       break;
     }
+    exceptionStage = SurroundUpmixStages::TranscoderDecodedFrameValidation;
     if (receiveResult < 0 ||
         m_DecodedFrame->format != AV_SAMPLE_FMT_FLTP ||
         m_DecodedFrame->ch_layout.nb_channels != m_Channels ||
@@ -579,6 +592,7 @@ bool OpusDolbyTranscoder::Transcode(
     // is back-surround ordered; swresample remaps it when side-surround is selected.
     const uint64_t inputLayout = m_Channels == 8 ? AV_CH_LAYOUT_7POINT1 :
       (m_Channels == 6 ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_STEREO);
+    exceptionStage = SurroundUpmixStages::TranscoderDecodedLayout;
     av_channel_layout_uninit(&m_DecodedFrame->ch_layout);
     if (av_channel_layout_from_mask(&m_DecodedFrame->ch_layout, inputLayout) < 0) {
       av_frame_unref(m_DecodedFrame);
@@ -586,16 +600,17 @@ bool OpusDolbyTranscoder::Transcode(
     }
 
     if (useBypassStaging) {
+      exceptionStage = SurroundUpmixStages::TranscoderBypassAppend;
       if (!AppendBypassFrame(m_DecodedFrame)) {
         const bool stagingOverflow = m_BypassStagingOverflow;
         if (stagingOverflow) {
           // The fixed staging bound was exceeded. Keep the healthy shadow
           // resampler, commit the retained prefix, then bypass this frame.
-          MarkUpmixFailed(4);
+          MarkUpmixFailed(4, SurroundUpmixStages::TranscoderBypassAppend, 0);
         } else {
           // A shadow-resampler failure must not abort the stream. Its context
           // is discarded; the original resampler has remained untouched.
-          MarkUpmixFailed(2);
+          MarkUpmixFailed(2, SurroundUpmixStages::TranscoderBypassAppend, 0);
           swr_free(&m_BypassResampler);
           m_BypassShadowPrepared = false;
         }
@@ -618,7 +633,7 @@ bool OpusDolbyTranscoder::Transcode(
 
     if (filterRequested && !packetFailed) {
       if (!CanUpmixFrame(packetFrames, packetSamples, m_DecodedFrame->nb_samples)) {
-        MarkUpmixFailed(3); // More than one AVFrame or more than 5760 samples.
+        MarkUpmixFailed(3, SurroundUpmixStages::TranscoderUpmixPacketLimit, 0); // More than one AVFrame or more than 5760 samples.
         packetFailed = true;
         filterRequested = false;
       } else {
@@ -626,32 +641,40 @@ bool OpusDolbyTranscoder::Transcode(
         packetSamples += m_DecodedFrame->nb_samples;
         m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
         bool filtered = false;
+        exceptionStage = SurroundUpmixStages::TranscoderUpmixProcess;
         try {
+#ifdef MOONLIGHT_UPMIX_TESTING
+          if (SurroundUpmixFilter::ShouldInjectTestFailure(
+                SurroundUpmixFilter::TestFailTranscodeExceptionAfterBypassShadow))
+            throw std::bad_alloc();
+#endif
           filtered = m_UpmixFilter.Process(m_DecodedFrame,
             [&](AVFrame* upmixed, int validSamples) {
               return AppendUpmixFrame(upmixed, validSamples);
             });
         } catch (...) {
-          MarkUpmixFailed(8);
+          MarkUpmixFailed(8, SurroundUpmixStages::TranscoderExceptionBypass, 0);
         }
         if (!filtered) {
-          MarkUpmixFailed(6);
+          if (!m_UpmixFailed.load(std::memory_order_acquire))
+            MarkUpmixFailed(6, m_UpmixFilter.GetFailureStage() != 0 ? m_UpmixFilter.GetFailureStage() : SurroundUpmixStages::TranscoderUpmixProcess, m_UpmixFilter.GetFailureAvError());
           packetFailed = true;
           filterRequested = false;
         }
       }
     } else if (flushRequested && !flushAttempted) {
       flushAttempted = true;
+      exceptionStage = SurroundUpmixStages::TranscoderUpmixFlush;
       bool flushed = false;
       try {
         flushed = m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
           return AppendUpmixFrame(upmixed, validSamples);
         });
       } catch (...) {
-        MarkUpmixFailed(8);
+        MarkUpmixFailed(8, SurroundUpmixStages::TranscoderExceptionBypass, 0);
       }
       if (!flushed) {
-        MarkUpmixFailed(7);
+        MarkUpmixFailed(7, m_UpmixFilter.GetFailureStage() != 0 ? m_UpmixFilter.GetFailureStage() : SurroundUpmixStages::TranscoderUpmixFlush, m_UpmixFilter.GetFailureAvError());
         packetFailed = true;
         flushRequested = false;
       }
@@ -666,6 +689,7 @@ bool OpusDolbyTranscoder::Transcode(
 
   if (useBypassStaging) {
     if ((filterRequested || (flushRequested && flushAttempted)) && !packetFailed) {
+      exceptionStage = SurroundUpmixStages::TranscoderUpmixCommit;
       const int upmixSamples = m_UpmixStagedSamples;
       const int upmixWritten = CommitStagedFrame(m_UpmixStagingFrame, upmixSamples);
       if (upmixWritten > 0 && !ConsumeBypassStaging(upmixWritten))
@@ -674,7 +698,7 @@ bool OpusDolbyTranscoder::Transcode(
         // A short/failed FIFO write is not a confirmed upmix transaction.
         // Retire only the prefix that really reached FIFO; preserve the rest
         // as original-channel bypass before latching FAILED.
-        MarkUpmixFailed(9);
+        MarkUpmixFailed(9, SurroundUpmixStages::TranscoderUpmixCommit, 0);
         if (!CommitBypassStaging()) return false;
       } else if (flushRequested && flushAttempted) {
         // Flush drains the filter's retained samples. Any unmatched tail is
@@ -693,6 +717,7 @@ bool OpusDolbyTranscoder::Transcode(
   }
 
   while (av_audio_fifo_size(m_AudioFifo) >= m_EncoderContext->frame_size) {
+    exceptionStage = SurroundUpmixStages::TranscoderEncoderLayout;
     av_frame_unref(m_EncodeFrame);
     m_EncodeFrame->format = m_EncoderContext->sample_fmt;
     m_EncodeFrame->sample_rate = m_EncoderContext->sample_rate;
@@ -701,6 +726,7 @@ bool OpusDolbyTranscoder::Transcode(
     }
     m_EncodeFrame->nb_samples = m_EncoderContext->frame_size;
     m_EncodeFrame->pts = m_NextEncoderPts;
+    exceptionStage = SurroundUpmixStages::TranscoderEncoderFrameBuffer;
     if (av_frame_get_buffer(m_EncodeFrame, 0) < 0 ||
         av_audio_fifo_read(
           m_AudioFifo,
@@ -709,12 +735,19 @@ bool OpusDolbyTranscoder::Transcode(
       return false;
     }
 
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (SurroundUpmixFilter::ShouldInjectTestFailure(
+          SurroundUpmixFilter::TestFailTranscodeExceptionAfterFifoRead))
+      throw std::bad_alloc();
+#endif
+    exceptionStage = SurroundUpmixStages::TranscoderEncoderSend;
     const int encodeResult = avcodec_send_frame(m_EncoderContext, m_EncodeFrame);
     if (encodeResult < 0) {
       return false;
     }
     m_NextEncoderPts += m_EncodeFrame->nb_samples;
 
+    exceptionStage = SurroundUpmixStages::TranscoderEncoderDrain;
     if (!DrainEncoder(encodedPackets)) {
       return false;
     }
@@ -728,6 +761,17 @@ bool OpusDolbyTranscoder::Transcode(
     m_ProcessedPackets.fetch_add(1, std::memory_order_relaxed);
   }
   return true;
+  } catch (const std::bad_alloc&) {
+    if (upmixEnabled || m_UpmixFilter.IsActive() || m_BypassStagedSamples > 0)
+      MarkUpmixFailed(8, exceptionStage != 0 ? exceptionStage : SurroundUpmixStages::TranscoderExceptionTerminal, 0);
+    encodedPackets.clear();
+    return false;
+  } catch (...) {
+    if (upmixEnabled || m_UpmixFilter.IsActive() || m_BypassStagedSamples > 0)
+      MarkUpmixFailed(8, exceptionStage != 0 ? exceptionStage : SurroundUpmixStages::TranscoderExceptionTerminal, 0);
+    encodedPackets.clear();
+    return false;
+  }
 }
 
 int OpusDolbyTranscoder::GetOutputFrameSamples() const {
@@ -750,6 +794,17 @@ int OpusDolbyTranscoder::GetUpmixFailureCode() const {
 
 uint32_t OpusDolbyTranscoder::GetUpmixFailureCount() const {
   return m_UpmixFailureCount.load(std::memory_order_acquire);
+}
+
+void OpusDolbyTranscoder::GetUpmixFailureDiagnostic(
+    int* failureCode, int* failureStage, int* failureAvError) const {
+  const bool failed = m_UpmixFailed.load(std::memory_order_acquire);
+  if (failureCode) *failureCode = failed
+    ? m_UpmixFailureCode.load(std::memory_order_relaxed) : 0;
+  if (failureStage) *failureStage = failed
+    ? m_UpmixFailureStage.load(std::memory_order_relaxed) : 0;
+  if (failureAvError) *failureAvError = failed
+    ? m_UpmixFailureAvError.load(std::memory_order_relaxed) : 0;
 }
 
 
@@ -792,6 +847,8 @@ void OpusDolbyTranscoder::Cleanup() {
   m_NextEncoderPts = 0;
   m_UpmixEnabled.store(false, std::memory_order_relaxed);
   m_UpmixFailureCode.store(0, std::memory_order_relaxed);
+  m_UpmixFailureStage.store(0, std::memory_order_relaxed);
+  m_UpmixFailureAvError.store(0, std::memory_order_relaxed);
   m_UpmixFailureCount.store(0, std::memory_order_relaxed);
   m_UpmixFailed.store(false, std::memory_order_release);
   m_BypassShadowPrepared = false;
@@ -907,6 +964,16 @@ extern "C" int opus_eac3_transcoder_get_upmix_failure(
         return -1;
     *failureCode = s_nativeTranscoder->GetUpmixFailureCode();
     *failureCount = s_nativeTranscoder->GetUpmixFailureCount();
+    return 0;
+}
+
+extern "C" int opus_eac3_transcoder_get_upmix_failure_diagnostic(
+    int* failureCode, int* failureStage, int* failureAvError)
+{
+    if (s_nativeTranscoder == nullptr || failureCode == nullptr ||
+        failureStage == nullptr || failureAvError == nullptr) return -1;
+    s_nativeTranscoder->GetUpmixFailureDiagnostic(
+      failureCode, failureStage, failureAvError);
     return 0;
 }
 

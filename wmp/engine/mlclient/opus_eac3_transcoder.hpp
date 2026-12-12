@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <vector>
 #include "surround_upmix.hpp"
+#include "surround_upmix_stages.h"
 
 struct AVCodecContext;
 struct AVFrame;
@@ -39,6 +40,8 @@ public:
   int GetOutputFrameSamples() const;
   int GetUpmixFailureCode() const;
   uint32_t GetUpmixFailureCount() const;
+  void GetUpmixFailureDiagnostic(int* failureCode, int* failureStage,
+                                 int* failureAvError) const;
 #ifdef MOONLIGHT_UPMIX_TESTING
   static void ResetTestEnsureBypassShadowCalls() {
     s_TestEnsureBypassShadowCalls.store(0, std::memory_order_relaxed);
@@ -71,8 +74,8 @@ public:
 
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
-  bool PublishUpmixFailure(int code);
-  void MarkUpmixFailed(int code);
+  bool PublishUpmixFailure(int code, int stage, int avError);
+  void MarkUpmixFailed(int code, int stage, int avError);
   bool PrepareUpmixStaging();
   bool EnsureBypassShadow();
   bool CanUpmixFrame(int currentFrames, int currentSamples, int nextSamples) const;
@@ -113,6 +116,10 @@ private:
   int m_MaxPacketSamples = 0;
   std::atomic<bool> m_UpmixFailed{false};
   std::atomic<int> m_UpmixFailureCode{0};
+  // Published before m_UpmixFailed with release; readers acquire that flag.
+  // Keep the diagnostic as two 32-bit atomics for the ARM32 target.
+  std::atomic<int> m_UpmixFailureStage{0};
+  std::atomic<int> m_UpmixFailureAvError{0};
   std::atomic<uint32_t> m_UpmixFailureCount{0};
   uint64_t m_ChannelLayout = 0;
   int m_Channels = 0;
@@ -137,6 +144,8 @@ int opus_eac3_transcoder_process(const uint8_t* data, int size, int collect_stat
     int packet_capacity, int* packet_count);
 int opus_eac3_transcoder_frame_samples(void);
 int opus_eac3_transcoder_get_upmix_failure(int* failure_code, uint32_t* failure_count);
+int opus_eac3_transcoder_get_upmix_failure_diagnostic(
+    int* failure_code, int* failure_stage, int* failure_av_error);
 uint32_t opus_eac3_transcoder_average_latency_us(void);
 void opus_eac3_transcoder_cleanup(void);
 #ifdef __cplusplus

@@ -53,7 +53,9 @@ public:
     TestFailException = 7,
     TestFailStagingBuffer = 8,
     TestFailFlushAfterOutput = 9,
-    TestFailBypassShadow = 10
+    TestFailBypassShadow = 10,
+    TestFailTranscodeExceptionAfterBypassShadow = 11,
+    TestFailTranscodeExceptionAfterFifoRead = 12
   };
   static void SetTestFailurePoint(int point, int after = 0) {
     s_TestFailAfter.store(after, std::memory_order_relaxed);

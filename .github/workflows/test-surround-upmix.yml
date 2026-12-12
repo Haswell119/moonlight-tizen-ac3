@@ -56,6 +56,22 @@ jobs:
       - name: Test terminal upmix UI state
         run: node tests/surround_upmix_ui_test.js
 
+  test-wmp-audio-passthrough:
+    name: Test WMP audio passthrough harness linkage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile and run the isolated audio passthrough test
+        run: |
+          set -euo pipefail
+          cc -std=c99 -Wall -Wextra -Werror -pthread -Imoonlight-common-c/src -Iwmp/engine/mlclient -Iwmp/service/src -Iopus/include wmp/tests/wmp_audio_passthrough_test.c -o /tmp/wmp-audio-passthrough-test
+          /tmp/wmp-audio-passthrough-test
+
   characterize-surround-upmix:
     name: Build FFmpeg and run surround upmix characterization
     runs-on: ubuntu-24.04

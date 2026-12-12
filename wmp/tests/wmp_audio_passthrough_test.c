@@ -70,6 +70,15 @@ int opus_eac3_transcoder_frame_samples(void) { return 1536; }
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 2300; }
 void opus_eac3_transcoder_cleanup(void) { ++g_transcoder_cleanup_calls; }
 
+/* audio_opus.c queries these 2b status APIs, but this routing harness does not
+ * exercise failure notification. Model a successful query with no failure. */
+int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
+{
+    if (failure_code) *failure_code = 0;
+    if (failure_count) *failure_count = 0;
+    return 0;
+}
+
 int dolby_pcm_decoder_init_opus(const void *configuration, int channels)
 {
     assert(configuration != NULL);
@@ -104,6 +113,13 @@ int dolby_pcm_decoder_set_upmix_enabled(int enabled)
 }
 uint32_t dolby_pcm_decoder_average_latency_us(void) { return 1700; }
 void dolby_pcm_decoder_cleanup(void) {}
+
+int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
+{
+    if (failure_code) *failure_code = 0;
+    if (failure_count) *failure_count = 0;
+    return 0;
+}
 
 
 int esplus_opus_fallback_ready(void) { return g_fallback_ready; }

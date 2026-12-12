@@ -278,7 +278,6 @@ static void *video_transport_consumer(void *unused)
         uint64_t backpressure_start_ms = 0;
         int backpressure_timeout = 0;
         int transition_aborted = 0;
-        int transport_aborted = 0;
         int fatal = 0;
         uint64_t pacing_generation = 0;
         int pacing_active = 0;
@@ -447,8 +446,6 @@ static void *video_transport_consumer(void *unused)
              * case the current call is allowed to return, but a BACKPRESSURE
              * result is not retried once the transition is observed. */
             if (video_transport_should_abort_submit(&transition_aborted)) {
-                if (!transition_aborted)
-                    transport_aborted = 1;
                 break;
             }
 
@@ -478,8 +475,6 @@ static void *video_transport_consumer(void *unused)
                  * is already visible. The next loop check covers transitions
                  * racing with this check, with at most the 2 ms sleep window. */
                 if (video_transport_should_abort_submit(&transition_aborted)) {
-                    if (!transition_aborted)
-                        transport_aborted = 1;
                     break;
                 }
                 (void)nanosleep(&delay, NULL);

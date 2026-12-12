@@ -23,6 +23,15 @@ public:
   bool Initialize(const void* opusConfiguration, int outputChannels,
     bool useBackSurround, bool eac3);
   void SetUpmixEnabled(bool enabled);
+#ifdef MOONLIGHT_UPMIX_TESTING
+  int GetTestLastTranscodeFailureStage() const { return m_TestLastTranscodeFailureStage; }
+  void GetTestLastFailureDetails(int* fifoSize, int* fifoSpace,
+                                 int* bypassSamples) const {
+    if (fifoSize) *fifoSize = m_TestLastFailureFifoSize;
+    if (fifoSpace) *fifoSpace = m_TestLastFailureFifoSpace;
+    if (bypassSamples) *bypassSamples = m_TestLastBypassStagedSamples;
+  }
+#endif
   bool Transcode(const uint8_t* data, int size,
     std::vector<std::vector<uint8_t>>& encodedPackets, bool collectStats);
   void Cleanup();
@@ -70,7 +79,9 @@ private:
   bool AppendBypassFrame(const AVFrame* frame);
   bool AppendUpmixFrame(AVFrame* frame, int validSamples);
   bool AppendNormalBypassFrame(AVFrame* frame);
-  bool CommitStagedFrame(AVFrame* frame, int samples);
+  int CommitStagedFrame(AVFrame* frame, int samples);
+  bool ConsumeBypassStaging(int samples);
+  bool CommitBypassStaging();
 
   SurroundUpmixFilter m_UpmixFilter;
   std::atomic<bool> m_UpmixEnabled{false};
@@ -108,6 +119,12 @@ private:
   int64_t m_NextEncoderPts = 0;
   std::atomic<uint64_t> m_ProcessingTimeNs{0};
   std::atomic<uint64_t> m_ProcessedPackets{0};
+#ifdef MOONLIGHT_UPMIX_TESTING
+  int m_TestLastTranscodeFailureStage = 0;
+  int m_TestLastFailureFifoSize = -1;
+  int m_TestLastFailureFifoSpace = -1;
+  int m_TestLastBypassStagedSamples = -1;
+#endif
 };
 
 

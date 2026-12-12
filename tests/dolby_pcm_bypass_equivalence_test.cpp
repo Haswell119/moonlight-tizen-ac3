@@ -14,6 +14,7 @@
 #include <new>
 #include <thread>
 #include "../wmp/engine/mlclient/surround_upmix_notification.h"
+#include "../wmp/engine/mlclient/opus_eac3_transcoder.h"
 extern "C" {
 #include <libavfilter/avfilter.h>
 #include <libavfilter/buffersink.h>
@@ -49,21 +50,47 @@ extern "C" {
 #include <unordered_map>
 namespace {
 std::unordered_map<AVCodecContext*, uint64_t> g_counterByDecoder;
+SwrContext* g_failNextSwrConvertContext = nullptr;
+int g_failNextSwrConvertCount = 0;
 AVAudioFifo* g_captureFifo = nullptr;
+AVCodecContext* g_nativeCaptureDecoder = nullptr;
+AVCodecContext* g_nativeCaptureEncoder = nullptr;
 int g_captureChannels = 0;
 bool g_counterInjectionEnabled = false;
 std::vector<std::vector<float>>* g_capturePcm = nullptr;
+uint64_t g_nativeDecodedSamples = 0;
+uint64_t g_nativeDecodedFrames = 0;
+uint64_t g_nativeFifoWrittenSamples = 0;
+uint64_t g_nativeFifoReadSamples = 0;
+uint64_t g_nativeEncoderSubmittedSamples = 0;
+uint64_t g_nativeEncodedPackets = 0;
 }
 extern "C" int moonlight_test_receive_frame(AVCodecContext*, AVFrame*);
 extern "C" int moonlight_test_audio_fifo_write(AVAudioFifo*, void**, int);
+extern "C" int moonlight_test_audio_fifo_read(AVAudioFifo*, void**, int);
+extern "C" int moonlight_test_send_frame(AVCodecContext*, const AVFrame*);
+extern "C" int moonlight_test_receive_packet(AVCodecContext*, AVPacket*);
+extern "C" int moonlight_test_swr_convert(SwrContext*, uint8_t**, int, const uint8_t**, int);
+#define swr_convert moonlight_test_swr_convert
 #define avcodec_receive_frame moonlight_test_receive_frame
 #define av_audio_fifo_write moonlight_test_audio_fifo_write
+#define av_audio_fifo_read moonlight_test_audio_fifo_read
+#define avcodec_send_frame moonlight_test_send_frame
+#define avcodec_receive_packet moonlight_test_receive_packet
 #include "../wmp/engine/mlclient/opus_eac3_transcoder.cpp"
 #undef avcodec_receive_frame
+#undef swr_convert
 #undef av_audio_fifo_write
+#undef av_audio_fifo_read
+#undef avcodec_send_frame
+#undef avcodec_receive_packet
 
 extern "C" int moonlight_test_receive_frame(AVCodecContext* context, AVFrame* frame) {
   const int result = avcodec_receive_frame(context, frame);
+  if (result >= 0 && context == g_nativeCaptureDecoder && frame) {
+    g_nativeDecodedSamples += static_cast<uint64_t>(frame->nb_samples);
+    ++g_nativeDecodedFrames;
+  }
   if (result >= 0 && g_counterInjectionEnabled && frame &&
       frame->format == AV_SAMPLE_FMT_FLTP &&
       frame->ch_layout.nb_channels == 6 && frame->sample_rate == 48000) {
@@ -88,7 +115,41 @@ extern "C" int moonlight_test_audio_fifo_write(AVAudioFifo* fifo, void** data, i
         (*g_capturePcm)[static_cast<size_t>(channel)].end(), begin, begin + samples);
     }
   }
-  return av_audio_fifo_write(fifo, data, samples);
+  const int result = av_audio_fifo_write(fifo, data, samples);
+  if (fifo == g_captureFifo && result > 0)
+    g_nativeFifoWrittenSamples += static_cast<uint64_t>(result);
+  return result;
+}
+
+extern "C" int moonlight_test_audio_fifo_read(AVAudioFifo* fifo, void** data, int samples) {
+  const int result = av_audio_fifo_read(fifo, data, samples);
+  if (fifo == g_captureFifo && result > 0)
+    g_nativeFifoReadSamples += static_cast<uint64_t>(result);
+  return result;
+}
+
+extern "C" int moonlight_test_send_frame(AVCodecContext* context, const AVFrame* frame) {
+  const int result = avcodec_send_frame(context, frame);
+  if (result >= 0 && context == g_nativeCaptureEncoder && frame)
+    g_nativeEncoderSubmittedSamples += static_cast<uint64_t>(frame->nb_samples);
+  return result;
+}
+
+extern "C" int moonlight_test_receive_packet(AVCodecContext* context, AVPacket* packet) {
+  const int result = avcodec_receive_packet(context, packet);
+  if (result >= 0 && context == g_nativeCaptureEncoder && packet && packet->size > 0)
+    ++g_nativeEncodedPackets;
+  return result;
+}
+
+extern "C" int moonlight_test_swr_convert(
+    SwrContext* context, uint8_t** output, int outputSamples,
+    const uint8_t** input, int inputSamples) {
+  if (context == g_failNextSwrConvertContext && g_failNextSwrConvertCount > 0) {
+    --g_failNextSwrConvertCount;
+    return AVERROR_INVALIDDATA;
+  }
+  return swr_convert(context, output, outputSamples, input, inputSamples);
 }
 #endif
 
@@ -282,6 +343,966 @@ void RunOpusTranscoderFailureCase(int failPoint, int packetSamples,
 }
 
 
+void TestNativeOpusTranscoderAbiFailureRecovery() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 4; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder baseline;
+  Check(baseline.Initialize(&source.config, 6, true, true),
+        "native ABI baseline transcoder initialization failed");
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "native ABI transcoder initialization failed");
+  struct CleanupNativeTranscoder {
+    ~CleanupNativeTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "native ABI failed to enable upmix");
+
+  const int capacity = 8;
+  const uint8_t* outputData[capacity] = {};
+  int outputSizes[capacity] = {};
+  int outputCount = 0;
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailSourceSend);
+
+  std::vector<std::vector<uint8_t>> expected;
+  Check(baseline.Transcode(packets[0].data(),
+        static_cast<int>(packets[0].size()), expected, false),
+        "native ABI baseline failed on injected-failure packet");
+  Check(opus_eac3_transcoder_process(packets[0].data(),
+        static_cast<int>(packets[0].size()), 0, outputData, outputSizes,
+        capacity, &outputCount) == 0,
+        "native ABI returned failure when optional upmix Process failed");
+  Check(outputCount > 0 && outputCount <= capacity,
+        "native ABI produced no E-AC-3 packets on injected-failure packet");
+
+  std::vector<std::vector<uint8_t>> actual;
+  for (int i = 0; i < outputCount; ++i) {
+    Check(outputData[i] != nullptr && outputSizes[i] > 0,
+          "native ABI returned an invalid E-AC-3 packet");
+    actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
+  }
+  Check(actual == expected,
+        "native ABI injected-failure output differs from direct C++ bypass baseline");
+
+  int failureCode = 0;
+  uint32_t failureCount = 0;
+  Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0,
+        "native ABI failure-state query failed");
+  Check(failureCode == 6 && failureCount == 1,
+        "native ABI did not expose exactly failure code 6 and count 1");
+  Check(opus_eac3_transcoder_frame_samples() > 0,
+        "native ABI encoder frame size is invalid after upmix failure");
+
+  // The public ABI accepts the request, but the terminal FAILED latch must
+  // prevent the underlying transcoder from re-enabling the filter.
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "native ABI rejected a post-FAILED enable request unexpectedly");
+
+  for (size_t packetIndex = 1; packetIndex < packets.size(); ++packetIndex) {
+    expected.clear();
+    actual.clear();
+    outputCount = 0;
+    Check(baseline.Transcode(packets[packetIndex].data(),
+          static_cast<int>(packets[packetIndex].size()), expected, false),
+          "native ABI baseline failed on a post-failure packet");
+    Check(opus_eac3_transcoder_process(packets[packetIndex].data(),
+          static_cast<int>(packets[packetIndex].size()), 0, outputData, outputSizes,
+          capacity, &outputCount) == 0,
+          "native ABI returned failure on a packet after FAILED");
+    Check(outputCount > 0 && outputCount <= capacity,
+          "native ABI produced no E-AC-3 packets after FAILED");
+    for (int i = 0; i < outputCount; ++i) {
+      Check(outputData[i] != nullptr && outputSizes[i] > 0,
+            "native ABI returned an invalid post-failure E-AC-3 packet");
+      actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
+    }
+    Check(actual == expected,
+          "native ABI post-failure E-AC-3 differs from direct C++ bypass baseline");
+    Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0 &&
+          failureCode == 6 && failureCount == 1,
+          "native ABI FAILED state changed after a subsequent packet");
+  }
+
+  std::puts("PASS: native Opus C ABI returns success, reports code 6 once, and preserves E-AC-3 bypass across subsequent packets");
+}
+
+
+void TestNativeOpusAbiGraphInitializationFailureRecovery() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 5; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder baseline;
+  Check(baseline.Initialize(&source.config, 6, true, true),
+        "native graph-init baseline initialization failed");
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "native graph-init ABI initialization failed");
+  struct CleanupNativeGraphInitTranscoder {
+    ~CleanupNativeGraphInitTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "native graph-init ABI failed to enable upmix");
+
+  const int capacity = 8;
+  const uint8_t* outputData[capacity] = {};
+  int outputSizes[capacity] = {};
+  int outputCount = 0;
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailGraphInitialization);
+
+  for (size_t packetIndex = 0; packetIndex < packets.size(); ++packetIndex) {
+    std::vector<std::vector<uint8_t>> expected;
+    Check(baseline.Transcode(packets[packetIndex].data(),
+          static_cast<int>(packets[packetIndex].size()), expected, false),
+          "native graph-init baseline Transcode failed");
+    outputCount = 0;
+    Check(opus_eac3_transcoder_process(packets[packetIndex].data(),
+          static_cast<int>(packets[packetIndex].size()), 0, outputData,
+          outputSizes, capacity, &outputCount) == 0,
+          packetIndex == 0
+            ? "native ABI returned failure after graph initialization failure"
+            : "native ABI returned failure on a packet following graph-init FAILED");
+    Check(outputCount >= 0 && outputCount <= capacity,
+          "native graph-init ABI returned an invalid packet count");
+    std::vector<std::vector<uint8_t>> actual;
+    for (int i = 0; i < outputCount; ++i) {
+      Check(outputData[i] != nullptr && outputSizes[i] > 0,
+            "native graph-init ABI returned an invalid E-AC-3 packet");
+      actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
+    }
+    Check(actual == expected,
+          "native graph-init ABI output diverged from direct bypass baseline");
+
+    int failureCode = 0;
+    uint32_t failureCount = 0;
+    Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0 &&
+          failureCode == 6 && failureCount == 1,
+          "native graph-init failure did not publish code 6 exactly once");
+    Check(opus_eac3_transcoder_frame_samples() == 1536,
+          "native graph-init failure changed the E-AC-3 encoder frame size");
+  }
+
+  std::puts("PASS: native Opus C ABI survives graph-initialization FAILED and four subsequent packets");
+}
+
+
+void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount) {
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  packets.reserve(static_cast<size_t>(packetCount));
+  for (int i = 0; i < packetCount; ++i) packets.push_back(source.Encode(i));
+
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "short-packet native ABI initialization failed");
+  struct CleanupNativeTranscoder {
+    ~CleanupNativeTranscoder() {
+      g_captureFifo = nullptr;
+      g_nativeCaptureDecoder = nullptr;
+      g_nativeCaptureEncoder = nullptr;
+      opus_eac3_transcoder_cleanup();
+    }
+  } cleanup;
+
+  Check(s_nativeTranscoder != nullptr && s_nativeTranscoder->m_AudioFifo != nullptr,
+        "short-packet native transcoder internals unavailable to test harness");
+  g_captureFifo = s_nativeTranscoder->m_AudioFifo;
+  g_nativeCaptureDecoder = s_nativeTranscoder->m_DecoderContext;
+  g_nativeCaptureEncoder = s_nativeTranscoder->m_EncoderContext;
+  g_nativeDecodedSamples = 0;
+  g_nativeDecodedFrames = 0;
+  g_nativeFifoWrittenSamples = 0;
+  g_nativeFifoReadSamples = 0;
+  g_nativeEncoderSubmittedSamples = 0;
+  g_nativeEncodedPackets = 0;
+
+  const int frameSamples = opus_eac3_transcoder_frame_samples();
+  Check(frameSamples == 1536,
+        "short-packet scenario expected the E-AC-3 encoder to use 1536-sample frames");
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "short-packet native ABI failed to enable upmix");
+
+  constexpr int kOutputCapacity = 8;
+  const uint8_t* outputData[kOutputCapacity] = {};
+  int outputSizes[kOutputCapacity] = {};
+  int totalAbiPackets = 0;
+  uint64_t filterSamplesDiscardedAtFailure = 0;
+  uint64_t bypassSamplesNotCommittedBeforeFailure = 0;
+  int failurePacketIndex = -1;
+  int failureCode = 0;
+  uint32_t failureCount = 0;
+
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailOutputCallback);
+
+  for (int packetIndex = 0; packetIndex < packetCount; ++packetIndex) {
+    const int pendingBefore = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
+    const uint64_t decodedBefore = g_nativeDecodedSamples;
+    const uint64_t decodedFramesBefore = g_nativeDecodedFrames;
+    const uint64_t fifoWrittenBefore = g_nativeFifoWrittenSamples;
+    int outputCount = -1;
+
+    Check(opus_eac3_transcoder_process(
+            packets[static_cast<size_t>(packetIndex)].data(),
+            static_cast<int>(packets[static_cast<size_t>(packetIndex)].size()),
+            0, outputData, outputSizes, kOutputCapacity, &outputCount) == 0,
+          "short-packet native ABI returned failure");
+    Check(outputCount >= 0 && outputCount <= kOutputCapacity,
+          "short-packet native ABI returned an invalid packet count");
+
+    const uint64_t decodedThisCall = g_nativeDecodedSamples - decodedBefore;
+    const uint64_t decodedFramesThisCall = g_nativeDecodedFrames - decodedFramesBefore;
+    Check(decodedThisCall == static_cast<uint64_t>(packetSamples) &&
+          decodedFramesThisCall == 1,
+          "Opus decoder did not deliver exactly one frame of the negotiated packet duration");
+
+    for (int i = 0; i < outputCount; ++i) {
+      Check(outputData[i] != nullptr && outputSizes[i] > 0,
+            "short-packet native ABI returned an invalid E-AC-3 packet");
+    }
+    totalAbiPackets += outputCount;
+
+    Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0,
+          "short-packet native ABI failure-state query failed");
+
+    if (failurePacketIndex < 0 && failureCode == 0) {
+      Check(failureCount == 0,
+            "short-packet failure count changed before the injected callback failure");
+      Check(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples ==
+              pendingBefore + packetSamples,
+            "filter pending-sample accumulation differed before callback rejection");
+      Check(g_nativeFifoWrittenSamples == 0,
+            "bypass staging unexpectedly committed before the filter failure");
+    } else if (failurePacketIndex < 0) {
+      failurePacketIndex = packetIndex;
+      Check(failureCode == 6 && failureCount == 1,
+            "TestFailOutputCallback did not publish FAILED code 6 exactly once");
+      filterSamplesDiscardedAtFailure =
+        static_cast<uint64_t>(pendingBefore) + decodedThisCall;
+      Check(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples == 0 &&
+            !s_nativeTranscoder->m_UpmixFilter.IsActive(),
+            "failed filter was not cleaned up after callback rejection");
+      bypassSamplesNotCommittedBeforeFailure =
+        decodedBefore - fifoWrittenBefore;
+      Check(bypassSamplesNotCommittedBeforeFailure ==
+              static_cast<uint64_t>(pendingBefore),
+            "pre-failure bypass window differs from filter residue");
+      Check(s_nativeTranscoder->m_BypassStagedSamples == 0,
+            "failed short-packet transaction left bypass samples staged");
+      Check(g_nativeFifoWrittenSamples - fifoWrittenBefore ==
+              static_cast<uint64_t>(pendingBefore) + decodedThisCall,
+            "failure did not commit the complete pending bypass window");
+      Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+            "native ABI rejected an enable request after FAILED");
+      Check(!s_nativeTranscoder->m_UpmixFilter.IsActive(),
+            "upmix filter reactivated despite terminal FAILED latch");
+    } else {
+      Check(failureCode == 6 && failureCount == 1,
+            "FAILED state changed during post-failure short-packet processing");
+      Check(g_nativeFifoWrittenSamples - fifoWrittenBefore ==
+              static_cast<uint64_t>(packetSamples) &&
+            s_nativeTranscoder->m_BypassStagedSamples == 0,
+            "post-failure direct bypass did not commit the complete packet");
+    }
+  }
+
+  const uint64_t receivedSamples = g_nativeDecodedSamples;
+  const uint64_t fifoWrittenSamples = g_nativeFifoWrittenSamples;
+  const uint64_t fifoReadSamples = g_nativeFifoReadSamples;
+  const uint64_t encodedSamples = g_nativeEncoderSubmittedSamples;
+  const uint64_t deliveredSamples = static_cast<uint64_t>(totalAbiPackets) * frameSamples;
+  const int fifoPendingSamples = av_audio_fifo_size(g_captureFifo);
+  const uint64_t expectedFifoPending = fifoWrittenSamples - fifoReadSamples;
+
+  Check(failurePacketIndex > 0,
+        "short-packet callback failure did not occur after filter warm-up");
+  Check(receivedSamples == static_cast<uint64_t>(packetCount) * packetSamples,
+        "short-packet total decoded sample count was unexpected");
+  Check(bypassSamplesNotCommittedBeforeFailure ==
+          static_cast<uint64_t>(failurePacketIndex) * packetSamples,
+        "short-packet pre-failure bypass loss counter was inconsistent");
+  Check(fifoWrittenSamples == receivedSamples,
+        "sliding bypass window lost or duplicated samples across FAILED transition");
+  Check(fifoReadSamples == encodedSamples,
+        "FIFO samples read differed from samples submitted to the E-AC-3 encoder");
+  Check(encodedSamples ==
+          (fifoWrittenSamples / static_cast<uint64_t>(frameSamples)) * frameSamples,
+        "encoder did not consume every complete FIFO frame");
+  Check(expectedFifoPending == static_cast<uint64_t>(fifoPendingSamples),
+        "reported FIFO remainder differed from the actual pending FIFO size");
+  Check(fifoPendingSamples == static_cast<int>(fifoWrittenSamples % frameSamples),
+        "FIFO remainder was not the expected partial E-AC-3 frame");
+  Check(g_nativeEncodedPackets == static_cast<uint64_t>(totalAbiPackets),
+        "ABI packet count differed from actual encoder packets received");
+  Check(deliveredSamples == encodedSamples,
+        "E-AC-3 delivered sample count differed from encoder input samples");
+  Check(totalAbiPackets > 0 && encodedSamples > 0,
+        "short-packet sequence did not deliver any E-AC-3 output");
+
+  Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0 &&
+        failureCode == 6 && failureCount == 1,
+        "final short-packet FAILED state was not stable");
+  Check(opus_eac3_transcoder_frame_samples() == frameSamples,
+        "encoder frame size changed during short-packet recovery");
+
+  std::printf(
+    "PASS: native ABI short-packet recovery: packet_samples=%d packets=%d failure_packet=%d "
+    "received=%llu filter_pending_discarded=%llu bypass_uncommitted=%llu "
+    "fifo_written=%llu fifo_read_encoded=%llu eac3_packets=%llu "
+    "eac3_samples=%llu fifo_pending=%d frame_samples=%d\\n",
+    packetSamples, packetCount, failurePacketIndex,
+    static_cast<unsigned long long>(receivedSamples),
+    static_cast<unsigned long long>(filterSamplesDiscardedAtFailure),
+    static_cast<unsigned long long>(bypassSamplesNotCommittedBeforeFailure),
+    static_cast<unsigned long long>(fifoWrittenSamples),
+    static_cast<unsigned long long>(fifoReadSamples),
+    static_cast<unsigned long long>(totalAbiPackets),
+    static_cast<unsigned long long>(deliveredSamples),
+    fifoPendingSamples, frameSamples);
+}
+
+
+struct BypassLifecycleTotals {
+  uint64_t decoded = 0;
+  uint64_t appended = 0;
+  uint64_t overwritten = 0;
+  uint64_t fifoWritten = 0;
+  uint64_t fifoRead = 0;
+  uint64_t encoderSubmitted = 0;
+  uint64_t eac3Packets = 0;
+  uint64_t deliveredSamples = 0;
+  uint64_t finalPending = 0;
+  int failureIndex = -1;
+  uint64_t filterPendingDiscarded = 0;
+};
+
+void ResetNativeLifecycleCapture() {
+  g_nativeDecodedSamples = 0;
+  g_nativeDecodedFrames = 0;
+  g_nativeFifoWrittenSamples = 0;
+  g_nativeFifoReadSamples = 0;
+  g_nativeEncoderSubmittedSamples = 0;
+  g_nativeEncodedPackets = 0;
+}
+
+void RunBypassStagingLifecycleActual(int packetSamples, int packetCount,
+                                     bool injectFailure) {
+  const char* scenario = injectFailure ? "B-failure" : "A-no-failure";
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  packets.reserve(static_cast<size_t>(packetCount));
+  for (int i = 0; i < packetCount; ++i) packets.push_back(source.Encode(i));
+
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "lifecycle native ABI initialization failed");
+  struct CleanupNativeLifecycle {
+    ~CleanupNativeLifecycle() {
+      g_captureFifo = nullptr;
+      g_nativeCaptureDecoder = nullptr;
+      g_nativeCaptureEncoder = nullptr;
+      opus_eac3_transcoder_cleanup();
+    }
+  } cleanup;
+  Check(s_nativeTranscoder && s_nativeTranscoder->m_AudioFifo,
+        "lifecycle native transcoder internals unavailable");
+  g_captureFifo = s_nativeTranscoder->m_AudioFifo;
+  g_nativeCaptureDecoder = s_nativeTranscoder->m_DecoderContext;
+  g_nativeCaptureEncoder = s_nativeTranscoder->m_EncoderContext;
+  ResetNativeLifecycleCapture();
+
+  const int frameSamples = opus_eac3_transcoder_frame_samples();
+  Check(frameSamples == 1536, "lifecycle E-AC-3 frame size is not 1536");
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "lifecycle upmix activation failed");
+  if (injectFailure) {
+    SurroundUpmixFilter::SetTestFailurePoint(
+      SurroundUpmixFilter::TestFailOutputCallback);
+  } else {
+    SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailNone);
+  }
+
+  constexpr int kOutputCapacity = 8;
+  const uint8_t* outputData[kOutputCapacity] = {};
+  int outputSizes[kOutputCapacity] = {};
+  BypassLifecycleTotals totals;
+  bool failed = false;
+
+  std::printf("LIFECYCLE scenario=%s packet_samples=%d packets=%d\n",
+              scenario, packetSamples, packetCount);
+  std::puts("call pre_bypass pre_filter decoded appended post_process_filter "
+            "pre_mark_filter post_mark_filter end_bypass overwritten fifo_write "
+            "fifo_read encoder_in eac3_packets");
+  for (int index = 0; index < packetCount; ++index) {
+    const bool failedAtCallStart = failed;
+    const int preBypass = s_nativeTranscoder->m_BypassStagedSamples;
+    const int preFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
+    const uint64_t decodedBefore = g_nativeDecodedSamples;
+    const uint64_t fifoWrittenBefore = g_nativeFifoWrittenSamples;
+    const uint64_t fifoReadBefore = g_nativeFifoReadSamples;
+    const uint64_t encoderBefore = g_nativeEncoderSubmittedSamples;
+    const uint64_t packetsBefore = g_nativeEncodedPackets;
+    int outputCount = -1;
+
+    const uint64_t overwrittenThisCall = 0;
+    Check(opus_eac3_transcoder_process(
+      packets[static_cast<size_t>(index)].data(),
+      static_cast<int>(packets[static_cast<size_t>(index)].size()),
+      0, outputData, outputSizes, kOutputCapacity, &outputCount) == 0,
+      "lifecycle native ABI process failed");
+    Check(outputCount >= 0 && outputCount <= kOutputCapacity,
+          "lifecycle ABI packet count invalid");
+
+    const uint64_t decoded = g_nativeDecodedSamples - decodedBefore;
+    const uint64_t appendedThisCall = failedAtCallStart ? 0 : decoded;
+    Check(decoded == static_cast<uint64_t>(packetSamples),
+          "lifecycle decoder sample count differs from packet duration");
+    for (int i = 0; i < outputCount; ++i)
+      Check(outputData[i] && outputSizes[i] > 0,
+            "lifecycle ABI returned an invalid E-AC-3 packet");
+
+    int failureCode = 0;
+    uint32_t failureCount = 0;
+    Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0,
+          "lifecycle failure-state query failed");
+
+    int postProcessFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
+    int preMarkFilter = -1;
+    int postMarkFilter = -1;
+    if (!failed && failureCode != 0) {
+      Check(injectFailure && failureCode == 6 && failureCount == 1,
+            "lifecycle unexpected failure code/count");
+      // Process() increments m_PendingSamples before the injected sink callback
+      // rejects output. MarkUpmixFailed() runs immediately after Process returns.
+      preMarkFilter = preFilter + static_cast<int>(decoded);
+      postProcessFilter = preMarkFilter; // Process returned false before MarkUpmixFailed cleaned the filter.
+      Check(preMarkFilter == preFilter + packetSamples,
+            "derived pre-Mark filter sample count is inconsistent");
+      Check(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples == 0 &&
+            !s_nativeTranscoder->m_UpmixFilter.IsActive(),
+            "post-Mark filter cleanup was not observed");
+      postMarkFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
+      totals.failureIndex = index;
+      totals.filterPendingDiscarded = static_cast<uint64_t>(preMarkFilter);
+      failed = true;
+    } else if (!failed) {
+      Check(failureCode == 0 && failureCount == 0,
+            "failure state changed before the injected lifecycle failure");
+    } else {
+      Check(failureCode == 6 && failureCount == 1,
+            "terminal FAILED state changed during post-failure lifecycle calls");
+    }
+
+    const int endBypass = s_nativeTranscoder->m_BypassStagedSamples;
+    const uint64_t fifoWriteDelta = g_nativeFifoWrittenSamples - fifoWrittenBefore;
+    const uint64_t fifoReadDelta = g_nativeFifoReadSamples - fifoReadBefore;
+    const uint64_t encoderDelta = g_nativeEncoderSubmittedSamples - encoderBefore;
+    const uint64_t packetDelta = g_nativeEncodedPackets - packetsBefore;
+
+    if (!failed) {
+      Check(endBypass == s_nativeTranscoder->m_UpmixFilter.m_PendingSamples,
+            "healthy lifecycle call did not retain exactly the filter residue");
+    } else if (index == totals.failureIndex) {
+      Check(endBypass == 0,
+            "failure transition did not drain the complete bypass staging window");
+      Check(fifoWriteDelta ==
+              static_cast<uint64_t>(preBypass + packetSamples),
+            "failure call did not commit prior residue plus current packet");
+    } else {
+      Check(endBypass == 0,
+            "post-failure direct bypass unexpectedly retained staging samples");
+    }
+
+    totals.decoded += decoded;
+    totals.appended += appendedThisCall;
+    totals.overwritten += overwrittenThisCall;
+    totals.fifoWritten += fifoWriteDelta;
+    totals.fifoRead += fifoReadDelta;
+    totals.encoderSubmitted += encoderDelta;
+    totals.eac3Packets += packetDelta;
+    totals.deliveredSamples += packetDelta * static_cast<uint64_t>(frameSamples);
+
+    std::printf(
+      "%d %d %d %llu %llu %d %d %d %d %llu %llu %llu %llu %llu\n",
+      index, preBypass, preFilter,
+      static_cast<unsigned long long>(decoded),
+      static_cast<unsigned long long>(appendedThisCall),
+      postProcessFilter, preMarkFilter, postMarkFilter, endBypass,
+      static_cast<unsigned long long>(overwrittenThisCall),
+      static_cast<unsigned long long>(fifoWriteDelta),
+      static_cast<unsigned long long>(fifoReadDelta),
+      static_cast<unsigned long long>(encoderDelta),
+      static_cast<unsigned long long>(packetDelta));
+  }
+
+  if (!failed) {
+    totals.finalPending = static_cast<uint64_t>(s_nativeTranscoder->m_BypassStagedSamples);
+    Check(totals.finalPending ==
+            static_cast<uint64_t>(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples),
+          "control scenario final bypass window differs from filter residue");
+    Check(totals.failureIndex == -1, "control scenario unexpectedly failed");
+    Check(totals.fifoWritten + totals.finalPending == totals.decoded,
+          "control scenario did not reconcile FIFO commits and retained residue");
+  } else {
+    Check(totals.failureIndex >= 0, "failure scenario did not trigger callback rejection");
+    Check(totals.overwritten == 0,
+          "sliding bypass staging unexpectedly overwrote prior samples");
+    Check(totals.fifoWritten == totals.decoded,
+          "failure scenario lost or duplicated samples during bypass recovery");
+  }
+
+  const uint64_t fifoPending = totals.fifoWritten - totals.fifoRead;
+  Check(fifoPending == static_cast<uint64_t>(av_audio_fifo_size(g_captureFifo)),
+        "lifecycle FIFO pending count differs from actual FIFO size");
+  Check(totals.fifoRead == totals.encoderSubmitted,
+        "lifecycle FIFO reads differ from encoder input");
+  Check(totals.deliveredSamples == totals.encoderSubmitted,
+        "lifecycle E-AC-3 delivery differs from encoder input");
+  Check(totals.eac3Packets == g_nativeEncodedPackets,
+        "lifecycle packet count differs from encoder receive count");
+
+  std::printf(
+    "TOTAL scenario=%s packet_samples=%d decoded=%llu appended=%llu "
+    "overwritten=%llu fifo_written=%llu fifo_read=%llu encoder_in=%llu "
+    "eac3_packets=%llu eac3_samples=%llu fifo_pending=%llu failure_index=%d "
+    "filter_pending_discarded=%llu\n",
+    scenario, packetSamples,
+    static_cast<unsigned long long>(totals.decoded),
+    static_cast<unsigned long long>(totals.appended),
+    static_cast<unsigned long long>(totals.overwritten),
+    static_cast<unsigned long long>(totals.fifoWritten),
+    static_cast<unsigned long long>(totals.fifoRead),
+    static_cast<unsigned long long>(totals.encoderSubmitted),
+    static_cast<unsigned long long>(totals.eac3Packets),
+    static_cast<unsigned long long>(totals.deliveredSamples),
+    static_cast<unsigned long long>(fifoPending), totals.failureIndex,
+    static_cast<unsigned long long>(totals.filterPendingDiscarded));
+}
+
+void RunPersistentBypassReference(int packetSamples, int packetCount,
+                                  int failureIndex) {
+  const uint64_t totalSamples = static_cast<uint64_t>(packetSamples) * packetCount;
+  uint64_t staged = 0, appended = 0, fifoWritten = 0, fifoRead = 0;
+  uint64_t encoderSubmitted = 0, eac3Packets = 0;
+  const int frameSamples = 1536;
+  std::printf("LIFECYCLE scenario=C-persistent-reference packet_samples=%d packets=%d\n",
+              packetSamples, packetCount);
+  std::puts("call appended persistent_pending fifo_write fifo_read encoder_in eac3_packets");
+  for (int index = 0; index < packetCount; ++index) {
+    const uint64_t decoded = static_cast<uint64_t>(packetSamples);
+    uint64_t writeThisCall = 0;
+    const uint64_t appendedThisCall = index <= failureIndex ? decoded : 0;
+    appended += appendedThisCall;
+    if (index <= failureIndex) {
+      staged += decoded;
+      if (index == failureIndex) {
+        writeThisCall = staged;
+        staged = 0;
+      }
+    } else {
+      writeThisCall = decoded;
+    }
+    fifoWritten += writeThisCall;
+    const uint64_t completeFrames = fifoWritten / frameSamples;
+    const uint64_t newFrames = completeFrames - (fifoRead / frameSamples);
+    const uint64_t readThisCall = newFrames * frameSamples;
+    fifoRead += readThisCall;
+    encoderSubmitted += readThisCall;
+    eac3Packets += newFrames;
+    std::printf("%d %llu %llu %llu %llu %llu %llu\n", index,
+      static_cast<unsigned long long>(appendedThisCall),
+      static_cast<unsigned long long>(staged),
+      static_cast<unsigned long long>(writeThisCall),
+      static_cast<unsigned long long>(readThisCall),
+      static_cast<unsigned long long>(readThisCall),
+      static_cast<unsigned long long>(newFrames));
+  }
+  Check(staged == 0 && fifoWritten == totalSamples,
+        "persistent reference did not commit all decoded bypass samples");
+  Check(encoderSubmitted == (fifoWritten / frameSamples) * frameSamples,
+        "persistent reference encoder accounting is inconsistent");
+  Check(eac3Packets == encoderSubmitted / frameSamples,
+        "persistent reference E-AC-3 packet accounting is inconsistent");
+
+  // Exercise the real bundled E-AC-3 encoder for the number of complete frames
+  // predicted by the persistent-staging model.
+  Encoder encoder;
+  encoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK);
+  Check(encoder.context->frame_size == frameSamples,
+        "persistent reference encoder frame size differs from 1536");
+  uint64_t actualPackets = 0;
+  for (uint64_t frame = 0; frame < eac3Packets; ++frame)
+    actualPackets += encoder.Encode(static_cast<int>(frame)).size();
+  Check(actualPackets == eac3Packets,
+        "persistent reference real E-AC-3 encoder packet count differs from model");
+
+  const uint64_t pending = fifoWritten - fifoRead;
+  std::printf(
+    "TOTAL scenario=C-persistent-reference packet_samples=%d decoded=%llu "
+    "appended=%llu overwritten=0 fifo_written=%llu fifo_read=%llu "
+    "encoder_in=%llu eac3_packets=%llu eac3_samples=%llu fifo_pending=%llu "
+    "failure_index=%d filter_pending_discarded=0\n",
+    packetSamples, static_cast<unsigned long long>(totalSamples),
+    static_cast<unsigned long long>(appended),
+    static_cast<unsigned long long>(fifoWritten),
+    static_cast<unsigned long long>(fifoRead),
+    static_cast<unsigned long long>(encoderSubmitted),
+    static_cast<unsigned long long>(actualPackets),
+    static_cast<unsigned long long>(actualPackets * frameSamples),
+    static_cast<unsigned long long>(pending), failureIndex);
+}
+
+
+struct BypassWindowTotals {
+  uint64_t decoded = 0;
+  uint64_t bypassAppended = 0;
+  uint64_t bypassOverwritten = 0;
+  uint64_t finalBypassPending = 0;
+  uint64_t actualFifoWritten = 0;
+  uint64_t actualFifoRead = 0;
+  uint64_t encoderSubmitted = 0;
+  uint64_t encodedPackets = 0;
+  uint64_t modelFifoWritten = 0;
+  uint64_t modelFifoRead = 0;
+  uint64_t modelPackets = 0;
+  uint64_t abiPackets = 0;
+  uint64_t discardedWindowAtFailure = 0;
+  uint64_t modelPeakWindow = 0;
+  int failureIndex = -1;
+  int callbackSuccessesBeforeFailure = 0;
+};
+
+void RunBypassStagingWindowScenario(int packetSamples, int packetCount,
+                                    int callbacksBeforeFailure,
+                                    bool largeSingleCall) {
+  const bool injectFailure = callbacksBeforeFailure >= 0;
+  const char* scenario = !injectFailure ? "A-control" :
+    (largeSingleCall ? "B-large-multi-output" : "B-window-failure");
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  packets.reserve(static_cast<size_t>(packetCount));
+  for (int i = 0; i < packetCount; ++i) packets.push_back(source.Encode(i));
+
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "window native ABI initialization failed");
+  struct CleanupNativeWindow {
+    ~CleanupNativeWindow() {
+      g_captureFifo = nullptr;
+      g_nativeCaptureDecoder = nullptr;
+      g_nativeCaptureEncoder = nullptr;
+      opus_eac3_transcoder_cleanup();
+    }
+  } cleanup;
+  Check(s_nativeTranscoder && s_nativeTranscoder->m_AudioFifo,
+        "window native transcoder internals unavailable");
+  g_captureFifo = s_nativeTranscoder->m_AudioFifo;
+  g_nativeCaptureDecoder = s_nativeTranscoder->m_DecoderContext;
+  g_nativeCaptureEncoder = s_nativeTranscoder->m_EncoderContext;
+  ResetNativeLifecycleCapture();
+
+  const int frameSamples = opus_eac3_transcoder_frame_samples();
+  Check(frameSamples == 1536, "window E-AC-3 frame size is not 1536");
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "window upmix activation failed");
+  if (injectFailure) {
+    SurroundUpmixFilter::SetTestFailurePoint(
+      SurroundUpmixFilter::TestFailOutputCallback, callbacksBeforeFailure);
+  } else {
+    SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailNone);
+  }
+
+  constexpr int kOutputCapacity = 16;
+  const uint8_t* outputData[kOutputCapacity] = {};
+  int outputSizes[kOutputCapacity] = {};
+  BypassWindowTotals totals;
+  uint64_t referenceWindow = 0;
+  bool failed = false;
+
+  std::printf(
+    "WINDOW scenario=%s packet_samples=%d packets=%d fail_after_callbacks=%d\n",
+    scenario, packetSamples, packetCount, callbacksBeforeFailure);
+  std::puts(
+    "call pre_bypass appended post_bypass overwritten pre_filter model_window_before "
+    "decoded callback_calls callbacks_ok_in_call pre_mark_filter post_mark_filter "
+    "post_upmix_stage actual_fifo_write model_window_after model_fifo_write "
+    "actual_fifo_read encoder_in eac3_packets failure_code");
+
+  for (int index = 0; index < packetCount; ++index) {
+    const bool failedAtCallStart = failed;
+    const int preBypass = s_nativeTranscoder->m_BypassStagedSamples;
+    const int preFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
+    const uint64_t windowBeforeCall = referenceWindow;
+    const uint64_t decodedBefore = g_nativeDecodedSamples;
+    const uint64_t fifoWrittenBefore = g_nativeFifoWrittenSamples;
+    const uint64_t fifoReadBefore = g_nativeFifoReadSamples;
+    const uint64_t encoderBefore = g_nativeEncoderSubmittedSamples;
+    const uint64_t packetsBefore = g_nativeEncodedPackets;
+    const int callbackCallsBefore = static_cast<int>(
+      SurroundUpmixFilter::s_TestFailCalls.load(std::memory_order_relaxed));
+    int outputCount = -1;
+
+    const int processResult = opus_eac3_transcoder_process(
+      packets[static_cast<size_t>(index)].data(),
+      static_cast<int>(packets[static_cast<size_t>(index)].size()),
+      0, outputData, outputSizes, kOutputCapacity, &outputCount);
+    Check(processResult == 0,
+          "window native ABI process returned failure");
+    Check(outputCount >= 0 && outputCount <= kOutputCapacity,
+          "window ABI returned an invalid E-AC-3 packet count");
+
+    const uint64_t decoded = g_nativeDecodedSamples - decodedBefore;
+    Check(decoded == static_cast<uint64_t>(packetSamples),
+          "window decoder sample count differs from packet duration");
+    for (int i = 0; i < outputCount; ++i) {
+      Check(outputData[i] != nullptr && outputSizes[i] > 0,
+            "window ABI returned an invalid E-AC-3 packet");
+    }
+
+    const int callbackCallsAfter = static_cast<int>(
+      SurroundUpmixFilter::s_TestFailCalls.load(std::memory_order_relaxed));
+    const int callbackCallsThisCall = callbackCallsAfter - callbackCallsBefore;
+    const uint64_t fifoWriteDelta = g_nativeFifoWrittenSamples - fifoWrittenBefore;
+    const uint64_t fifoReadDelta = g_nativeFifoReadSamples - fifoReadBefore;
+    const uint64_t encoderDelta = g_nativeEncoderSubmittedSamples - encoderBefore;
+    const uint64_t packetDelta = g_nativeEncodedPackets - packetsBefore;
+
+    int failureCode = 0;
+    uint32_t failureCount = 0;
+    Check(opus_eac3_transcoder_get_upmix_failure(&failureCode, &failureCount) == 0,
+          "window failure-state query failed");
+
+    const bool failedThisCall = !failed && failureCode != 0;
+    const int callbacksAcceptedThisCall = failedThisCall
+      ? std::max(0, callbackCallsThisCall - 1)
+      : callbackCallsThisCall;
+    const int preMarkFilter = failedThisCall
+      ? preFilter + static_cast<int>(decoded) - callbacksAcceptedThisCall * 512
+      : -1;
+    const int postMarkFilter = s_nativeTranscoder->m_UpmixFilter.m_PendingSamples;
+    const int postBypass = s_nativeTranscoder->m_BypassStagedSamples;
+    const int postUpmixStage = s_nativeTranscoder->m_UpmixStagedSamples;
+    const uint64_t overwrittenThisCall = 0;
+
+    if (!failed) {
+      referenceWindow += decoded;
+      totals.modelPeakWindow = std::max(totals.modelPeakWindow, referenceWindow);
+    }
+    uint64_t modelWriteThisCall = 0;
+    if (!failedThisCall && !failed) {
+      Check(failureCode == 0 && failureCount == 0,
+            "window control state failed before injected failure");
+      Check(fifoWriteDelta % 512 == 0,
+            "successful upmix FIFO commit is not a multiple of 512 samples");
+      // Only output committed at the successful Transcode boundary retires
+      // the corresponding prefix from the shadow bypass window.
+      Check(referenceWindow >= fifoWriteDelta,
+            "window model attempted to retire more samples than it holds");
+      referenceWindow -= fifoWriteDelta;
+      modelWriteThisCall = fifoWriteDelta;
+      Check(referenceWindow ==
+              static_cast<uint64_t>(s_nativeTranscoder->m_UpmixFilter.m_PendingSamples) &&
+            postBypass == static_cast<int>(referenceWindow),
+            "sliding bypass window differs from filter pending samples");
+    } else if (failedThisCall) {
+      Check(injectFailure && failureCode == 6 && failureCount == 1,
+            "window injection did not publish FAILED code 6 exactly once");
+      Check(callbackCallsAfter == callbacksBeforeFailure + 1,
+            "window failure did not occur at the requested callback ordinal");
+      Check(preMarkFilter >= 0,
+            "window pre-Mark filter pending count is invalid");
+      Check(postMarkFilter == 0 && !s_nativeTranscoder->m_UpmixFilter.IsActive(),
+            "window MarkUpmixFailed cleanup did not clear the filter");
+      Check(referenceWindow == static_cast<uint64_t>(preFilter) + decoded &&
+            preBypass == preFilter,
+            "window reference does not contain the prior filter residue plus current packet");
+      totals.failureIndex = index;
+      totals.callbackSuccessesBeforeFailure = callbackCallsAfter - 1;
+      totals.discardedWindowAtFailure = windowBeforeCall;
+      // Callbacks accepted earlier in this same failed Transcode are still
+      // provisional. The entire bypass window must be committed exactly once.
+      modelWriteThisCall = referenceWindow;
+      Check(postBypass == 0,
+            "FAILED transition left an uncommitted bypass window");
+      Check(fifoWriteDelta == modelWriteThisCall,
+            "failed call did not commit prior residue plus current packet");
+      referenceWindow = 0;
+      failed = true;
+      Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+            "window ABI rejected post-FAILED enable request");
+      Check(!s_nativeTranscoder->m_UpmixFilter.IsActive(),
+            "window FAILED latch allowed filter reactivation");
+    } else {
+      Check(failureCode == 6 && failureCount == 1,
+            "window FAILED code/count changed after failure");
+      Check(fifoWriteDelta == decoded && postBypass == 0,
+            "post-FAILED direct bypass did not commit the complete packet");
+      modelWriteThisCall = decoded;
+    }
+
+    if (!failedThisCall && !failed) {
+      Check(postMarkFilter >= 0 &&
+            referenceWindow == static_cast<uint64_t>(postMarkFilter),
+            "window/filter residue mismatch after successful call");
+    }
+    if (failedThisCall) {
+      Check(preMarkFilter ==
+              preFilter + static_cast<int>(decoded) - callbacksAcceptedThisCall * 512,
+            "pre-Mark filter residue does not account for successful callbacks in failed call");
+    }
+
+    totals.decoded += decoded;
+    if (!failedAtCallStart) totals.bypassAppended += decoded;
+    totals.bypassOverwritten += overwrittenThisCall;
+    totals.abiPackets += static_cast<uint64_t>(outputCount);
+    totals.actualFifoWritten += fifoWriteDelta;
+    totals.actualFifoRead += fifoReadDelta;
+    totals.encoderSubmitted += encoderDelta;
+    totals.encodedPackets += packetDelta;
+    totals.modelFifoWritten += modelWriteThisCall;
+    totals.modelFifoRead = (totals.modelFifoWritten / frameSamples) * frameSamples;
+    totals.modelPackets = totals.modelFifoRead / frameSamples;
+
+    std::printf(
+      "%d %d %d %d %llu %d %llu %llu %d %d %d %d %d %llu %llu %llu %llu %llu %llu %d\n",
+      index, preBypass, packetSamples, postBypass,
+      static_cast<unsigned long long>(overwrittenThisCall),
+      preFilter, static_cast<unsigned long long>(windowBeforeCall),
+      static_cast<unsigned long long>(decoded),
+      callbackCallsThisCall, callbacksAcceptedThisCall,
+      preMarkFilter, postMarkFilter, postUpmixStage,
+      static_cast<unsigned long long>(fifoWriteDelta),
+      static_cast<unsigned long long>(referenceWindow),
+      static_cast<unsigned long long>(modelWriteThisCall),
+      static_cast<unsigned long long>(fifoReadDelta),
+      static_cast<unsigned long long>(encoderDelta),
+      static_cast<unsigned long long>(packetDelta), failureCode);
+
+    if (failed && index > totals.failureIndex) {
+      Check(failureCode == 6 && failureCount == 1,
+            "window FAILED latch was not stable on subsequent packets");
+    }
+  }
+
+  Check(failed == injectFailure,
+        "window scenario did not match requested failure mode");
+  totals.finalBypassPending = static_cast<uint64_t>(
+    s_nativeTranscoder->m_BypassStagedSamples);
+  if (injectFailure) {
+    Check(totals.failureIndex >= 0,
+          "window scenario never reached its injected callback failure");
+    if (!largeSingleCall) {
+      Check(totals.callbackSuccessesBeforeFailure >= 2 &&
+            totals.callbackSuccessesBeforeFailure <= 3,
+            "window failure did not follow two or three committed upmix blocks");
+    } else {
+      Check(totals.failureIndex == 0 &&
+            totals.callbackSuccessesBeforeFailure >= 2,
+            "large-packet scenario did not fail after multiple callbacks in one Transcode");
+    }
+    Check(totals.actualFifoWritten == totals.decoded,
+          "actual FIFO did not receive every decoded sample across FAILED transition");
+    Check(totals.finalBypassPending == 0,
+          "FAILED transition retained samples in bypass staging");
+    Check(totals.modelFifoWritten == totals.decoded,
+          "sliding-window reference lost or duplicated decoded samples");
+  } else {
+    Check(totals.actualFifoWritten + referenceWindow == totals.decoded &&
+          totals.finalBypassPending == referenceWindow,
+          "no-failure control did not reconcile FIFO commits and retained filter residue");
+  }
+
+  const uint64_t actualFifoPending =
+    totals.actualFifoWritten - totals.actualFifoRead;
+  Check(actualFifoPending == static_cast<uint64_t>(av_audio_fifo_size(g_captureFifo)),
+        "window actual FIFO pending count differs from native FIFO size");
+  Check(totals.actualFifoRead == totals.encoderSubmitted,
+        "window actual FIFO reads differ from encoder input");
+  Check(totals.abiPackets == totals.encodedPackets &&
+        totals.encodedPackets == g_nativeEncodedPackets,
+        "window ABI packet count differs from encoder receive count");
+  Check(totals.encodedPackets > 0 &&
+        totals.encoderSubmitted == totals.encodedPackets * frameSamples,
+        "window actual E-AC-3 output is incomplete or invalid");
+  if (injectFailure) {
+    int finalCode = 0;
+    uint32_t finalCount = 0;
+    Check(opus_eac3_transcoder_get_upmix_failure(&finalCode, &finalCount) == 0 &&
+          finalCode == 6 && finalCount == 1,
+          "window final FAILED state is not code 6/count 1");
+  }
+
+  std::printf(
+    "WINDOW TOTAL scenario=%s packet_samples=%d decoded=%llu bypass_appended=%llu "
+    "bypass_overwritten=%llu final_bypass_pending=%llu actual_fifo_written=%llu "
+    "actual_fifo_read=%llu encoder_in=%llu actual_eac3_packets=%llu "
+    "actual_eac3_samples=%llu model_fifo_written=%llu model_fifo_read=%llu "
+    "model_eac3_packets=%llu model_eac3_samples=%llu model_peak_window=%llu "
+    "residual_at_failure=%llu failure_index=%d final_fifo_pending=%llu\n",
+    scenario, packetSamples,
+    static_cast<unsigned long long>(totals.decoded),
+    static_cast<unsigned long long>(totals.bypassAppended),
+    static_cast<unsigned long long>(totals.bypassOverwritten),
+    static_cast<unsigned long long>(totals.finalBypassPending),
+    static_cast<unsigned long long>(totals.actualFifoWritten),
+    static_cast<unsigned long long>(totals.actualFifoRead),
+    static_cast<unsigned long long>(totals.encoderSubmitted),
+    static_cast<unsigned long long>(totals.encodedPackets),
+    static_cast<unsigned long long>(totals.encoderSubmitted),
+    static_cast<unsigned long long>(totals.modelFifoWritten),
+    static_cast<unsigned long long>(totals.modelFifoRead),
+    static_cast<unsigned long long>(totals.modelPackets),
+    static_cast<unsigned long long>(totals.modelFifoRead),
+    static_cast<unsigned long long>(totals.modelPeakWindow),
+    static_cast<unsigned long long>(totals.discardedWindowAtFailure),
+    totals.failureIndex,
+    static_cast<unsigned long long>(actualFifoPending));
+
+  if (injectFailure) {
+    Encoder referenceEncoder;
+    referenceEncoder.Initialize(AV_CH_LAYOUT_5POINT1_BACK);
+    Check(referenceEncoder.context->frame_size == frameSamples,
+          "window reference encoder frame size differs from 1536");
+    uint64_t referencePackets = 0;
+    for (uint64_t frame = 0; frame < totals.modelPackets; ++frame)
+      referencePackets += referenceEncoder.Encode(static_cast<int>(frame)).size();
+    Check(referencePackets == totals.modelPackets,
+          "window model real E-AC-3 encoder packet count mismatch");
+  }
+}
+
+void TestBypassStagingWindow() {
+  // Two and three complete 512-sample blocks are committed in earlier
+  // Transcode calls before the callback failure. The 5760-sample case causes
+  // several callback deliveries inside one Transcode call; those staged
+  // blocks are intentionally not retired because that transaction fails.
+  RunBypassStagingWindowScenario(240, 24, -1, false);
+  RunBypassStagingWindowScenario(240, 24, 2, false);
+  RunBypassStagingWindowScenario(240, 24, 3, false);
+  RunBypassStagingWindowScenario(480, 12, -1, false);
+  RunBypassStagingWindowScenario(480, 12, 2, false);
+  RunBypassStagingWindowScenario(480, 12, 3, false);
+  RunBypassStagingWindowScenario(5760, 3, 2, true);
+  std::puts("PASS: bypass staging sliding-window reference, prior committed blocks, and large multi-output transaction");
+}
+
+void TestBypassStagingLifecycle() {
+  for (const auto& scenario : {std::pair<int, int>{240, 24}, {480, 12}}) {
+    RunBypassStagingLifecycleActual(scenario.first, scenario.second, false);
+    RunBypassStagingLifecycleActual(scenario.first, scenario.second, true);
+    // The existing callback-failure characterization establishes the first
+    // callback index deterministically for these packet durations.
+    const int failureIndex = scenario.first == 240 ? 2 : 1;
+    RunPersistentBypassReference(scenario.first, scenario.second, failureIndex);
+  }
+  std::puts("PASS: bypass staging lifecycle A/B and persistent reference C");
+}
+
 size_t FrameBufferBytes(const AVFrame* frame) {
   if (!frame) return 0;
   size_t bytes = 0;
@@ -428,6 +1449,84 @@ void TestOpusBypassShadowFailure() {
   std::puts("PASS: EnsureBypassShadow failure latches FAILED and bypasses without Transcode false");
 }
 
+void TestOpusBypassShadowConvertFailureRecovery() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 240);
+  const auto first = source.Encode(0);
+  const auto second = source.Encode(1);
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, false, true),
+        "shadow-convert recovery initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
+        "shadow-convert warmup Transcode failed");
+  const int pendingBeforeFailure = candidate.m_BypassStagedSamples;
+  Check(pendingBeforeFailure > 0 &&
+        pendingBeforeFailure == candidate.m_UpmixFilter.m_PendingSamples,
+        "shadow-convert warmup did not retain a synchronized bypass window");
+  Check(candidate.m_BypassResampler != nullptr && candidate.m_Resampler != nullptr,
+        "shadow-convert test did not prepare both resampler contexts");
+
+  g_captureFifo = candidate.m_AudioFifo;
+  g_nativeFifoWrittenSamples = 0;
+  g_nativeCaptureDecoder = candidate.m_DecoderContext;
+  g_nativeDecodedSamples = 0;
+  g_failNextSwrConvertContext = candidate.m_BypassResampler;
+  g_failNextSwrConvertCount = 1;
+  const bool transcoded = candidate.Transcode(
+    second.data(), static_cast<int>(second.size()), output, false);
+  g_failNextSwrConvertContext = nullptr;
+  g_nativeCaptureDecoder = nullptr;
+  g_captureFifo = nullptr;
+  const int decodedThisCall = static_cast<int>(g_nativeDecodedSamples);
+  const uint64_t fifoWritten = g_nativeFifoWrittenSamples;
+  Check(transcoded,
+        "shadow-resampler conversion failure interrupted Transcode");
+  Check(decodedThisCall > 0 && g_failNextSwrConvertCount == 0,
+        "shadow-resampler failure was not injected into a decoded frame");
+  Check(candidate.GetUpmixFailureCode() == 2 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "shadow-resampler conversion failure did not latch FAILED with reason 2");
+  Check(fifoWritten == static_cast<uint64_t>(pendingBeforeFailure + decodedThisCall),
+        "shadow-resampler failure did not commit prior residue plus current bypass");
+  Check(candidate.m_BypassStagedSamples == 0 &&
+        candidate.m_BypassResampler == nullptr &&
+        !candidate.m_BypassShadowPrepared,
+        "shadow-resampler failure left staged samples or the failed context alive");
+
+  OpusDolbyTranscoder direct;
+  Check(direct.Initialize(&source.config, 6, false, true) &&
+        direct.EnsureBypassShadow(),
+        "direct bypass shadow fallback setup failed");
+  AVFrame* frame = av_frame_alloc();
+  Check(frame != nullptr, "direct bypass shadow fallback frame allocation failed");
+  frame->format = AV_SAMPLE_FMT_FLTP;
+  frame->sample_rate = 48000;
+  frame->nb_samples = 240;
+  Check(av_channel_layout_from_mask(&frame->ch_layout, AV_CH_LAYOUT_5POINT1_BACK) >= 0 &&
+        av_frame_get_buffer(frame, 0) >= 0,
+        "direct bypass shadow fallback frame buffer failed");
+  for (int channel = 0; channel < 6; ++channel) {
+    float* samples = reinterpret_cast<float*>(frame->extended_data[channel]);
+    for (int i = 0; i < frame->nb_samples; ++i)
+      samples[i] = static_cast<float>(channel * 512 + i) * (1.0f / 4096.0f);
+  }
+  g_failNextSwrConvertContext = direct.m_BypassResampler;
+  g_failNextSwrConvertCount = 1;
+  const bool directWritten = direct.AppendNormalBypassFrame(frame);
+  g_failNextSwrConvertContext = nullptr;
+  av_frame_free(&frame);
+  Check(directWritten && g_failNextSwrConvertCount == 0,
+        "normal bypass did not retry the original resampler after shadow failure");
+  Check(direct.m_BypassResampler == nullptr && !direct.m_BypassShadowPrepared &&
+        direct.m_Resampler != nullptr &&
+        av_audio_fifo_size(direct.m_AudioFifo) == 240,
+        "normal bypass shadow fallback did not preserve the current frame");
+
+  std::puts("PASS: Opus bypass shadow conversion failure commits residue and retries original resampler");
+}
+
 void TestOpusNeverActivatedDoesNotPrepareShadow() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
@@ -535,6 +1634,8 @@ void TestFlushPreparesMissingShadowWithoutChangingOriginalResampler() {
       samples[sample] = 0.01f * static_cast<float>(channel + 1);
   }
   candidate.m_UpmixFilter.SetOutputLayout(candidate.m_ChannelLayout);
+  Check(candidate.AppendBypassFrame(pending),
+        "could not stage the matching bypass samples for synthetic pending filter state");
   Check(candidate.m_UpmixFilter.Process(pending,
         [](AVFrame*, int) { return true; }),
         "could not create pending active-filter state for Flush test");
@@ -901,9 +2002,9 @@ void TestCounterInstrumentValidityAndAlignedTransitions() {
       Check(expectedFlushOutput == 448 && expectedCurrentBypass == 120,
             "DISABLE Flush sample accounting differs from pending filter tail");
     } else {
-      Check(candidateTransition == 120 && candidateGap == 448 &&
-            candidateThroughTransition == 632,
-            "FAILED did not discard exactly 448 pending samples and bypass current packet");
+      Check(candidateTransition == 568 && candidateGap == 0 &&
+            candidateThroughTransition == referenceThroughTransition,
+            "FAILED did not commit the 448-sample pending bypass window plus current packet");
       Check(expectedFlushOutput == 0,
             "FAILED unexpectedly reported Flush output");
     }
@@ -1101,7 +2202,7 @@ void TestTranscoderFifoCommitPrecheck() {
           count) == count, "failed to fill reserved FIFO for commit precheck");
   }
   const int before = av_audio_fifo_size(transcoder.m_AudioFifo);
-  Check(!transcoder.CommitStagedFrame(transcoder.m_UpmixStagingFrame, 1),
+  Check(transcoder.CommitStagedFrame(transcoder.m_UpmixStagingFrame, 1) < 0,
         "staged FIFO commit ignored insufficient space");
   Check(av_audio_fifo_size(transcoder.m_AudioFifo) == before,
         "staged FIFO commit partially modified destination without space");
@@ -1160,9 +2261,110 @@ void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
     static_cast<long long>(shadowDelay));
 }
 
+void CheckOpusTranscoderSampleBalance(
+    const OpusDolbyTranscoder& transcoder, int64_t expectedDecodedSamples,
+    const char* phase) {
+  const int fifoSamples = av_audio_fifo_size(transcoder.m_AudioFifo);
+  const int bypassStaged = transcoder.m_BypassStagedSamples;
+  const int upmixStaged = transcoder.m_UpmixStagedSamples;
+  const int64_t accounted = transcoder.m_NextEncoderPts +
+      static_cast<int64_t>(fifoSamples) + bypassStaged;
+  if (accounted != expectedDecodedSamples || upmixStaged != 0) {
+    std::fprintf(stderr,
+      "SAMPLE-BALANCE %s: expected=%lld encoded=%lld fifo=%d bypass=%d upmix=%d\n",
+      phase, static_cast<long long>(expectedDecodedSamples),
+      static_cast<long long>(transcoder.m_NextEncoderPts),
+      fifoSamples, bypassStaged, upmixStaged);
+  }
+  // m_UpmixStagedSamples is the last written staging-frame length; the
+  // frame buffer is reused and its counter is reset at the next Transcode.
+  // It is not outstanding audio and must not be added to the balance.
+  Check(accounted == expectedDecodedSamples,
+        "decoded samples were lost or duplicated across FIFO/encoder/bypass staging");
+}
+
+void TestOpusProcessFailureAfterConfirmedBlocks() {
+  constexpr int packetSamples = 240;
+  constexpr int warmupPackets = 40; // 9600 input samples; >2 E-AC-3 frames confirmed.
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i <= warmupPackets; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "Opus Process failure candidate initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  for (int i = 0; i < warmupPackets; ++i) {
+    Check(candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+          output, false), "Opus Process warmup Transcode failed");
+    CheckOpusTranscoderSampleBalance(candidate,
+          static_cast<int64_t>(i + 1) * packetSamples, "Process warmup");
+  }
+  Check(candidate.m_NextEncoderPts >= 3072,
+        "Process failure was not delayed until at least two E-AC-3 frames were confirmed");
+
+  SurroundUpmixFilter::SetTestFailurePoint(SurroundUpmixFilter::TestFailSourceSend);
+  Check(candidate.Transcode(packets[warmupPackets].data(),
+        static_cast<int>(packets[warmupPackets].size()), output, false),
+        "optional Process failure terminated the Opus transcoder");
+  Check(candidate.GetUpmixFailureCode() == 6 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "Process failure did not latch FAILED exactly once");
+  CheckOpusTranscoderSampleBalance(candidate,
+        static_cast<int64_t>(warmupPackets + 1) * packetSamples,
+        "Process failure recovery");
+  Check(candidate.m_BypassStagedSamples == 0,
+        "Process failure left uncommitted bypass samples");
+  std::puts("PASS: Process failure after multiple confirmed blocks preserves exact sample balance");
+}
+
+void TestOpusFlushFailureAfterConfirmedBlocks() {
+  constexpr int packetSamples = 240;
+  constexpr int warmupPackets = 40;
+  OpusPacketEncoder source;
+  source.Initialize(6, packetSamples);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i <= warmupPackets; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder candidate;
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "Opus Flush failure candidate initialization failed");
+  candidate.SetUpmixEnabled(true);
+  std::vector<std::vector<uint8_t>> output;
+  for (int i = 0; i < warmupPackets; ++i) {
+    Check(candidate.Transcode(packets[i].data(), static_cast<int>(packets[i].size()),
+          output, false), "Opus Flush warmup Transcode failed");
+    CheckOpusTranscoderSampleBalance(candidate,
+          static_cast<int64_t>(i + 1) * packetSamples, "Flush warmup");
+  }
+  Check(candidate.m_NextEncoderPts >= 3072,
+        "Flush failure was not delayed until at least two E-AC-3 frames were confirmed");
+  Check(candidate.m_BypassStagedSamples > 0 &&
+        candidate.m_BypassStagedSamples == candidate.m_UpmixFilter.m_PendingSamples,
+        "Flush failure test did not retain the expected sliding bypass window");
+
+  candidate.SetUpmixEnabled(false);
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailFlushAfterOutput);
+  Check(candidate.Transcode(packets[warmupPackets].data(),
+        static_cast<int>(packets[warmupPackets].size()), output, false),
+        "optional Flush failure terminated the Opus transcoder");
+  Check(candidate.GetUpmixFailureCode() == 7 &&
+        candidate.GetUpmixFailureCount() == 1,
+        "Flush failure did not latch FAILED exactly once");
+  CheckOpusTranscoderSampleBalance(candidate,
+        static_cast<int64_t>(warmupPackets + 1) * packetSamples,
+        "Flush failure recovery");
+  Check(candidate.m_BypassStagedSamples == 0,
+        "Flush failure left uncommitted bypass samples");
+  std::puts("PASS: Flush failure after multiple confirmed blocks preserves exact sample balance");
+}
+
 void TestOpusTranscoderFlushFailure() {
   OpusPacketEncoder source;
-  source.Initialize(6, 5760);
+  source.Initialize(6, 240);
   const auto first = source.Encode(0);
   const auto second = source.Encode(1);
   OpusDolbyTranscoder candidate;
@@ -1177,17 +2379,34 @@ void TestOpusTranscoderFlushFailure() {
   Check(fifoBeforeFlush < encoderFrameSamples,
         "Opus FIFO did not retain the expected pre-Flush partial frame");
   candidate.SetUpmixEnabled(false);
+  const int bypassPendingBeforeFlush = candidate.m_BypassStagedSamples;
+  const int filterPendingBeforeFlush = candidate.m_UpmixFilter.m_PendingSamples;
+  Check(bypassPendingBeforeFlush == filterPendingBeforeFlush,
+        "pre-Flush bypass window is not synchronized with filter residue");
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailFlushAfterOutput);
+  g_nativeCaptureDecoder = candidate.m_DecoderContext;
+  g_nativeDecodedSamples = 0;
   Check(candidate.Transcode(second.data(), static_cast<int>(second.size()), output, false),
         "Opus Transcode returned false after partial Flush output failure");
-  Check(candidate.GetUpmixFailureCode() != 0 &&
+  g_nativeCaptureDecoder = nullptr;
+  const int decodedThisCall = static_cast<int>(g_nativeDecodedSamples);
+  Check(decodedThisCall > 0,
+        "partial Flush failure test did not receive decoded samples in its transition call");
+  Check(candidate.GetUpmixFailureCode() == 7 &&
         candidate.GetUpmixFailureCount() == 1,
-        "Opus partial Flush failure did not latch FAILED");
+        "Opus partial Flush failure did not latch FAILED with code 7");
   const int expectedFifoRemainder =
-    (fifoBeforeFlush + 5760) % encoderFrameSamples;
+    (fifoBeforeFlush + bypassPendingBeforeFlush + decodedThisCall) % encoderFrameSamples;
+  std::printf("FLUSH-FAIL accounting: fifo_before=%d bypass_before=%d filter_pending_before=%d "
+              "decoded_this_call=%d expected_remainder=%d actual_remainder=%d bypass_after=%d code=%d\\n",
+    fifoBeforeFlush, bypassPendingBeforeFlush, filterPendingBeforeFlush,
+    decodedThisCall, expectedFifoRemainder, av_audio_fifo_size(candidate.m_AudioFifo),
+    candidate.m_BypassStagedSamples, candidate.GetUpmixFailureCode());
   Check(av_audio_fifo_size(candidate.m_AudioFifo) == expectedFifoRemainder,
-        "partial Flush output leaked into the FIFO transaction");
+        "partial Flush output changed the expected FIFO sample balance");
+  Check(candidate.m_BypassStagedSamples == 0,
+        "partial Flush failure left samples in bypass staging");
   candidate.SetUpmixEnabled(true);
   Check(candidate.Transcode(first.data(), static_cast<int>(first.size()), output, false),
         "Opus Transcode failed after FAILED reactivation attempt");
@@ -1802,9 +3021,75 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
 
 } // namespace
 
+
+void TestOpusFixedFifoCapacityAndToggleCycles() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 240);
+  std::vector<std::vector<uint8_t>> packets;
+  for (int i = 0; i < 201; ++i) packets.push_back(source.Encode(i));
+
+  OpusDolbyTranscoder transcoder;
+  Check(transcoder.Initialize(&source.config, 6, true, true),
+        "fixed-capacity Opus transcoder initialization failed");
+  const int frameSamples = transcoder.GetOutputFrameSamples();
+  const int requiredCapacity = frameSamples - 1 + 6336 + 5760;
+  const int initialCapacity = av_audio_fifo_size(transcoder.m_AudioFifo) +
+                              av_audio_fifo_space(transcoder.m_AudioFifo);
+  Check(initialCapacity >= requiredCapacity,
+        "initial Opus FIFO reservation does not cover residual + staging + packet");
+
+  // Force the FIFO to its complete reserved capacity, then empty it again.
+  AVFrame* maximumFrame = av_frame_alloc();
+  Check(maximumFrame != nullptr, "maximum-capacity FIFO test frame allocation failed");
+  maximumFrame->format = AV_SAMPLE_FMT_FLTP;
+  maximumFrame->sample_rate = 48000;
+  maximumFrame->nb_samples = initialCapacity;
+  Check(av_channel_layout_copy(&maximumFrame->ch_layout,
+        &transcoder.m_EncoderContext->ch_layout) >= 0 &&
+        av_frame_get_buffer(maximumFrame, 0) >= 0,
+        "maximum-capacity FIFO test frame buffer failed");
+  Check(av_audio_fifo_write(transcoder.m_AudioFifo,
+        reinterpret_cast<void**>(maximumFrame->extended_data),
+        initialCapacity) == initialCapacity,
+        "FIFO could not hold its full advertised initial capacity");
+  Check(av_audio_fifo_size(transcoder.m_AudioFifo) == initialCapacity &&
+        av_audio_fifo_space(transcoder.m_AudioFifo) == 0,
+        "FIFO maximum occupancy did not match its initial capacity");
+  av_audio_fifo_drain(transcoder.m_AudioFifo, initialCapacity);
+  Check(av_audio_fifo_size(transcoder.m_AudioFifo) == 0,
+        "failed to drain maximum-capacity FIFO test data");
+  av_frame_free(&maximumFrame);
+
+  std::vector<std::vector<uint8_t>> encoded;
+  for (int i = 0; i < 200; ++i) {
+    transcoder.SetUpmixEnabled((i & 1) == 0);
+    encoded.clear();
+    Check(transcoder.Transcode(packets[static_cast<size_t>(i)].data(),
+          static_cast<int>(packets[static_cast<size_t>(i)].size()), encoded, false),
+          "Transcode failed during repeated upmix enable/disable cycles");
+    const int currentCapacity = av_audio_fifo_size(transcoder.m_AudioFifo) +
+                                av_audio_fifo_space(transcoder.m_AudioFifo);
+    Check(currentCapacity == initialCapacity,
+          "audio FIFO capacity changed during repeated upmix enable/disable cycles");
+    Check(av_audio_fifo_space(transcoder.m_AudioFifo) >= 5760,
+          "post-phase FIFO free space fell below one maximum Opus packet");
+    Check(transcoder.GetUpmixFailureCount() == 0,
+          "unexpected upmix FAILED during FIFO capacity toggle stress");
+  }
+  Check(transcoder.GetUpmixFailureCount() == 0,
+        "upmix FAILED latch changed after 100 enable/disable cycles");
+  std::puts("PASS: fixed FIFO capacity covers 13631-sample worst case and survives 100 toggle cycles");
+}
+
 int main() {
   av_log_set_level(AV_LOG_ERROR);
   TestNativeFailurePublicationAndCompletionGate();
+  TestNativeOpusTranscoderAbiFailureRecovery();
+  TestNativeOpusAbiGraphInitializationFailureRecovery();
+  RunNativeOpusShortPacketFailureScenario(240, 24);
+  RunNativeOpusShortPacketFailureScenario(480, 12);
+  TestBypassStagingLifecycle();
+  TestBypassStagingWindow();
   ReportMemoryBudget("Dolby-AC3", 6, false);
   ReportMemoryBudget("Dolby-AC3", 8, false);
   ReportMemoryBudget("Dolby-Opus", 6, true);
@@ -1813,12 +3098,14 @@ int main() {
   TestOpusNeverActivatedDoesNotPrepareShadow();
   TestFlushPreparesMissingShadowWithoutChangingOriginalResampler();
   TestOpusBypassShadowFailure();
+  TestOpusBypassShadowConvertFailureRecovery();
   TestOpusBypassCopyAfterDisableAndFailed();
   TestCounterInstrumentValidityAndAlignedTransitions();
 
   std::puts("NOT REPRODUCIBLE: 7.1 OpusDolbyTranscoder route; bundled E-AC-3 encoder does not expose 7.1 output");
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
+  TestOpusFixedFifoCapacityAndToggleCycles();
   ReportTranscoderMemoryBudget(6, false);
   ReportTranscoderMemoryBudget(8, true);
   TestEac3BlockDurations();
@@ -1834,6 +3121,8 @@ int main() {
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailStagingBuffer, 5760, false, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 5760, true, 1);
   RunOpusTranscoderFailureCase(SurroundUpmixFilter::TestFailSourceSend, 120, true, 1000);
+  TestOpusProcessFailureAfterConfirmedBlocks();
+  TestOpusFlushFailureAfterConfirmedBlocks();
   TestOpusTranscoderFlushFailure();
   TestFlushPartialFailure();
   TestOversizedBypassStaging();

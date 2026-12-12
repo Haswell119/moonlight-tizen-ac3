@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 
 #include "Limelight.h"
 #include "esplus_player.h"
@@ -30,7 +31,8 @@ void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, i
     (void)enabled;
     (void)success;
 }
-void LiReportVideoRendererError(void) {}
+static int g_video_renderer_error_count;
+void LiReportVideoRendererError(void) { ++g_video_renderer_error_count; }
 
 static int g_fallback_ready, g_fallback_blocked, g_decode_samples, g_decode_channels;
 
@@ -42,6 +44,7 @@ static int g_opus_ffmpeg_init_calls, g_decoder_is_opus;
 static int16_t g_fake_dolby_pcm[1536 * 8];
 static unsigned char g_fake_eac3_packet[] = { 0x0b, 0x77, 0x01, 0x02, 0x03, 0x04 };
 
+#ifndef MOONLIGHT_REAL_TRANSCODER
 int opus_eac3_transcoder_init(const void *configuration, int channels)
 {
     (void)configuration;
@@ -78,6 +81,8 @@ int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_
     if (failure_count) *failure_count = 0;
     return 0;
 }
+
+#endif
 
 int dolby_pcm_decoder_init_opus(const void *configuration, int channels)
 {
@@ -251,6 +256,7 @@ static void reset_capture(void)
     g_transcoder_init_calls = 0;
     g_transcoder_init_channels = 0;
     g_transcoder_cleanup_calls = 0;
+    g_video_renderer_error_count = 0;
     g_dolby_decoder_init_calls = 0;
     g_dolby_decoder_process_calls = 0;
     g_dolby_decoder_eac3 = 0;
@@ -651,6 +657,112 @@ static void test_audio_processing_route_classification(void)
     __atomic_store_n(&s_audio_codec_candidate, 0, __ATOMIC_RELEASE);
 }
 
+#ifdef MOONLIGHT_REAL_TRANSCODER
+extern void opus_eac3_transcoder_test_fail_graph_config(void);
+extern int opus_eac3_transcoder_test_graph_config_error(void);
+extern int opus_eac3_transcoder_test_last_failure_stage(void);
+extern void opus_eac3_transcoder_test_last_failure_details(int *, int *, int *);
+
+static void run_real_upmix_graph_failure_case(int packet_samples, int activate_mid_session)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    OpusMSEncoder *encoder;
+    unsigned char mapping[6] = { 0, 1, 2, 3, 4, 5 };
+    float pcm[480 * 6];
+    unsigned char encoded[8192];
+    int error = OPUS_OK;
+    int packet_index;
+    int initial_packets = activate_mid_session
+        ? (packet_samples == 240 ? 5 : 2) : 0;
+
+    reset_capture();
+    make_opus_config(&opus, 6);
+    opus.samplesPerFrame = (uint16_t)packet_samples;
+    g_ac3 = 0;
+    g_eac3 = 0;
+    AudEsplus_SetDolbyPassthroughEnabled(1);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(AUDIO_CONFIGURATION_51_SURROUND, &opus, NULL, 0) == 0);
+    assert(g_audio_info.mime_type == WMP_ESPLUS_AUDIO_MIME_EAC3);
+
+    encoder = opus_multistream_encoder_create(48000, 6, 4, 2, mapping,
+        OPUS_APPLICATION_AUDIO, &error);
+    assert(encoder != NULL && error == OPUS_OK);
+
+    for (packet_index = 0; packet_index < initial_packets; ++packet_index) {
+        for (int i = 0; i < packet_samples * 6; ++i)
+            pcm[i] = (float)((i + packet_index * 17) % 97 - 48) / 512.0f;
+        const int bytes = opus_multistream_encode_float(encoder, pcm,
+            packet_samples, encoded, (opus_int32)sizeof(encoded));
+        assert(bytes > 0);
+        g_clock_pts_ns = 1000000000ull +
+            (uint64_t)packet_index * (uint64_t)packet_samples * 1000000000ull / 48000ull;
+        submit_audio_sample(&callbacks, (char *)encoded, bytes);
+        assert(g_video_renderer_error_count == 0);
+        assert(__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE) == 0);
+    }
+
+    assert(opus_eac3_transcoder_set_upmix_enabled(1) == 0);
+    opus_eac3_transcoder_test_fail_graph_config();
+
+    for (packet_index = initial_packets; packet_index < initial_packets + 10; ++packet_index) {
+        for (int i = 0; i < packet_samples * 6; ++i)
+            pcm[i] = (float)((i + packet_index * 29) % 101 - 50) / 512.0f;
+        const int bytes = opus_multistream_encode_float(encoder, pcm,
+            packet_samples, encoded, (opus_int32)sizeof(encoded));
+        assert(bytes > 0);
+        g_clock_pts_ns = 1000000000ull +
+            (uint64_t)packet_index * (uint64_t)packet_samples * 1000000000ull / 48000ull;
+        submit_audio_sample(&callbacks, (char *)encoded, bytes);
+
+        /* ar_decodePlay() must treat an optional graph failure as a successful
+         * transcode with valid E-AC-3 frame sizing, not a renderer failure. */
+        if (g_video_renderer_error_count != 0) {
+            int failure_code = 0;
+            uint32_t failure_count = 0;
+            (void)opus_eac3_transcoder_get_upmix_failure(&failure_code, &failure_count);
+            fprintf(stderr, "HARNESS DIAG: samples=%d activation_mid=%d packet=%d renderer_errors=%d failed=%d upmix_code=%d upmix_count=%u\\n",
+                packet_samples, activate_mid_session, packet_index,
+                g_video_renderer_error_count,
+                __atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE),
+                failure_code, failure_count);
+            int fifo_size = -1, fifo_space = -1, bypass_samples = -1;
+            opus_eac3_transcoder_test_last_failure_details(
+                &fifo_size, &fifo_space, &bypass_samples);
+            fprintf(stderr, "HARNESS TRANSCODE FAILURE STAGE: %d fifo_size=%d fifo_space=%d bypass_samples=%d\\n",
+                opus_eac3_transcoder_test_last_failure_stage(),
+                fifo_size, fifo_space, bypass_samples);
+        }
+        assert(g_video_renderer_error_count == 0);
+        assert(__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE) == 0);
+    }
+
+    assert(opus_eac3_transcoder_test_graph_config_error() == -EINVAL);
+    {
+        int failure_code = 0;
+        uint32_t failure_count = 0;
+        assert(opus_eac3_transcoder_get_upmix_failure(&failure_code, &failure_count) == 0);
+        assert(failure_code == 6 && failure_count == 1);
+        assert(opus_eac3_transcoder_frame_samples() == 1536);
+    }
+
+    opus_multistream_encoder_destroy(encoder);
+    callbacks.cleanup();
+    printf("PASS: ar_decodePlay graph-config AVERROR, samples=%d activation=%s; renderer errors=0, failed=0\n",
+        packet_samples, activate_mid_session ? "mid-session" : "first packet");
+}
+
+int main(void)
+{
+    run_real_upmix_graph_failure_case(240, 0);
+    run_real_upmix_graph_failure_case(480, 0);
+    run_real_upmix_graph_failure_case(240, 1);
+    run_real_upmix_graph_failure_case(480, 1);
+    puts("WMP ar_decodePlay + native Opus ABI graph-failure harness passed.");
+    return 0;
+}
+#else
 int main(void)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
@@ -691,3 +803,5 @@ int main(void)
     puts("WMP audio passthrough tests passed (stereo, 5.1, 7.1).");
     return 0;
 }
+
+#endif /* MOONLIGHT_REAL_TRANSCODER */

@@ -47,11 +47,11 @@ for src in client_credentials engine_api engine_avoc engine_ui engine_pad video_
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
 done
 
-"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fno-exceptions -fno-rtti -fno-unwind-tables -fno-asynchronous-unwind-tables $INC $FFMPEG_INC \
+"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fexceptions -fno-rtti $INC $FFMPEG_INC \
   -c "$HERE/dolby_pcm_decoder.cpp" -o "$OUT/dolby_pcm_decoder.o"
 
 # Compile the native FFmpeg OPUS -> E-AC-3 transcoder.
-"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fno-exceptions -fno-rtti -fno-unwind-tables -fno-asynchronous-unwind-tables $INC $FFMPEG_INC \
+"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fexceptions -fno-rtti $INC $FFMPEG_INC \
   -c "$HERE/opus_eac3_transcoder.cpp" -o "$OUT/opus_eac3_transcoder.o"
 
 # Build the vendored libopus sources for the native ARM engine. Reuse the

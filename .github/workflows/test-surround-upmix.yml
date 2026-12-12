@@ -30,7 +30,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential \
-            pkg-config
+            pkg-config \
+            libopus-dev
 
       - name: Cache FFmpeg 9.0.2 host build
         uses: actions/cache@v4
@@ -44,6 +45,13 @@ jobs:
         run: |
           chmod +x scripts/test-surround-upmix.sh
           JOBS=2 scripts/test-surround-upmix.sh
+
+      - name: Build and run Dolby bypass equivalence under ASan/LSan
+        env:
+          FFMPEG_TEST_PREFIX: ${{ github.workspace }}/.cache/surround-upmix-ffmpeg
+        run: |
+          chmod +x scripts/test-dolby-bypass-asan.sh
+          scripts/test-dolby-bypass-asan.sh
 
       - name: Upload test executable
         if: always() && hashFiles('surround-upmix-test.*/surround_upmix_test') != ''

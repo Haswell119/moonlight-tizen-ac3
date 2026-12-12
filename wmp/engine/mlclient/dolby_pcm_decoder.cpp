@@ -18,7 +18,19 @@ extern "C" {
 class DolbyPcmDecoder {
 public:
   ~DolbyPcmDecoder() { Cleanup(); }
-  void SetUpmixEnabled(bool enabled) { m_UpmixEnabled.store(enabled, std::memory_order_release); }
+
+  void SetUpmixEnabled(bool enabled) {
+    if (enabled && m_UpmixFailed.load(std::memory_order_acquire)) return;
+    m_UpmixEnabled.store(enabled && m_Channels > 2, std::memory_order_release);
+  }
+
+  int UpmixFailureCode() const {
+    return m_UpmixFailureCode.load(std::memory_order_acquire);
+  }
+  uint32_t UpmixFailureCount() const {
+    return m_UpmixFailureCount.load(std::memory_order_acquire);
+  }
+
   bool InitializeOpus(const OPUS_MULTISTREAM_CONFIGURATION* config, int channels) {
     Cleanup();
     if (!config || channels != config->channelCount ||
@@ -57,8 +69,10 @@ public:
       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
     if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
     m_IsOpus = true;
+    PrepareUpmix();
     return true;
   }
+
   bool Initialize(bool eac3, int channels) {
     Cleanup();
     if (channels != 2 && channels != 6 && channels != 8) return false;
@@ -73,162 +87,437 @@ public:
     m_OutputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1);
     if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
+    PrepareUpmix();
     return true;
   }
+
   bool Decode(const uint8_t* data, int size, std::vector<int16_t>& pcm,
               int& samples, bool stats) {
     const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
-    pcm.clear(); samples = 0;
+    pcm.clear();
+    samples = 0;
     if (!m_Context || !m_Frame || !data || size <= 0) return false;
-    const auto start = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto start = stats ? std::chrono::steady_clock::now() :
+      std::chrono::steady_clock::time_point{};
+
     AVPacket* packet = av_packet_alloc();
-    if (!packet || av_new_packet(packet, size) < 0) { av_packet_free(&packet); return false; }
+    if (!packet || av_new_packet(packet, size) < 0) {
+      av_packet_free(&packet);
+      return false;
+    }
     std::memcpy(packet->data, data, static_cast<size_t>(size));
     const int sent = avcodec_send_packet(m_Context, packet);
     av_packet_free(&packet);
     if (sent < 0) return false;
+
+    bool filterRequested = false;
+    if (upmixEnabled) {
+      filterRequested = !m_UpmixFailed.load(std::memory_order_acquire) &&
+        m_UpmixResampler != nullptr && m_Channels > 2;
+    }
+    bool flushRequested = !upmixEnabled && !m_UpmixFailed.load(std::memory_order_acquire) &&
+      m_UpmixFilter.IsActive();
+    bool useBypassShadow = m_BypassResampler != nullptr;
+    bool packetFailed = false;
+    bool flushAttempted = false;
+    int packetFrames = 0;
+    int packetSamples = 0;
+    m_BypassStagingOverflow = false;
+    m_UpmixStagedSamples = 0;
+    m_BypassStagedSamples = 0;
+
     for (;;) {
       const int received = avcodec_receive_frame(m_Context, m_Frame);
       if (received == AVERROR(EAGAIN) || received == AVERROR_EOF) break;
-      if (received < 0 || m_Frame->nb_samples <= 0) { av_frame_unref(m_Frame); return false; }
+      if (received < 0 || m_Frame->nb_samples <= 0) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
       if (m_IsOpus) {
         av_channel_layout_uninit(&m_Frame->ch_layout);
         if (av_channel_layout_from_mask(&m_Frame->ch_layout, m_OpusInputLayout) < 0) {
-          av_frame_unref(m_Frame); return false;
+          av_frame_unref(m_Frame);
+          return false;
         }
       }
-      if (upmixEnabled) {
-        // Keep this packet's filtered output private until the complete filter
-        // operation succeeds. A failed optional filter must not fail decoding.
-        std::vector<int16_t> upmixedPcm;
-        m_UpmixFilter.SetOutputLayout(m_OutputLayout);
-        if (m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
-              return AppendPcm(upmixed, validSamples, upmixedPcm);
-            })) {
-          pcm.insert(pcm.end(), upmixedPcm.begin(), upmixedPcm.end());
+
+      if ((filterRequested || flushRequested) && !useBypassShadow) {
+        if (EnsureBypassShadow(m_Frame)) {
+          useBypassShadow = true;
+        } else {
+          MarkUpmixFailed(kFailureResamplerShadow);
+          filterRequested = false;
+          flushRequested = false;
+          packetFailed = true;
+        }
+      }
+
+      if (useBypassShadow) {
+        if (!AppendBypassStaging(m_Frame, m_Frame->nb_samples)) {
+          if (!m_BypassStagingOverflow) {
+            // A swresample failure is not recoverable by the optional filter.
+            av_frame_unref(m_Frame);
+            return false;
+          }
+          // The packet exceeded the fixed transaction buffer. The filter is
+          // now permanently failed; commit the already converted prefix and
+          // stream the remainder through the same bypass shadow in order.
+          MarkUpmixFailed(kFailureBypassStaging);
+          packetFailed = true;
+          filterRequested = false;
+          flushRequested = false;
+          try {
+            CommitStaging(m_BypassPcmStaging, m_BypassStagedSamples, pcm);
+          } catch (...) {
+            av_frame_unref(m_Frame);
+            return false;
+          }
+          m_BypassStagedSamples = 0;
+          useBypassShadow = false;
+          if (!AppendPcm(m_Frame, m_Frame->nb_samples, pcm)) {
+            av_frame_unref(m_Frame);
+            return false;
+          }
           av_frame_unref(m_Frame);
           continue;
         }
+      }
 
-        // The original decoded frame is still owned by m_Frame (the filter
-        // source uses KEEP_REF). Discard filter state and its provisional
-        // output, reset swresample, then process this frame normally.
-        m_UpmixFilter.Cleanup();
-        ResetResampler();
+      if (filterRequested && !packetFailed) {
+        if (!CanUpmixFrame(packetFrames, packetSamples, m_Frame->nb_samples)) {
+          MarkUpmixFailed(kFailurePacketCapacity);
+          packetFailed = true;
+          filterRequested = false;
+        } else {
+          ++packetFrames;
+          packetSamples += m_Frame->nb_samples;
+          m_UpmixFilter.SetOutputLayout(m_OutputLayout);
+          bool processed = false;
+          try {
+            processed = m_UpmixFilter.Process(m_Frame,
+              [&](AVFrame* upmixed, int validSamples) {
+                return AppendUpmixStaging(upmixed, validSamples);
+              });
+          } catch (...) {
+            processed = false;
+            MarkUpmixFailed(kFailureException);
+          }
+          if (!processed) {
+            MarkUpmixFailed(kFailureFilterProcess);
+            packetFailed = true;
+            filterRequested = false;
+          }
+        }
+      } else if (flushRequested && !flushAttempted) {
+        flushAttempted = true;
+        bool flushed = false;
+        try {
+          flushed = m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
+            return AppendUpmixStaging(upmixed, validSamples);
+          });
+        } catch (...) {
+          flushed = false;
+          MarkUpmixFailed(kFailureException);
+        }
+        if (!flushed) {
+          MarkUpmixFailed(kFailureFilterFlush);
+          packetFailed = true;
+          flushRequested = false;
+        }
       }
-      if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
-            return AppendPcm(upmixed, validSamples, pcm);
-          })) {
-        // Flush belongs to the optional filter. Drop its remaining state and
-        // continue decoding the current frame through the ordinary path.
-        m_UpmixFilter.Cleanup();
-        ResetResampler();
+
+      if (!useBypassShadow) {
+        if (!AppendPcm(m_Frame, m_Frame->nb_samples, pcm)) {
+          av_frame_unref(m_Frame);
+          return false;
+        }
       }
-      AVChannelLayout input = {};
-      if (m_Frame->ch_layout.nb_channels > 0) {
-        if (av_channel_layout_copy(&input, &m_Frame->ch_layout) < 0) { av_frame_unref(m_Frame); return false; }
-      } else av_channel_layout_default(&input, m_Channels);
-      const int rate = m_Frame->sample_rate > 0 ? m_Frame->sample_rate : m_Context->sample_rate;
-      const bool ready = rate > 0 && Configure(input, static_cast<AVSampleFormat>(m_Frame->format), rate);
-      av_channel_layout_uninit(&input);
-      if (!ready) { av_frame_unref(m_Frame); return false; }
-      const int capacity = swr_get_out_samples(m_Resampler, m_Frame->nb_samples);
-      if (capacity <= 0) { av_frame_unref(m_Frame); return false; }
-      const size_t offset = pcm.size();
-      pcm.resize(offset + static_cast<size_t>(capacity) * static_cast<size_t>(m_Channels));
-      uint8_t* output[] = { reinterpret_cast<uint8_t*>(pcm.data() + offset) };
-      const int converted = swr_convert(m_Resampler, output, capacity,
-        const_cast<const uint8_t**>(m_Frame->extended_data), m_Frame->nb_samples);
       av_frame_unref(m_Frame);
-      if (converted < 0) return false;
-      pcm.resize(offset + static_cast<size_t>(converted) * static_cast<size_t>(m_Channels));
     }
-    if (pcm.size() % static_cast<size_t>(m_Channels) != 0) return false;
+
+    try {
+      if (useBypassShadow) {
+        if (filterRequested && !packetFailed) {
+          CommitStaging(m_UpmixPcmStaging, m_UpmixStagedSamples, pcm);
+        } else if (flushRequested && flushAttempted && !packetFailed) {
+          CommitStaging(m_UpmixPcmStaging, m_UpmixStagedSamples, pcm);
+          CommitStaging(m_BypassPcmStaging, m_BypassStagedSamples, pcm);
+        } else {
+          CommitStaging(m_BypassPcmStaging, m_BypassStagedSamples, pcm);
+        }
+      }
+    } catch (...) {
+      return false;
+    }
+
+    if (m_Channels <= 0 ||
+        pcm.size() % static_cast<size_t>(m_Channels) != 0) return false;
     samples = static_cast<int>(pcm.size() / static_cast<size_t>(m_Channels));
     if (stats) {
       const auto elapsed = std::chrono::steady_clock::now() - start;
-      m_TimeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()), std::memory_order_relaxed);
+      m_TimeNs.fetch_add(static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
+        std::memory_order_relaxed);
       m_Count.fetch_add(1, std::memory_order_relaxed);
     }
     return true;
   }
+
   uint32_t AverageUs() const {
     const uint64_t count = m_Count.load(std::memory_order_relaxed);
     if (!count) return 0;
     const uint64_t value = m_TimeNs.load(std::memory_order_relaxed) / count / 1000ull;
     return value > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(value);
   }
+
   void Cleanup() {
     m_UpmixFilter.Cleanup();
     swr_free(&m_Resampler);
-    if (m_InputLayout) { av_channel_layout_uninit(m_InputLayout); av_freep(&m_InputLayout); }
-    av_frame_free(&m_Frame);
-    avcodec_free_context(&m_Context);
-    m_Channels = 0; m_InputFormat = AV_SAMPLE_FMT_NONE; m_InputRate = 0;
-    m_IsOpus = false; m_OpusInputLayout = 0;
-    m_TimeNs.store(0, std::memory_order_relaxed); m_Count.store(0, std::memory_order_relaxed);
-  }
-private:
-  void ResetResampler() {
-    swr_free(&m_Resampler);
+    swr_free(&m_BypassResampler);
+    swr_free(&m_UpmixResampler);
     if (m_InputLayout) {
       av_channel_layout_uninit(m_InputLayout);
       av_freep(&m_InputLayout);
     }
-    m_InputFormat = AV_SAMPLE_FMT_NONE;
-    m_InputRate = 0;
+    if (m_BypassInputLayout) {
+      av_channel_layout_uninit(m_BypassInputLayout);
+      av_freep(&m_BypassInputLayout);
+    }
+    av_frame_free(&m_Frame);
+    avcodec_free_context(&m_Context);
+    m_UpmixPcmStaging.clear();
+    m_BypassPcmStaging.clear();
+    m_UpmixStagedSamples = m_BypassStagedSamples = 0;
+    m_MaxPacketFrames = m_MaxPacketSamples = 0;
+    m_UpmixEnabled.store(false, std::memory_order_relaxed);
+    m_UpmixFailed.store(false, std::memory_order_relaxed);
+    m_UpmixFailureCode.store(kFailureNone, std::memory_order_relaxed);
+    m_UpmixFailureCount.store(0, std::memory_order_relaxed);
+    m_Channels = 0;
+    m_InputFormat = m_BypassInputFormat = AV_SAMPLE_FMT_NONE;
+    m_InputRate = m_BypassInputRate = 0;
+    m_IsOpus = false;
+    m_OpusInputLayout = 0;
+    m_TimeNs.store(0, std::memory_order_relaxed);
+    m_Count.store(0, std::memory_order_relaxed);
+  }
+
+private:
+  static constexpr int kFailureNone = 0;
+  static constexpr int kFailureAllocation = 1;
+  static constexpr int kFailureResamplerShadow = 2;
+  static constexpr int kFailurePacketCapacity = 3;
+  static constexpr int kFailureBypassStaging = 4;
+  static constexpr int kFailureUpmixStaging = 5;
+  static constexpr int kFailureFilterProcess = 6;
+  static constexpr int kFailureFilterFlush = 7;
+  static constexpr int kFailureException = 8;
+
+  bool CanUpmixFrame(int currentFrames, int currentSamples, int nextSamples) const {
+    return currentFrames < m_MaxPacketFrames && nextSamples > 0 &&
+      currentSamples <= m_MaxPacketSamples - nextSamples;
+  }
+
+  void MarkUpmixFailed(int code) {
+    bool expected = false;
+    if (m_UpmixFailed.compare_exchange_strong(expected, true,
+          std::memory_order_acq_rel, std::memory_order_acquire)) {
+      m_UpmixFailureCode.store(code, std::memory_order_release);
+      m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
+    }
+    m_UpmixEnabled.store(false, std::memory_order_release);
+    m_UpmixFilter.Cleanup();
+    swr_free(&m_UpmixResampler);
+    m_UpmixStagedSamples = 0;
+  }
+
+  void PrepareUpmix() {
+    if (m_Channels <= 2) return;
+    m_MaxPacketFrames = m_IsOpus ? 1 : 8;
+    m_MaxPacketSamples = m_IsOpus ? 5760 : 2048;
+    const size_t stagingSamples = static_cast<size_t>(m_MaxPacketSamples + 512 + 64);
+    try {
+      m_UpmixPcmStaging.resize(stagingSamples * static_cast<size_t>(m_Channels));
+      m_BypassPcmStaging.resize(stagingSamples * static_cast<size_t>(m_Channels));
+    } catch (...) {
+      MarkUpmixFailed(kFailureAllocation);
+      return;
+    }
+
+    AVChannelLayout layout = {};
+    if (av_channel_layout_from_mask(&layout, m_OutputLayout) < 0) {
+      MarkUpmixFailed(kFailureAllocation);
+      return;
+    }
+    const int result = swr_alloc_set_opts2(&m_UpmixResampler,
+      &layout, AV_SAMPLE_FMT_S16, 48000,
+      &layout, AV_SAMPLE_FMT_FLTP, 48000, 0, nullptr);
+    av_channel_layout_uninit(&layout);
+    if (result < 0 || !m_UpmixResampler || swr_init(m_UpmixResampler) < 0) {
+      MarkUpmixFailed(kFailureAllocation);
+    }
+  }
+
+  bool ConfigureContext(SwrContext*& resampler,
+      AVChannelLayout*& cachedLayout, AVSampleFormat& cachedFormat, int& cachedRate,
+      const AVChannelLayout& input, AVSampleFormat format, int rate) {
+    if (resampler && cachedLayout &&
+        av_channel_layout_compare(cachedLayout, &input) == 0 &&
+        cachedFormat == format && cachedRate == rate) return true;
+    swr_free(&resampler);
+    if (cachedLayout) {
+      av_channel_layout_uninit(cachedLayout);
+      av_freep(&cachedLayout);
+    }
+    AVChannelLayout output = {};
+    if (av_channel_layout_from_mask(&output, m_OutputLayout) < 0) return false;
+    const int result = swr_alloc_set_opts2(&resampler, &output, AV_SAMPLE_FMT_S16, 48000,
+      &input, format, rate, 0, nullptr);
+    av_channel_layout_uninit(&output);
+    if (result < 0 || !resampler || swr_init(resampler) < 0) {
+      swr_free(&resampler);
+      return false;
+    }
+    cachedLayout = static_cast<AVChannelLayout*>(av_mallocz(sizeof(AVChannelLayout)));
+    if (!cachedLayout || av_channel_layout_copy(cachedLayout, &input) < 0) {
+      if (cachedLayout) av_freep(&cachedLayout);
+      swr_free(&resampler);
+      return false;
+    }
+    cachedFormat = format;
+    cachedRate = rate;
+    return true;
+  }
+
+  bool EnsureBypassShadow(AVFrame* frame) {
+    AVChannelLayout input = {};
+    if (frame->ch_layout.nb_channels > 0) {
+      if (av_channel_layout_copy(&input, &frame->ch_layout) < 0) return false;
+    } else {
+      av_channel_layout_default(&input, m_Channels);
+    }
+    const int rate = frame->sample_rate > 0 ? frame->sample_rate : m_Context->sample_rate;
+    if (rate <= 0) {
+      av_channel_layout_uninit(&input);
+      return false;
+    }
+    if (!m_BypassResampler && m_Resampler && m_InputRate > 0 &&
+        swr_get_delay(m_Resampler, m_InputRate) != 0) {
+      av_channel_layout_uninit(&input);
+      return false;
+    }
+    const bool ready = ConfigureContext(m_BypassResampler, m_BypassInputLayout,
+      m_BypassInputFormat, m_BypassInputRate, input,
+      static_cast<AVSampleFormat>(frame->format), rate);
+    av_channel_layout_uninit(&input);
+    return ready;
+  }
+
+  bool AppendBypassStaging(AVFrame* frame, int validSamples) {
+    if (!EnsureBypassShadow(frame)) return false;
+    const int capacity = swr_get_out_samples(m_BypassResampler, validSamples);
+    if (capacity <= 0) return false;
+    if (m_BypassStagedSamples + capacity >
+        static_cast<int>(m_BypassPcmStaging.size() / static_cast<size_t>(m_Channels))) {
+      m_BypassStagingOverflow = true;
+      return false;
+    }
+    uint8_t* output[] = { reinterpret_cast<uint8_t*>(
+      m_BypassPcmStaging.data() +
+      static_cast<size_t>(m_BypassStagedSamples) * static_cast<size_t>(m_Channels)) };
+    const int converted = swr_convert(m_BypassResampler, output, capacity,
+      const_cast<const uint8_t**>(frame->extended_data), validSamples);
+    if (converted < 0) {
+      MarkUpmixFailed(kFailureBypassStaging);
+      return false;
+    }
+    m_BypassStagedSamples += converted;
+    return true;
+  }
+
+  bool AppendUpmixStaging(AVFrame* frame, int validSamples) {
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (SurroundUpmixFilter::ShouldInjectTestFailure(
+          SurroundUpmixFilter::TestFailStagingBuffer)) return false;
+#endif
+    if (!m_UpmixResampler || validSamples <= 0) return validSamples == 0;
+    const int capacity = swr_get_out_samples(m_UpmixResampler, validSamples);
+    if (capacity <= 0 ||
+        m_UpmixStagedSamples + capacity >
+          static_cast<int>(m_UpmixPcmStaging.size() / static_cast<size_t>(m_Channels))) {
+      return false;
+    }
+    uint8_t* output[] = { reinterpret_cast<uint8_t*>(
+      m_UpmixPcmStaging.data() +
+      static_cast<size_t>(m_UpmixStagedSamples) * static_cast<size_t>(m_Channels)) };
+    const int converted = swr_convert(m_UpmixResampler, output, capacity,
+      const_cast<const uint8_t**>(frame->extended_data), validSamples);
+    if (converted < 0) return false;
+    m_UpmixStagedSamples += converted;
+    return true;
+  }
+
+  void CommitStaging(const std::vector<int16_t>& staging, int stagedSamples,
+                     std::vector<int16_t>& pcm) {
+    const size_t count = static_cast<size_t>(stagedSamples) *
+      static_cast<size_t>(m_Channels);
+    pcm.insert(pcm.end(), staging.begin(), staging.begin() + count);
   }
 
   bool AppendPcm(AVFrame* frame, int validSamples, std::vector<int16_t>& pcm) {
     AVChannelLayout input = {};
-    if (av_channel_layout_copy(&input, &frame->ch_layout) < 0) return false;
-    const bool ready = Configure(input, static_cast<AVSampleFormat>(frame->format), frame->sample_rate);
+    if (frame->ch_layout.nb_channels > 0) {
+      if (av_channel_layout_copy(&input, &frame->ch_layout) < 0) return false;
+    } else {
+      av_channel_layout_default(&input, m_Channels);
+    }
+    const int rate = frame->sample_rate > 0 ? frame->sample_rate : m_Context->sample_rate;
+    SwrContext*& activeResampler = m_BypassResampler ? m_BypassResampler : m_Resampler;
+    AVChannelLayout*& activeLayout = m_BypassResampler ? m_BypassInputLayout : m_InputLayout;
+    AVSampleFormat& activeFormat = m_BypassResampler ? m_BypassInputFormat : m_InputFormat;
+    int& activeRate = m_BypassResampler ? m_BypassInputRate : m_InputRate;
+    const bool ready = rate > 0 && ConfigureContext(activeResampler,
+      activeLayout, activeFormat, activeRate, input,
+      static_cast<AVSampleFormat>(frame->format), rate);
     av_channel_layout_uninit(&input);
     if (!ready) return false;
-    const int capacity = swr_get_out_samples(m_Resampler, validSamples);
+    const int capacity = swr_get_out_samples(activeResampler, validSamples);
     if (capacity <= 0) return false;
     const size_t offset = pcm.size();
     pcm.resize(offset + static_cast<size_t>(capacity) * static_cast<size_t>(m_Channels));
     uint8_t* output[] = { reinterpret_cast<uint8_t*>(pcm.data() + offset) };
-    const int converted = swr_convert(m_Resampler, output, capacity,
+    const int converted = swr_convert(activeResampler, output, capacity,
       const_cast<const uint8_t**>(frame->extended_data), validSamples);
     if (converted < 0) return false;
     pcm.resize(offset + static_cast<size_t>(converted) * static_cast<size_t>(m_Channels));
     return true;
   }
-  bool Configure(const AVChannelLayout& input, AVSampleFormat format, int rate) {
-    if (m_Resampler && m_InputLayout && av_channel_layout_compare(m_InputLayout, &input) == 0 &&
-        m_InputFormat == format && m_InputRate == rate) return true;
-    swr_free(&m_Resampler);
-    if (m_InputLayout) { av_channel_layout_uninit(m_InputLayout); av_freep(&m_InputLayout); }
-    AVChannelLayout output = {};
-    av_channel_layout_from_mask(&output, m_OutputLayout);
-    const int result = swr_alloc_set_opts2(&m_Resampler, &output, AV_SAMPLE_FMT_S16, 48000,
-      &input, format, rate, 0, nullptr);
-    av_channel_layout_uninit(&output);
-    if (result < 0 || !m_Resampler || swr_init(m_Resampler) < 0) return false;
-    m_InputLayout = static_cast<AVChannelLayout*>(av_mallocz(sizeof(AVChannelLayout)));
-    if (!m_InputLayout || av_channel_layout_copy(m_InputLayout, &input) < 0) {
-      if (m_InputLayout) av_freep(&m_InputLayout);
-      swr_free(&m_Resampler); return false;
-    }
-    m_InputFormat = format; m_InputRate = rate;
-    return true;
-  }
+
   SurroundUpmixFilter m_UpmixFilter;
   std::atomic<bool> m_UpmixEnabled{false};
+  std::atomic<bool> m_UpmixFailed{false};
+  std::atomic<int> m_UpmixFailureCode{kFailureNone};
+  std::atomic<uint32_t> m_UpmixFailureCount{0};
   AVCodecContext* m_Context = nullptr;
   AVFrame* m_Frame = nullptr;
-  SwrContext* m_Resampler = nullptr;
+  SwrContext* m_Resampler = nullptr; // Original bypass context; never touched by upmix.
+  SwrContext* m_BypassResampler = nullptr; // Independent context used after upmix starts.
+  SwrContext* m_UpmixResampler = nullptr;
   AVChannelLayout* m_InputLayout = nullptr;
+  AVChannelLayout* m_BypassInputLayout = nullptr;
   AVSampleFormat m_InputFormat = AV_SAMPLE_FMT_NONE;
-  int m_InputRate = 0, m_Channels = 0;
+  AVSampleFormat m_BypassInputFormat = AV_SAMPLE_FMT_NONE;
+  int m_InputRate = 0, m_BypassInputRate = 0, m_Channels = 0;
   uint64_t m_OutputLayout = 0;
   uint64_t m_OpusInputLayout = 0;
   bool m_IsOpus = false;
+  int m_MaxPacketFrames = 0, m_MaxPacketSamples = 0;
+  std::vector<int16_t> m_UpmixPcmStaging;
+  std::vector<int16_t> m_BypassPcmStaging;
+  int m_UpmixStagedSamples = 0, m_BypassStagedSamples = 0;
+  bool m_BypassStagingOverflow = false;
   std::atomic<uint64_t> m_TimeNs{0}, m_Count{0};
 };
-
 /* The manually mapped host does not run C++ global constructors. */
 static DolbyPcmDecoder* s_decoder;
 static std::vector<int16_t>* s_pcm;
@@ -255,6 +544,12 @@ extern "C" int dolby_pcm_decoder_init(int eac3, int channels) {
 extern "C" int dolby_pcm_decoder_set_upmix_enabled(int enabled) {
   if (!s_decoder) return -1;
   s_decoder->SetUpmixEnabled(enabled != 0);
+  return 0;
+}
+extern "C" int dolby_pcm_decoder_get_upmix_failure(int* failureCode, uint32_t* failureCount) {
+  if (!s_decoder || !failureCode || !failureCount) return -1;
+  *failureCode = s_decoder->UpmixFailureCode();
+  *failureCount = s_decoder->UpmixFailureCount();
   return 0;
 }
 extern "C" int dolby_pcm_decoder_process(const uint8_t* data, int size, int stats,

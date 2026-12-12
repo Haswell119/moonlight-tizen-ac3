@@ -12,6 +12,8 @@ extern "C" {
 #include <libavutil/samplefmt.h>
 }
 
+#include "surround_upmix_stages.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -37,6 +39,8 @@ public:
   inline static std::atomic<uint64_t> s_TestProcessCalls{0};
 #endif
   bool IsActive() const { return m_Graph != nullptr; }
+  int GetFailureStage() const { return m_FailureStage; }
+  int GetFailureAvError() const { return m_FailureAvError; }
 #ifdef MOONLIGHT_UPMIX_TESTING
   enum TestFailurePoint {
     TestFailNone = 0,
@@ -70,17 +74,29 @@ public:
 #ifdef MOONLIGHT_UPMIX_TESTING
     s_TestProcessCalls.fetch_add(1, std::memory_order_relaxed);
 #endif
-    if (input == nullptr || input->nb_samples <= 0 || !output) return false;
+    if (input == nullptr || input->nb_samples <= 0 || !output) {
+      RecordFailure(SurroundUpmixStages::FilterProcessInput);
+      return false;
+    }
     if (m_Graph == nullptr && !Initialize(input)) return false;
-    if (!Matches(input)) return false;
+    if (!Matches(input)) {
+      RecordFailure(SurroundUpmixStages::FilterProcessFormat);
+      return false;
+    }
 
     m_PendingSamples += input->nb_samples;
 #ifdef MOONLIGHT_UPMIX_TESTING
-    if (ShouldInjectTestFailure(TestFailSourceSend)) return false;
+    if (ShouldInjectTestFailure(TestFailSourceSend)) {
+      RecordFailure(SurroundUpmixStages::FilterProcessSourceSend);
+      return false;
+    }
 #endif
     const int result = av_buffersrc_add_frame_flags(
       m_Source, input, AV_BUFFERSRC_FLAG_KEEP_REF);
-    if (result < 0) return false;
+    if (result < 0) {
+      RecordFailure(SurroundUpmixStages::FilterProcessSourceSend, result);
+      return false;
+    }
     return Drain(output, 0);
   }
 
@@ -89,18 +105,27 @@ public:
   bool Flush(const OutputCallback& output) {
     if (m_Graph == nullptr) return true;
 #ifdef MOONLIGHT_UPMIX_TESTING
-    if (ShouldInjectTestFailure(TestFailFlushSource)) return false;
+    if (ShouldInjectTestFailure(TestFailFlushSource)) {
+      RecordFailure(SurroundUpmixStages::FilterFlushSourceSend);
+      return false;
+    }
 #endif
     const int realSamples = m_PendingSamples;
     if (realSamples > 0) {
       const int padding = (512 - (realSamples % 512)) % 512;
       if (padding > 0) {
-        if (m_SilenceFrame == nullptr) return false;
+        if (m_SilenceFrame == nullptr) {
+          RecordFailure(SurroundUpmixStages::FilterFlushSilenceFrame);
+          return false;
+        }
         m_SilenceFrame->nb_samples = padding;
         m_PendingSamples += padding;
         const int result = av_buffersrc_add_frame_flags(
           m_Source, m_SilenceFrame, AV_BUFFERSRC_FLAG_KEEP_REF);
-        if (result < 0) return false;
+        if (result < 0) {
+          RecordFailure(SurroundUpmixStages::FilterFlushSourceSend, result);
+          return false;
+        }
       }
 #ifdef MOONLIGHT_UPMIX_TESTING
       m_TestInFlush = true;
@@ -134,31 +159,54 @@ private:
       av_channel_layout_compare(&frame->ch_layout, &m_InputLayout) == 0;
   }
 
+  void RecordFailure(int stage, int avError = SurroundUpmixStages::NoAvError) {
+    if (m_FailureStage != 0) return;
+    m_FailureStage = stage;
+    m_FailureAvError = avError;
+  }
+
   bool Initialize(const AVFrame* input) {
-    if (input->ch_layout.nb_channels <= 2 ||
+    AVFilterGraph* graph = nullptr;
+    AVFrame* sinkFrame = nullptr;
+    AVFrame* silenceFrame = nullptr;
+    AVChannelLayout target = {};
+    auto fail = [&](int stage, int avError = SurroundUpmixStages::NoAvError) {
+      RecordFailure(stage, avError);
+      av_frame_free(&sinkFrame);
+      av_frame_free(&silenceFrame);
+      avfilter_graph_free(&graph);
+      av_channel_layout_uninit(&target);
+      av_channel_layout_uninit(&m_InputLayout);
+      return false;
+    };
+
+    if (input == nullptr || input->ch_layout.nb_channels <= 2 ||
         av_channel_layout_index_from_channel(&input->ch_layout, AV_CHAN_FRONT_LEFT) < 0 ||
         av_channel_layout_index_from_channel(&input->ch_layout, AV_CHAN_FRONT_RIGHT) < 0 ||
         input->sample_rate <= 0 || av_get_sample_fmt_name(
           static_cast<AVSampleFormat>(input->format)) == nullptr) {
-      return false;
+      return fail(SurroundUpmixStages::FilterInputValidation);
     }
 
     char layout[128];
     char outputLayout[128];
-    if (av_channel_layout_describe(&input->ch_layout, layout, sizeof(layout)) < 0)
-      return false;
-    AVChannelLayout target = {};
+    int result = av_channel_layout_describe(&input->ch_layout, layout, sizeof(layout));
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterInputLayoutDescribe, result);
+
     if (m_OutputLayout != 0) {
-      if (av_channel_layout_from_mask(&target, m_OutputLayout) < 0) return false;
+      result = av_channel_layout_from_mask(&target, m_OutputLayout);
     } else if (input->ch_layout.nb_channels == 8) {
-      if (av_channel_layout_from_mask(&target, AV_CH_LAYOUT_7POINT1) < 0) return false;
+      result = av_channel_layout_from_mask(&target, AV_CH_LAYOUT_7POINT1);
     } else {
-      if (av_channel_layout_from_mask(&target, AV_CH_LAYOUT_5POINT1) < 0) return false;
+      result = av_channel_layout_from_mask(&target, AV_CH_LAYOUT_5POINT1);
     }
-    if (av_channel_layout_describe(&target, outputLayout, sizeof(outputLayout)) < 0) {
-      av_channel_layout_uninit(&target);
-      return false;
-    }
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterOutputLayoutCreate, result);
+
+    result = av_channel_layout_describe(&target, outputLayout, sizeof(outputLayout));
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterOutputLayoutDescribe, result);
 
     char sourceArgs[512];
     std::snprintf(sourceArgs, sizeof(sourceArgs),
@@ -171,88 +219,104 @@ private:
       "chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5", outputLayout);
 
 #ifdef MOONLIGHT_UPMIX_TESTING
-    if (ShouldInjectTestFailure(TestFailGraphAllocation)) return false;
+    if (ShouldInjectTestFailure(TestFailGraphAllocation))
+      return fail(SurroundUpmixStages::FilterGraphAllocate, AVERROR(ENOMEM));
 #endif
-    AVFilterGraph* graph = avfilter_graph_alloc();
-    AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
+    graph = avfilter_graph_alloc();
+    if (graph == nullptr)
+      return fail(SurroundUpmixStages::FilterGraphAllocate, AVERROR(ENOMEM));
+
     const AVFilter* sourceFilter = avfilter_get_by_name("abuffer");
     const AVFilter* panFilter = avfilter_get_by_name("pan");
     const AVFilter* surroundFilter = avfilter_get_by_name("surround");
     const AVFilter* sinkFilter = avfilter_get_by_name("abuffersink");
-    int result = graph == nullptr ? AVERROR(ENOMEM) :
-      (!sourceFilter || !panFilter || !surroundFilter || !sinkFilter)
-        ? AVERROR_FILTER_NOT_FOUND
-        : avfilter_graph_create_filter(&source, sourceFilter,
-            "upmix_input", sourceArgs, nullptr, graph);
-    if (result >= 0)
-      result = avfilter_graph_create_filter(&pan, panFilter,
-        "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
-    if (result >= 0)
-      result = avfilter_graph_create_filter(&surround, surroundFilter,
-        "upmix_surround", surroundArgs, nullptr, graph);
-    if (result >= 0) {
-      // Configure abuffersink before initialization: sample_formats is not a
-      // runtime option in FFmpeg 9.0.2.
-      sink = avfilter_graph_alloc_filter(graph, sinkFilter, "upmix_output");
-      if (sink == nullptr) {
-        result = AVERROR(ENOMEM);
-      } else {
-        const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
-        result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
-          0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
-        if (result >= 0) result = avfilter_init_str(sink, nullptr);
-      }
-    }
-    if (result >= 0) result = avfilter_link(source, 0, pan, 0);
-    if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
-    if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
-    if (result >= 0) result = avfilter_graph_config(graph, nullptr);
+    if (!sourceFilter || !panFilter || !surroundFilter || !sinkFilter)
+      return fail(SurroundUpmixStages::FilterLookup, AVERROR_FILTER_NOT_FOUND);
 
-    av_channel_layout_uninit(&target);
-    if (result < 0) {
-      avfilter_graph_free(&graph);
-      return false;
-    }
+    AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
+    result = avfilter_graph_create_filter(&source, sourceFilter,
+      "upmix_input", sourceArgs, nullptr, graph);
+    if (result < 0) return fail(SurroundUpmixStages::FilterSourceCreate, result);
+
+    result = avfilter_graph_create_filter(&pan, panFilter,
+      "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
+    if (result < 0) return fail(SurroundUpmixStages::FilterPanCreate, result);
+
+    result = avfilter_graph_create_filter(&surround, surroundFilter,
+      "upmix_surround", surroundArgs, nullptr, graph);
+    if (result < 0) return fail(SurroundUpmixStages::FilterSurroundCreate, result);
+
+    // Configure abuffersink before initialization: sample_formats is not a
+    // runtime option in FFmpeg 9.0.2.
+    sink = avfilter_graph_alloc_filter(graph, sinkFilter, "upmix_output");
+    if (sink == nullptr)
+      return fail(SurroundUpmixStages::FilterSinkAllocate, AVERROR(ENOMEM));
+
+    const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
+    result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
+      0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
+    if (result < 0) return fail(SurroundUpmixStages::FilterSinkOptions, result);
+
+    result = avfilter_init_str(sink, nullptr);
+    if (result < 0) return fail(SurroundUpmixStages::FilterSinkInitialize, result);
+
+    result = avfilter_link(source, 0, pan, 0);
+    if (result < 0) return fail(SurroundUpmixStages::FilterLinkSourcePan, result);
+
+    result = avfilter_link(pan, 0, surround, 0);
+    if (result < 0) return fail(SurroundUpmixStages::FilterLinkPanSurround, result);
+
+    result = avfilter_link(surround, 0, sink, 0);
+    if (result < 0) return fail(SurroundUpmixStages::FilterLinkSurroundSink, result);
+
+    result = avfilter_graph_config(graph, nullptr);
+    if (result < 0) return fail(SurroundUpmixStages::FilterGraphConfig, result);
+
 #ifdef MOONLIGHT_UPMIX_TESTING
-    if (ShouldInjectTestFailure(TestFailGraphInitialization)) {
-      avfilter_graph_free(&graph);
-      return false;
-    }
+    if (ShouldInjectTestFailure(TestFailGraphInitialization))
+      return fail(SurroundUpmixStages::FilterTestInitialization);
 #endif
 
-    AVFrame* sinkFrame = av_frame_alloc();
-    AVFrame* silenceFrame = av_frame_alloc();
-    if (sinkFrame == nullptr || silenceFrame == nullptr) {
-      av_frame_free(&sinkFrame);
-      av_frame_free(&silenceFrame);
-      avfilter_graph_free(&graph);
-      return false;
-    }
+    sinkFrame = av_frame_alloc();
+    if (sinkFrame == nullptr)
+      return fail(SurroundUpmixStages::FilterSinkFrameAllocate, AVERROR(ENOMEM));
+
+    silenceFrame = av_frame_alloc();
+    if (silenceFrame == nullptr)
+      return fail(SurroundUpmixStages::FilterSilenceFrameAllocate, AVERROR(ENOMEM));
+
     silenceFrame->format = input->format;
     silenceFrame->sample_rate = input->sample_rate;
     silenceFrame->nb_samples = 512;
-    if (av_channel_layout_copy(&silenceFrame->ch_layout, &input->ch_layout) < 0 ||
-        av_frame_get_buffer(silenceFrame, 0) < 0 ||
-        av_samples_set_silence(silenceFrame->extended_data, 0, 512,
-          input->ch_layout.nb_channels,
-          static_cast<AVSampleFormat>(input->format)) < 0) {
-      av_frame_free(&sinkFrame);
-      av_frame_free(&silenceFrame);
-      avfilter_graph_free(&graph);
-      return false;
-    }
+
+    result = av_channel_layout_copy(&silenceFrame->ch_layout, &input->ch_layout);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSilenceLayoutCopy, result);
+
+    result = av_frame_get_buffer(silenceFrame, 0);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSilenceBufferAllocate, result);
+
+    result = av_samples_set_silence(silenceFrame->extended_data, 0, 512,
+      input->ch_layout.nb_channels, static_cast<AVSampleFormat>(input->format));
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSilenceInitialize, result);
+
+    result = av_channel_layout_copy(&m_InputLayout, &input->ch_layout);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterInputLayoutCopy, result);
 
     m_Graph = graph;
+    graph = nullptr;
     m_SinkFrame = sinkFrame;
+    sinkFrame = nullptr;
     m_SilenceFrame = silenceFrame;
+    silenceFrame = nullptr;
     m_Source = source;
     m_Sink = sink;
     m_InputFormat = input->format;
     m_InputRate = input->sample_rate;
-    if (av_channel_layout_copy(&m_InputLayout, &input->ch_layout) < 0) {
-      Cleanup();
-      return false;
-    }
+    av_channel_layout_uninit(&target);
     return true;
   }
 
@@ -260,10 +324,16 @@ private:
     int realRemaining = maximumRealSamples;
     while (true) {
       AVFrame* frame = m_SinkFrame;
-      if (frame == nullptr) return false;
+      if (frame == nullptr) {
+        RecordFailure(SurroundUpmixStages::FilterDrainFrame);
+        return false;
+      }
       av_frame_unref(frame);
 #ifdef MOONLIGHT_UPMIX_TESTING
-      if (ShouldInjectTestFailure(TestFailSinkRead)) return false;
+      if (ShouldInjectTestFailure(TestFailSinkRead)) {
+        RecordFailure(SurroundUpmixStages::FilterDrainSinkRead);
+        return false;
+      }
 #endif
       const int result = av_buffersink_get_frame(m_Sink, frame);
       if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
@@ -271,6 +341,7 @@ private:
         break;
       }
       if (result < 0) {
+        RecordFailure(SurroundUpmixStages::FilterDrainSinkRead, result);
         av_frame_unref(frame);
         return false;
       }
@@ -283,22 +354,26 @@ private:
 #ifdef MOONLIGHT_UPMIX_TESTING
           if (ShouldInjectTestFailure(TestFailException)) throw std::bad_alloc();
           if (ShouldInjectTestFailure(TestFailOutputCallback)) {
+            RecordFailure(SurroundUpmixStages::FilterDrainCallback);
             av_frame_unref(frame);
             return false;
           }
 #endif
           accepted = output(frame, validSamples);
         } catch (...) {
+          RecordFailure(SurroundUpmixStages::FilterDrainCallback);
           av_frame_unref(frame);
           return false;
         }
       }
       if (!accepted) {
+        RecordFailure(SurroundUpmixStages::FilterDrainOutputRejected);
         av_frame_unref(frame);
         return false;
       }
 #ifdef MOONLIGHT_UPMIX_TESTING
       if (m_TestInFlush && ShouldInjectTestFailure(TestFailFlushAfterOutput)) {
+        RecordFailure(SurroundUpmixStages::FilterDrainCallback);
         av_frame_unref(frame);
         return false;
       }
@@ -320,6 +395,8 @@ private:
   int m_InputRate = 0;
   int m_PendingSamples = 0;
   uint64_t m_OutputLayout = 0;
+  int m_FailureStage = 0;
+  int m_FailureAvError = SurroundUpmixStages::NoAvError;
 #ifdef MOONLIGHT_UPMIX_TESTING
   inline static std::atomic<int> s_TestFailPoint{TestFailNone};
   inline static std::atomic<int> s_TestFailAfter{0};

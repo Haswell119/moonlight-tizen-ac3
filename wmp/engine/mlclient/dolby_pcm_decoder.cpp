@@ -25,7 +25,8 @@ public:
   }
 
   int UpmixFailureCode() const {
-    return m_UpmixFailureCode.load(std::memory_order_acquire);
+    if (!m_UpmixFailed.load(std::memory_order_acquire)) return kFailureNone;
+    return m_UpmixFailureCode.load(std::memory_order_relaxed);
   }
   uint32_t UpmixFailureCount() const {
     return m_UpmixFailureCount.load(std::memory_order_acquire);
@@ -290,9 +291,9 @@ public:
     m_UpmixStagedSamples = m_BypassStagedSamples = 0;
     m_MaxPacketFrames = m_MaxPacketSamples = 0;
     m_UpmixEnabled.store(false, std::memory_order_relaxed);
-    m_UpmixFailed.store(false, std::memory_order_relaxed);
     m_UpmixFailureCode.store(kFailureNone, std::memory_order_relaxed);
     m_UpmixFailureCount.store(0, std::memory_order_relaxed);
+    m_UpmixFailed.store(false, std::memory_order_release);
     m_Channels = 0;
     m_InputFormat = m_BypassInputFormat = AV_SAMPLE_FMT_NONE;
     m_InputRate = m_BypassInputRate = 0;
@@ -318,13 +319,19 @@ private:
       currentSamples <= m_MaxPacketSamples - nextSamples;
   }
 
+  // Atomic-only publication path: the code CAS elects one writer, then the
+  // release flag makes the already-published reason visible to readers.
+  bool PublishUpmixFailure(int code) {
+    int expected = kFailureNone;
+    if (!m_UpmixFailureCode.compare_exchange_strong(expected, code,
+          std::memory_order_relaxed, std::memory_order_relaxed)) return false;
+    m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
+    m_UpmixFailed.store(true, std::memory_order_release);
+    return true;
+  }
+
   void MarkUpmixFailed(int code) {
-    bool expected = false;
-    if (m_UpmixFailed.compare_exchange_strong(expected, true,
-          std::memory_order_acq_rel, std::memory_order_acquire)) {
-      m_UpmixFailureCode.store(code, std::memory_order_release);
-      m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
-    }
+    if (!PublishUpmixFailure(code)) return;
     m_UpmixEnabled.store(false, std::memory_order_release);
     m_UpmixFilter.Cleanup();
     swr_free(&m_UpmixResampler);

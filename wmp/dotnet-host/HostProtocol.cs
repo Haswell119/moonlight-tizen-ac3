@@ -54,6 +54,8 @@ namespace MoonlightWmpHost
         private static readonly object SurroundUpmixRequestGate = new object();
         private static readonly Dictionary<ulong, SurroundUpmixPendingRequest> SurroundUpmixRequests =
             new Dictionary<ulong, SurroundUpmixPendingRequest>();
+        private static readonly SurroundUpmixFailureCoordinator SurroundUpmixFailure =
+            new SurroundUpmixFailureCoordinator();
         private static long _nextSurroundUpmixRequestId;
         private static Thread _worker;
         private static bool _workerActive;
@@ -1372,39 +1374,124 @@ namespace MoonlightWmpHost
 
         internal static void NativeSurroundUpmixCompleted(ulong requestId, int enabled, int success)
         {
-            SurroundUpmixPendingRequest pending;
-            lock (SurroundUpmixRequestGate)
-            {
-                if (!SurroundUpmixRequests.TryGetValue(requestId, out pending))
-                    return;
-                SurroundUpmixRequests.Remove(requestId);
-            }
-
+            // The native callback may run on the audio thread. It only queues work;
+            // dictionary access, native status queries and MessagePort sends happen
+            // on a managed ThreadPool worker.
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
-                var request = (SurroundUpmixPendingRequest)state;
+                var completion = (SurroundUpmixCompletion)state;
+                SurroundUpmixPendingRequest request = null;
+                string responseStatus = "error";
+                string responsePayload = "{\"error\":\"audio_processing_rejected\"}";
+                bool requestRemoved = false;
+                bool responseAttempted = false;
                 try
                 {
-                    if (success != 0 && request.Enabled == (enabled != 0))
+                    lock (SurroundUpmixRequestGate)
                     {
+                        // Lookup and removal are one atomic ownership transfer. A
+                        // second completion or FAILED poll cannot claim this request.
+                        if (!SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                            return;
+
                         EngineApi engine = _engine;
-                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 0;
-                        Respond(request.AppId, request.RemotePort, request.MessageId, "ok",
-                            "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 16;
+                        bool finalSuccess = engine != null &&
+                            SurroundUpmixFailure.CompletionSucceeded(completion.Success, status) &&
+                            request.Enabled == (completion.Enabled != 0);
+                        SurroundUpmixRequests.Remove(completion.RequestId);
+                        requestRemoved = true;
+
+                        if (finalSuccess)
+                        {
+                            responseStatus = "ok";
+                            responsePayload = "{\"status\":" +
+                                status.ToString(CultureInfo.InvariantCulture) + "}";
+                        }
                     }
-                    else
-                    {
-                        Respond(request.AppId, request.RemotePort, request.MessageId, "error",
-                            "{\"error\":\"audio_processing_rejected\"}");
-                    }
+
+                    // MessagePort delivery is outside the gate; it cannot stall
+                    // ownership transfer for other requests or the FAILED poll.
+                    responseAttempted = true;
+                    Respond(request.AppId, request.RemotePort, request.MessageId,
+                        responseStatus, responsePayload);
                 }
                 catch (Exception ex)
                 {
+                    if (!responseAttempted)
+                    {
+                        if (!requestRemoved)
+                        {
+                            lock (SurroundUpmixRequestGate)
+                            {
+                                if (SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                                {
+                                    SurroundUpmixRequests.Remove(completion.RequestId);
+                                    requestRemoved = true;
+                                }
+                                else
+                                {
+                                    request = null;
+                                }
+                            }
+                        }
+                        if (request != null)
+                        {
+                            try
+                            {
+                                responseAttempted = true;
+                                Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                                    "{\"error\":\"audio_processing_rejected\"}");
+                            }
+                            catch (Exception responseException)
+                            {
+                                Log.Error("WMP surround upmix completion error response failed: " +
+                                    responseException.Message);
+                            }
+                        }
+                    }
                     Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
+                }
+            }, new SurroundUpmixCompletion(requestId, enabled, success));
+        }
+
+        private sealed class SurroundUpmixCompletion
+        {
+            internal readonly ulong RequestId;
+            internal readonly int Enabled;
+            internal readonly int Success;
+
+            internal SurroundUpmixCompletion(ulong requestId, int enabled, int success)
+            {
+                RequestId = requestId;
+                Enabled = enabled;
+                Success = success;
+            }
+        }
+
+        private static void ResolvePendingSurroundUpmixRequestsAsFailed()
+        {
+            List<SurroundUpmixPendingRequest> failedRequests;
+            lock (SurroundUpmixRequestGate)
+            {
+                failedRequests = new List<SurroundUpmixPendingRequest>(SurroundUpmixRequests.Values);
+                SurroundUpmixRequests.Clear();
+            }
+
+            // MessagePort delivery can block or throw. Never hold the request gate
+            // while responding; the dispatcher attempts every claimed request and
+            // isolates each delivery exception so the FAILED event is still emitted.
+            SurroundUpmixPendingRequestDispatcher.Dispatch(
+                failedRequests,
+                delegate(SurroundUpmixPendingRequest request)
+                {
                     Respond(request.AppId, request.RemotePort, request.MessageId, "error",
                         "{\"error\":\"audio_processing_rejected\"}");
-                }
-            }, pending);
+                },
+                delegate(SurroundUpmixPendingRequest request, Exception ex)
+                {
+                    Log.Error("WMP could not reject pending surround upmix request: " + ex.Message);
+                });
         }
 
         private static void ToggleStats(string appId, string remotePort, string id)
@@ -1778,6 +1865,7 @@ namespace MoonlightWmpHost
                 }
 
                 _workerActive = true;
+                SurroundUpmixFailure.Reset();
                 _activeSessionId = request.SessionId;
                 _stopRequested = false;
                 _statsEnabled = false;
@@ -2541,6 +2629,18 @@ namespace MoonlightWmpHost
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
+
+                    // Failure is persistent in the native processor. Poll only while
+                    // the control MessagePort exists; no native callback performs IPC.
+                    SurroundUpmixFailure.Poll(_port != null,
+                        delegate { return _engine.GetSurroundUpmixStatus(); },
+                        delegate { return _engine.GetSurroundUpmixFailureCode != null ? _engine.GetSurroundUpmixFailureCode() : 0; },
+                        ResolvePendingSurroundUpmixRequestsAsFailed,
+                        delegate(int reason)
+                        {
+                            Event(appId, remotePort, "surroundUpmixFailed",
+                                reason.ToString(CultureInfo.InvariantCulture));
+                        });
                     if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
                     {
                         startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);

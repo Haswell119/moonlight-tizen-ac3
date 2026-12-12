@@ -32,6 +32,7 @@ extern void AudEsplus_SetAudioPlaybackMode(int mode);                 /* audio_o
 extern int AudEsplus_GetActiveAudioCodec(void);
 extern int AudEsplus_GetAudioProcessingRoute(void);
 extern int AudEsplus_GetSurroundUpmixStatus(void);
+extern int AudEsplus_GetSurroundUpmixFailureCode(void);
 extern int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id);
 extern uint32_t AudEsplus_TakeOpusSoftwareDecodeAverageUs(void);
 
@@ -399,6 +400,10 @@ void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, i
 
 int ml_engine_get_surround_upmix_status(void) {
   return AudEsplus_GetSurroundUpmixStatus();
+}
+
+int ml_engine_get_surround_upmix_failure_code(void) {
+  return AudEsplus_GetSurroundUpmixFailureCode();
 }
 
 int ml_engine_set_surround_upmix_enabled(int enabled, uint64_t request_id) {

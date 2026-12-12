@@ -109,7 +109,8 @@ for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_set_log_cb ml_engine_get_stats ml_engine_start_session_v2 ml_engine_last_error \
          ml_engine_set_frame_pacing_enabled ml_engine_start_session_config \
          ml_engine_video_ready ml_engine_transition_hidden ml_engine_get_nudge_diagnostic \
-         ml_engine_get_surround_upmix_status ml_engine_set_surround_upmix_enabled \
+         ml_engine_get_surround_upmix_status ml_engine_get_surround_upmix_failure_code \
+         ml_engine_set_surround_upmix_enabled \
          ml_engine_set_surround_upmix_callback \
          ml_engine_gamepad_arrival ml_engine_gamepad_state \
          wmp_esplus_probe wmp_esplus_probe_result_name wmp_esplus_family_name wmp_esplus_close; do

@@ -755,5 +755,7 @@
   "Your app is already up to date! You're on the latest version.": "Ihre App ist auf dem neuesten Stand! Sie verwenden die aktuellste Version.",
   "Your list is currently empty. Please add your favorite apps to the list.": "Ihre Liste ist leer. Fügen Sie Ihre bevorzugten Apps hinzu.",
   "Your network connection does not seem stable enough.": "Ihre Netzwerkverbindung scheint nicht stabil genug zu sein.",
-  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Ihre Netzwerkverbindung ist nicht leistungsfähig genug. Reduzieren Sie die Video-Bitrate oder verwenden Sie eine schnellere Verbindung."
+  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Ihre Netzwerkverbindung ist nicht leistungsfähig genug. Reduzieren Sie die Video-Bitrate oder verwenden Sie eine schnellere Verbindung.",
+  "Surround upmix failed": "Surround-Upmix fehlgeschlagen",
+  "Surround upmix unavailable": "Surround-Upmix nicht verfügbar"
 }

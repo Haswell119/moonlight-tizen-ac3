@@ -62,6 +62,7 @@ public:
 
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
+  bool PublishUpmixFailure(int code);
   void MarkUpmixFailed(int code);
   bool PrepareUpmixStaging();
   bool EnsureBypassShadow();

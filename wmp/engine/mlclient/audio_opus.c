@@ -13,6 +13,7 @@
 #include "opus_eac3_transcoder.h"
 #include "dolby_pcm_decoder.h"
 #include "mlengine.h"
+#include "surround_upmix_notification.h"
 
 #include "Limelight.h"
 #include "esplus_player.h"
@@ -732,25 +733,53 @@ int AudEsplus_GetActiveAudioCodec(void)
 
 /* 0=unknown, 1=hardware/direct, 2=software processing. The candidate is
  * selected during ESPlus registration and changes if OPUS falls back to PCM. */
+static int audio_surround_upmix_failure_code(void)
+{
+    int failure_code = 0;
+    uint32_t failure_count = 0;
+
+    if (s_dolby_software_active || s_opus_ffmpeg_active) {
+        if (dolby_pcm_decoder_get_upmix_failure(&failure_code, &failure_count) == 0 &&
+            failure_code != 0) return failure_code;
+    }
+    if (s_opus_eac3_transcoding) {
+        if (opus_eac3_transcoder_get_upmix_failure(&failure_code, &failure_count) == 0 &&
+            failure_code != 0) return failure_code;
+    }
+    return 0;
+}
+
+int AudEsplus_GetSurroundUpmixFailureCode(void)
+{
+    int failure_code;
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    failure_code = audio_surround_upmix_failure_code();
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return failure_code;
+}
+
 int AudEsplus_GetSurroundUpmixStatus(void)
 {
     int status = 0;
     int requested_channels;
     int route_available;
     int audio_accepting;
+    int failure_code;
 
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     requested_channels = s_requested_channel_count;
     audio_accepting = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing;
     route_available = audio_accepting && (s_dolby_software_active || s_opus_ffmpeg_active ||
         (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
+    failure_code = audio_surround_upmix_failure_code();
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
 
     if (requested_channels <= 2) return 0;
     status |= 1; /* Visible for every multichannel stream. */
-    if (audio_accepting && route_available) status |= 2;
-    if (__atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE)) status |= 4;
+    if (audio_accepting && route_available && failure_code == 0) status |= 2;
+    if (failure_code == 0 && __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE)) status |= 4;
     if (__atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE) != 0) status |= 8;
+    if (failure_code != 0) status |= 16;
     return status;
 }
 
@@ -758,13 +787,21 @@ static void audio_surround_upmix_complete(uint64_t request_id, int success)
 {
     uint64_t expected = request_id;
     int enabled;
+    int failure_code;
     if (request_id == 0 || request_id == UINT64_MAX) return;
     if (!__atomic_compare_exchange_n(&s_surround_upmix_request_id, &expected,
             0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return;
 
     enabled = __atomic_load_n(&s_surround_upmix_requested, __ATOMIC_ACQUIRE);
-    if (success) {
+    /* Re-read after claiming the request. FAILED published during processing
+     * therefore resolves the pending request unsuccessfully. */
+    failure_code = audio_surround_upmix_failure_code();
+    success = ml_audio_surround_upmix_completion_success(success, failure_code);
+    if (failure_code != 0) {
+        enabled = 0;
+        __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
+    } else if (success) {
         __atomic_store_n(&s_surround_upmix_enabled, enabled, __ATOMIC_RELEASE);
     } else {
         int previous = __atomic_load_n(&s_surround_upmix_previous_enabled, __ATOMIC_ACQUIRE);
@@ -783,7 +820,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     if (request_id == 0) return 0;
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     route_available = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing &&
-        s_requested_channel_count > 2 &&
+        s_requested_channel_count > 2 && audio_surround_upmix_failure_code() == 0 &&
         (s_dolby_software_active || s_opus_ffmpeg_active || (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
     if (!route_available ||
         !__atomic_compare_exchange_n(&s_surround_upmix_request_id, &expected,

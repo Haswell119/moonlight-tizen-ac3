@@ -172,8 +172,11 @@ int ml_engine_video_start_completed(void);
 int ml_engine_get_active_audio_codec(void);
 /* Audio processing route: 0=unknown, 1=hardware/direct, 2=software processing. */
 int ml_engine_get_audio_processing_route(void);
-/* Surround upmix status bits: 1=visible, 2=available, 4=enabled, 8=request pending. */
+/* Surround upmix status bits: 1=visible, 2=available, 4=enabled,
+ * 8=request pending, 16=persistent FAILED state. */
 int ml_engine_get_surround_upmix_status(void);
+/* Persistent native failure reason, or 0 while the session is healthy. */
+int ml_engine_get_surround_upmix_failure_code(void);
 typedef void (*ml_engine_surround_upmix_callback)(uint64_t request_id, int enabled, int success);
 void ml_engine_set_surround_upmix_callback(ml_engine_surround_upmix_callback callback);
 void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success);

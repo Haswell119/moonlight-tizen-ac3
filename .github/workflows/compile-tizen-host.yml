@@ -1,0 +1,73 @@
+name: Compile WMP Tizen host
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/ffmpeg-surround-filter
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: compile-wmp-host-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile MoonlightHost with production Tizen SDK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Log in to GitHub Container Registry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Compile complete WMP host in production build image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          docker pull "$image"
+          docker run --rm --user root \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/runner-temp" \
+            -w /workspace \
+            "$image" bash -lc '
+              set -euo pipefail
+              workspace=/runner-temp/tizen-host-compile-workspace
+              mkdir -p "$workspace"
+              TIZEN_CORE_CLI=/home/tizen/tizen-studio/tools/tizen-core/tz
+
+              # Generate a native Tizen .NET project so the installed SDK/workload
+              # is initialized exactly as it is in the production build image.
+              "$TIZEN_CORE_CLI" new -t TizenServiceApp -n WmpService -T dotnet -p tv-samsung-6.0 -w "$workspace"
+              mapfile -t metadata < <(find "$workspace/WmpService" -type f -name tizen_dotnet_project.yaml -print)
+              test "${#metadata[@]}" -eq 1
+              project="$(dirname "${metadata[0]}")"
+              test -f "$project/tizen-manifest.xml"
+              rm -f "$project/WmpService_App.cs"
+              cp wmp/dotnet-host/Program.cs wmp/dotnet-host/EngineApi.cs \
+                 wmp/dotnet-host/HostLog.cs wmp/dotnet-host/HostProtocol.cs \
+                 wmp/dotnet-host/SurroundUpmixFailureCoordinator.cs \
+                 wmp/dotnet-host/SurroundUpmixPendingRequestDispatcher.cs \
+                 wmp/dotnet-host/ManualLoader.cs wmp/dotnet-host/WmpSupervisor.cs "$project/"
+              cp wmp/dotnet-host/MoonlightHost.csproj "$project/WmpService.csproj"
+              rm -f "$project/MoonlightHost.csproj"
+              sed -i "/<None Include=\"..\/..\/res\/icon.png\"/d" "$project/WmpService.csproj"
+              cp wmp/dotnet-host/tizen-manifest.xml "$project/tizen-manifest.xml"
+              dotnet build "$project/WmpService.csproj" --configuration Release
+              test -s "$project/bin/Release/tizen80/MoonlightHost.dll"
+              echo "PASS: complete MoonlightHost Tizen .NET project compiled in moonlight-tizen-build-env:6.1-v5"
+            '

@@ -561,6 +561,8 @@ const launchedAppIds = [];
 let remotePortNotReadyAttempts = 0;
 let remotePortRequests = 0;
 let nextNativeResponse = null;
+let resolveUpmixStatusRequestSent = null;
+let heldUpmixStatusResponse = null;
 let runningServiceContexts = [];
 let killedServiceContexts = [];
 let launchedServiceCount = 0;
@@ -595,13 +597,29 @@ const remotePort = {
             ? {count: 2, hostCount: 0}
             : request.command === 'toggle_stats'
               ? {enabled: true}
-              : {service: 'ready', engine: 'libmlengine', sessionState: 'idle', running: false,
+              : request.command === 'get_surround_upmix_status'
+                ? {status: 2}
+                : {service: 'ready', engine: 'libmlengine', sessionState: 'idle', running: false,
              workerActive: false, playbackClockAvailable: true, libraryLoaded: true,
              esplus: 'symbols_detected', streamApi: 'set'};
     const nativeResponse = request.command === 'start_session' && nextNativeResponse
       ? nextNativeResponse
       : {status: 'ok', payload};
     if (request.command === 'start_session') nextNativeResponse = null;
+    if (request.command === 'get_surround_upmix_status' && resolveUpmixStatusRequestSent) {
+      heldUpmixStatusResponse = function() {
+        messageListener([
+          {key: 'protocol', value: request.protocol},
+          {key: 'id', value: request.id},
+          {key: 'type', value: 'response'},
+          {key: 'status', value: nativeResponse.status},
+          {key: 'payload', value: JSON.stringify(nativeResponse.payload)}
+        ]);
+      };
+      resolveUpmixStatusRequestSent();
+      resolveUpmixStatusRequestSent = null;
+      return;
+    }
     Promise.resolve().then(() => {
       if (request.command === 'get_new_logs') {
         ['native stage RTSP complete', 'video submit #1 status=ok'].forEach(line => {
@@ -625,8 +643,12 @@ const remotePort = {
 };
 
 const handledEvents = [];
+let upmixFailureStateResetCount = 0;
 const windowEventListeners = Object.create(null);
 const window = {
+  resetSurroundUpmixFailureState() {
+    upmixFailureStateResetCount++;
+  },
   DEBUG_MODE: true,
   getStreamingEngineState() {
     return {active: 'ESPLUSPLAYER', confirmed: true};
@@ -765,6 +787,48 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(status.libraryLoaded, true);
   assert.strictEqual(status.esplus, 'symbols_detected');
   assert.strictEqual(status.streamApi, 'set');
+
+  // The unsolicited terminal event carries its reason in detail and must not
+  // consume or resolve an unrelated request that is still pending.
+  const upmixFailureReasons = [];
+  window.handleSurroundUpmixFailure = function(reason) {
+    upmixFailureReasons.push(reason);
+  };
+  const upmixStatusRequestSent = new Promise(function(resolve) {
+    resolveUpmixStatusRequestSent = resolve;
+  });
+  const pendingUpmixStatus = window.ESPlusPlayerTransport.getSurroundUpmixStatus();
+  await upmixStatusRequestSent;
+  const upmixStatusRequest = pendingMessages[pendingMessages.length - 1];
+  assert.strictEqual(upmixStatusRequest.command, 'get_surround_upmix_status');
+  messageListener([
+    {key: 'protocol', value: 'moonlight-wmp/1'},
+    {key: 'type', value: 'event'},
+    {key: 'event', value: 'surroundUpmixFailed'},
+    {key: 'detail', value: '3'}
+  ]);
+  assert.deepStrictEqual(upmixFailureReasons, [3],
+    'surroundUpmixFailed must forward the decimal reason from detail');
+  assert.strictEqual(typeof heldUpmixStatusResponse, 'function',
+    'the test must hold the real request response while the event is delivered');
+  heldUpmixStatusResponse();
+  const upmixStatusResponse = await pendingUpmixStatus;
+  assert.strictEqual(upmixStatusResponse.status, 'ok',
+    'the unsolicited failure event must not steal a pending request response');
+
+  // A legacy client without the new UI callback must safely ignore the event.
+  delete window.handleSurroundUpmixFailure;
+  const handledBeforeUnknownFailure = handledEvents.length;
+  assert.doesNotThrow(function() {
+    messageListener([
+      {key: 'protocol', value: 'moonlight-wmp/1'},
+      {key: 'type', value: 'event'},
+      {key: 'event', value: 'surroundUpmixFailed'},
+      {key: 'detail', value: '3'}
+    ]);
+  }, 'a client without a failure-event handler must ignore the event without throwing');
+  assert.strictEqual(handledEvents.length, handledBeforeUnknownFailure,
+    'an unknown failure event must not be forwarded into unrelated legacy message handling');
   assert.deepStrictEqual(pendingMessages.slice(0, 2).map(message => message.command),
     ['ping', 'get_status'],
     'preflight must verify readiness and status without sending playback/session commands');
@@ -808,6 +872,8 @@ vm.runInNewContext(source, transportContext);
     fullRange: false
   });
   assert.strictEqual(start.payload.accepted, true);
+  assert.strictEqual(upmixFailureStateResetCount, 1,
+    'starting a new WMP session must reset the previous terminal upmix state');
   assert.strictEqual(killedServiceContexts.length, killedBeforeFirstStream,
     'start_session must reuse the WMP service prepared before host negotiation, without restarting its process');
   const startMessage = pendingMessages[pendingMessages.length - 1];
@@ -1102,7 +1168,8 @@ vm.runInNewContext(source, transportContext);
     .map(message => message.command);
   assert.deepStrictEqual(
     foregroundCommands,
-    ['ping', 'get_status', 'ping', 'start_session', 'ping', 'start_session', 'stop_session', 'toggle_stats'],
+    ['ping', 'get_status', 'ping', 'get_surround_upmix_status', 'ping',
+      'start_session', 'ping', 'start_session', 'stop_session', 'toggle_stats'],
     'foreground transport requests must retain their order independently of passive diagnostic polling'
   );
   assert.ok(pendingMessages.some(message => message.command === 'get_new_logs'),

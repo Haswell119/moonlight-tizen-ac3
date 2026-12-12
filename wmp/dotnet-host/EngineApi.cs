@@ -217,6 +217,9 @@ namespace MoonlightWmpHost
         internal delegate int SurroundUpmixStatusFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int SurroundUpmixFailureCodeFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int SetSurroundUpmixEnabledFn(int enabled, ulong requestId);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -328,6 +331,7 @@ namespace MoonlightWmpHost
         internal readonly ActiveAudioCodecFn GetActiveAudioCodec;
         internal readonly AudioProcessingRouteFn GetAudioProcessingRoute;
         internal readonly SurroundUpmixStatusFn GetSurroundUpmixStatus;
+        internal readonly SurroundUpmixFailureCodeFn GetSurroundUpmixFailureCode;
         internal readonly SetSurroundUpmixEnabledFn SetSurroundUpmixEnabled;
         internal readonly AudioQualityFn GetRequestedAudioQuality;
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
@@ -400,6 +404,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_audio_processing_route");
             GetSurroundUpmixStatus = Bind<SurroundUpmixStatusFn>(
                 resolve, "ml_engine_get_surround_upmix_status");
+            GetSurroundUpmixFailureCode = BindOptional<SurroundUpmixFailureCodeFn>(
+                resolve, "ml_engine_get_surround_upmix_failure_code");
             SetSurroundUpmixEnabled = Bind<SetSurroundUpmixEnabledFn>(
                 resolve, "ml_engine_set_surround_upmix_enabled");
             _setSurroundUpmixCallback = Bind<SetSurroundUpmixCallbackFn>(

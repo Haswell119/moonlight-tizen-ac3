@@ -2,6 +2,8 @@
 // Build-time logging controls. The release build stays quiet unless DEBUG_MODE is injected by CI.
 var DEBUG_MODE = false;
 var LOG_SHOW_PRIVATE_DATA = false;
+var surroundUpmixFailed = false;
+var surroundUpmixFailureReason = null;
 
 // Keep normal runtime logs limited to the small set of lifecycle events useful to users.
 (function installRuntimeLogPolicy() {
@@ -8493,8 +8495,35 @@ function sendKeysMenuOption(id, keysLabel, keyCodes) {
   };
 }
 
+// The native processor resets FAILED at each new WMP session. Mirror that
+// boundary so a later session can offer the control again.
+function resetSurroundUpmixFailureState() {
+  surroundUpmixFailed = false;
+  surroundUpmixFailureReason = null;
+}
+
+// A FAILED upmix is terminal for the current native session. Keep it locally as
+// well as in the native status bit so a stale menu snapshot cannot re-enable it.
+function handleSurroundUpmixFailure(reason) {
+  if (surroundUpmixFailed && surroundUpmixFailureReason !== null) return;
+  surroundUpmixFailed = true;
+  surroundUpmixFailureReason = Number.isFinite(Number(reason)) ? Number(reason) : 0;
+
+  var button = $('#streamMenuToggleSurroundUpmix');
+  if (button.length) {
+    button.prop('disabled', true).attr('aria-disabled', 'true');
+    button.find('.stream-menu-option__label').text(t('Surround upmix unavailable'));
+  }
+  var failureMessage = t('Surround upmix failed');
+  if (surroundUpmixFailureReason !== 0) {
+    failureMessage += ' (' + String(surroundUpmixFailureReason) + ')';
+  }
+  snackbarLog(failureMessage);
+}
+
 // Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
 function getStreamMenuOptions(surroundStatus) {
+  if (surroundUpmixFailed) surroundStatus |= 16;
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8521,8 +8550,9 @@ function getStreamMenuOptions(surroundStatus) {
       icon: 'spatial_tracking',
       option: {
         id: 'streamMenuToggleSurroundUpmix',
-        text: t((surroundStatus & 4) ? 'Disable surround upmix' : 'Enable surround upmix'),
-        disabled: !(surroundStatus & 2) || !!(surroundStatus & 8),
+        text: t((surroundStatus & 16) ? 'Surround upmix unavailable' :
+          ((surroundStatus & 4) ? 'Disable surround upmix' : 'Enable surround upmix')),
+        disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
         action: function() {
           var enable = !(surroundStatus & 4);
           setSurroundUpmixEnabled(enable).then(function() {
@@ -8561,7 +8591,9 @@ function getSurroundUpmixStatus() {
       if (!response || response.status !== 'ok' || !payload || !Number.isFinite(Number(payload.status))) {
         throw new Error('Native surround upmix status request failed.');
       }
-      return Number(payload.status);
+      var status = Number(payload.status);
+      if (status & 16) surroundUpmixFailed = true;
+      return status | (surroundUpmixFailed ? 16 : 0);
     });
   }
   if (typeof Module.getSurroundUpmixStatus !== 'function') return Promise.resolve(0);
@@ -8569,6 +8601,9 @@ function getSurroundUpmixStatus() {
 }
 
 function setSurroundUpmixEnabled(enabled) {
+  if (surroundUpmixFailed) {
+    return Promise.reject(new Error('Surround upmix has failed for this session.'));
+  }
   if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.setSurroundUpmixEnabled !== 'function') {

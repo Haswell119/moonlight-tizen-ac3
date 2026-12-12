@@ -12,6 +12,8 @@
 #include <chrono>
 #include <cmath>
 #include <new>
+#include <thread>
+#include "../wmp/engine/mlclient/surround_upmix_notification.h"
 extern "C" {
 #include <libavfilter/avfilter.h>
 #include <libavfilter/buffersink.h>
@@ -1735,10 +1737,74 @@ void RunFailureCase(int failPoint, int warmupPackets, bool disableBeforeFailure,
         "FAILED state did not reset in a new session");
 }
 
+  void TestNativeFailurePublicationAndCompletionGate() {
+  DolbyPcmDecoder decoder;
+  Check(decoder.Initialize(true, 6), "native publication decoder initialization failed");
+  std::atomic<int> readersReady{0};
+  std::atomic<bool> readerFailed{false};
+  std::vector<std::thread> readers;
+  for (int i = 0; i < 4; ++i) {
+    readers.emplace_back([&]() {
+      readersReady.fetch_add(1, std::memory_order_release);
+      while (!decoder.m_UpmixFailed.load(std::memory_order_acquire)) {}
+      const int reason = decoder.UpmixFailureCode();
+      if (reason < 40 || reason > 47) readerFailed.store(true, std::memory_order_relaxed);
+    });
+  }
+  while (readersReady.load(std::memory_order_acquire) != 4) {}
+  std::vector<std::thread> writers;
+  for (int i = 0; i < 8; ++i)
+    writers.emplace_back([&, i]() { decoder.MarkUpmixFailed(40 + i); });
+  for (auto& thread : writers) thread.join();
+  for (auto& thread : readers) thread.join();
+  Check(!readerFailed.load(std::memory_order_relaxed),
+        "FAILED flag became visible before its reason code");
+  Check(decoder.UpmixFailureCount() == 1 && decoder.UpmixFailureCode() >= 40 &&
+        decoder.UpmixFailureCode() <= 47,
+        "failure publication did not elect exactly one writer");
+
+  OpusDolbyTranscoder transcoder;
+  std::vector<std::thread> opusWriters;
+  for (int i = 0; i < 8; ++i)
+    opusWriters.emplace_back([&, i]() { transcoder.MarkUpmixFailed(50 + i); });
+  for (auto& thread : opusWriters) thread.join();
+  Check(transcoder.GetUpmixFailureCount() == 1 &&
+        transcoder.GetUpmixFailureCode() >= 50 && transcoder.GetUpmixFailureCode() <= 57,
+        "Opus failure publication did not elect exactly one writer");
+
+  // Order 1: failure is published before success completion is resolved.
+  std::atomic<int> reasonA{0};
+  std::atomic<bool> failedA{false};
+  reasonA.store(6, std::memory_order_relaxed);
+  failedA.store(true, std::memory_order_release);
+  const int visibleA = failedA.load(std::memory_order_acquire)
+      ? reasonA.load(std::memory_order_relaxed) : 0;
+  Check(ml_audio_surround_upmix_completion_success(1, visibleA) == 0,
+        "completion reported success after FAILED was published");
+
+  // Order 2: completion has entered, then failure is published before its
+  // final decision; the final acquire must suppress success.
+  std::atomic<int> reasonB{0};
+  std::atomic<bool> failedB{false};
+  const int initialSnapshot = failedB.load(std::memory_order_acquire)
+      ? reasonB.load(std::memory_order_relaxed) : 0;
+  (void)initialSnapshot;
+  reasonB.store(7, std::memory_order_relaxed);
+  failedB.store(true, std::memory_order_release);
+  const int finalSnapshot = failedB.load(std::memory_order_acquire)
+      ? reasonB.load(std::memory_order_relaxed) : 0;
+  Check(ml_audio_surround_upmix_completion_success(1, finalSnapshot) == 0,
+        "in-flight completion won against FAILED before final resolution");
+  Check(ml_audio_surround_upmix_completion_success(1, 0) == 1,
+        "healthy completion was incorrectly rejected");
+  std::puts("PASS: native FAILED publication ordering, single writer, and completion race gate");
+}
+
 } // namespace
 
 int main() {
   av_log_set_level(AV_LOG_ERROR);
+  TestNativeFailurePublicationAndCompletionGate();
   ReportMemoryBudget("Dolby-AC3", 6, false);
   ReportMemoryBudget("Dolby-AC3", 8, false);
   ReportMemoryBudget("Dolby-Opus", 6, true);

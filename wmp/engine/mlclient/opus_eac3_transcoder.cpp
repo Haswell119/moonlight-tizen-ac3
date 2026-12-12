@@ -180,13 +180,17 @@ bool OpusDolbyTranscoder::Initialize(
 }
 
 
+bool OpusDolbyTranscoder::PublishUpmixFailure(int code) {
+  int expected = 0;
+  if (!m_UpmixFailureCode.compare_exchange_strong(expected, code,
+        std::memory_order_relaxed, std::memory_order_relaxed)) return false;
+  m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
+  m_UpmixFailed.store(true, std::memory_order_release);
+  return true;
+}
+
 void OpusDolbyTranscoder::MarkUpmixFailed(int code) {
-  bool expected = false;
-  if (m_UpmixFailed.compare_exchange_strong(expected, true,
-        std::memory_order_acq_rel, std::memory_order_acquire)) {
-    m_UpmixFailureCode.store(code, std::memory_order_release);
-    m_UpmixFailureCount.fetch_add(1, std::memory_order_relaxed);
-  }
+  if (!PublishUpmixFailure(code)) return;
   m_UpmixEnabled.store(false, std::memory_order_release);
   m_UpmixFilter.Cleanup();
   m_UpmixStagedSamples = 0;
@@ -636,7 +640,8 @@ double OpusDolbyTranscoder::GetAverageProcessingLatencyMs() const {
 }
 
 int OpusDolbyTranscoder::GetUpmixFailureCode() const {
-  return m_UpmixFailureCode.load(std::memory_order_acquire);
+  if (!m_UpmixFailed.load(std::memory_order_acquire)) return 0;
+  return m_UpmixFailureCode.load(std::memory_order_relaxed);
 }
 
 uint32_t OpusDolbyTranscoder::GetUpmixFailureCount() const {
@@ -682,9 +687,9 @@ void OpusDolbyTranscoder::Cleanup() {
   m_Channels = 0;
   m_NextEncoderPts = 0;
   m_UpmixEnabled.store(false, std::memory_order_relaxed);
-  m_UpmixFailed.store(false, std::memory_order_relaxed);
   m_UpmixFailureCode.store(0, std::memory_order_relaxed);
   m_UpmixFailureCount.store(0, std::memory_order_relaxed);
+  m_UpmixFailed.store(false, std::memory_order_release);
   m_BypassShadowPrepared = false;
   m_BypassStagingOverflow = false;
   m_UpmixStagedSamples = m_BypassStagedSamples = 0;

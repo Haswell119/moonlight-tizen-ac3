@@ -46,6 +46,12 @@ static bool g_tracker_overflow;
 static size_t g_preroll_stub_calls;
 static uint32_t g_last_preroll_bytes;
 static uint32_t g_last_preroll_codec;
+static int g_stub_upmix_failure_code;
+static int g_inject_failure_on_getter;
+static unsigned g_upmix_notify_count;
+static uint64_t g_upmix_notify_request_id;
+static int g_upmix_notify_enabled;
+static int g_upmix_notify_success;
 
 static thread_lock_entry_t *get_or_create_thread_locked(pthread_t tid, bool create)
 {
@@ -240,9 +246,10 @@ int dolby_pcm_decoder_set_upmix_enabled(int enabled) { (void)enabled; return 0; 
 int opus_eac3_transcoder_set_upmix_enabled(int enabled) { (void)enabled; return 0; }
 void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success)
 {
-    (void)request_id;
-    (void)enabled;
-    (void)success;
+    ++g_upmix_notify_count;
+    g_upmix_notify_request_id = request_id;
+    g_upmix_notify_enabled = enabled;
+    g_upmix_notify_success = success;
 }
 
 #include "../engine/mlclient/audio_opus.c"
@@ -366,6 +373,7 @@ static bool run_smoke_check(void)
 
 
 /* External dependencies are deliberately stubbed at the test boundary. */
+/* Upmix failure getters are healthy-session stubs for this lifecycle-only harness. */
 int opus_eac3_transcoder_process(const uint8_t *data, int size, int collect_stats,
     const uint8_t **packet_data, int *packet_sizes, int packet_capacity,
     int *packet_count)
@@ -375,6 +383,12 @@ int opus_eac3_transcoder_process(const uint8_t *data, int size, int collect_stat
     return -1;
 }
 int opus_eac3_transcoder_frame_samples(void) { return 0; }
+int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
+{
+    if (failure_code) *failure_code = g_stub_upmix_failure_code;
+    if (failure_count) *failure_count = g_stub_upmix_failure_code ? 1u : 0u;
+    return 0;
+}
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 0; }
 int opus_multistream_decode(OpusMSDecoder *st, const unsigned char *data,
     opus_int32 len, opus_int16 *pcm, int frame_size, int decode_fec)
@@ -399,6 +413,16 @@ void mldiag_submit(int is_video, int ok, int status)
 void opus_eac3_transcoder_cleanup(void) {}
 int dolby_pcm_decoder_init(int eac3, int channels)
 { (void)eac3; (void)channels; return -1; }
+int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_count)
+{
+    if (g_inject_failure_on_getter) {
+        g_stub_upmix_failure_code = 7;
+        g_inject_failure_on_getter = 0;
+    }
+    if (failure_code) *failure_code = g_stub_upmix_failure_code;
+    if (failure_count) *failure_count = g_stub_upmix_failure_code ? 1u : 0u;
+    return 0;
+}
 int dolby_pcm_decoder_process(const uint8_t *data, int size, int stats,
     const int16_t **pcm, int *samples)
 {
@@ -1095,6 +1119,88 @@ static bool test_audio_sync_model_ignores_transport_status(void)
            s_audio_sync_diag.policy_dropped == 0;
 }
 
+/* Verifies bit 16, reason retrieval, and request rejection after FAILED. */
+/* Completion tests inject failure both before and during the final decision. */
+static bool test_surround_upmix_failed_status(void)
+{
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    s_audio_accepting = 1;
+    s_audio_rebuilding = 0;
+    s_audio_closing = 0;
+    s_requested_channel_count = 6;
+    s_dolby_software_active = 1;
+    s_opus_ffmpeg_active = 0;
+    s_opus_eac3_transcoding = 0;
+    __atomic_store_n(&s_surround_upmix_enabled, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
+    g_stub_upmix_failure_code = 6;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    const int status = AudEsplus_GetSurroundUpmixStatus();
+    const int reason = AudEsplus_GetSurroundUpmixFailureCode();
+    const int accepted = AudEsplus_SetSurroundUpmixEnabled(1, 42);
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    s_audio_accepting = 0;
+    s_requested_channel_count = 0;
+    s_dolby_software_active = 0;
+    g_stub_upmix_failure_code = 0;
+    __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    return (status & 1) != 0 && (status & 16) != 0 &&
+           (status & 2) == 0 && (status & 4) == 0 &&
+           reason == 6 && accepted == 0;
+}
+
+static bool test_surround_upmix_completion_suppresses_success(void)
+{
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    s_dolby_software_active = 1;
+    s_opus_ffmpeg_active = 0;
+    s_opus_eac3_transcoding = 0;
+    __atomic_store_n(&s_surround_upmix_enabled, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_requested, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_previous_enabled, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, 42, __ATOMIC_RELEASE);
+    g_stub_upmix_failure_code = 6;
+    g_inject_failure_on_getter = 0;
+    g_upmix_notify_count = 0;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    /* Failure published before completion enters. */
+    audio_surround_upmix_complete(42, 1);
+    bool first_ok = g_upmix_notify_count == 1 &&
+        g_upmix_notify_request_id == 42 &&
+        g_upmix_notify_enabled == 0 && g_upmix_notify_success == 0;
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    __atomic_store_n(&s_surround_upmix_enabled, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_requested, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_previous_enabled, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, 43, __ATOMIC_RELEASE);
+    g_stub_upmix_failure_code = 0;
+    g_inject_failure_on_getter = 1;
+    g_upmix_notify_count = 0;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    /* Completion claims the request first; the getter injects FAILED at the
+     * final reason read, before a success callback can be emitted. */
+    audio_surround_upmix_complete(43, 1);
+    bool second_ok = g_upmix_notify_count == 1 &&
+        g_upmix_notify_request_id == 43 &&
+        g_upmix_notify_enabled == 0 && g_upmix_notify_success == 0;
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    s_dolby_software_active = 0;
+    g_stub_upmix_failure_code = 0;
+    g_inject_failure_on_getter = 0;
+    __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return first_ok && second_ok;
+}
+
 static bool test_audio_sync_activation_publishes_session_active(void)
 {
     __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
@@ -1130,6 +1236,14 @@ static bool test_audio_sync_session_reset(void)
 
 static bool run_concurrency_suite(void)
 {
+    if (!test_surround_upmix_completion_suppresses_success()) {
+        fprintf(stderr, "Surround upmix completion/FAILED ordering test failed\\n");
+        return false;
+    }
+    if (!test_surround_upmix_failed_status()) {
+        fprintf(stderr, "Surround upmix FAILED status/reason test failed\\n");
+        return false;
+    }
     bool ok = true;
     if (!test_audio_sync_burst_limit()) { fprintf(stderr, "Audio Sync burst limit failed\\n"); ok = false; }
     if (!test_audio_sync_pause_recovers_admission()) { fprintf(stderr, "Audio Sync pause recovery failed\\n"); ok = false; }

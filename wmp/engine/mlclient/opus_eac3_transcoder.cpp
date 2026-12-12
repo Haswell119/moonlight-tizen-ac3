@@ -727,13 +727,12 @@ bool OpusDolbyTranscoder::Transcode(
     m_EncodeFrame->nb_samples = m_EncoderContext->frame_size;
     m_EncodeFrame->pts = m_NextEncoderPts;
     exceptionStage = SurroundUpmixStages::TranscoderEncoderFrameBuffer;
-    if (av_frame_get_buffer(m_EncodeFrame, 0) < 0 ||
-        av_audio_fifo_read(
+    if (av_frame_get_buffer(m_EncodeFrame, 0) < 0) return false;
+    exceptionStage = SurroundUpmixStages::TranscoderFifoRead;
+    if (av_audio_fifo_read(
           m_AudioFifo,
           reinterpret_cast<void**>(m_EncodeFrame->extended_data),
-          m_EncodeFrame->nb_samples) != m_EncodeFrame->nb_samples) {
-      return false;
-    }
+          m_EncodeFrame->nb_samples) != m_EncodeFrame->nb_samples) return false;
 
 #ifdef MOONLIGHT_UPMIX_TESTING
     if (SurroundUpmixFilter::ShouldInjectTestFailure(

@@ -367,10 +367,10 @@ function renderConnectionWarnings() {
     $('#connection-warnings').text(translateBackendMessage(message));
     fadeInUiElement('connection-warnings', showingStartupSync ? 'inline-flex' : 'inline-block');
   } else {
+    $('#connection-warnings').removeClass('startup-sync-warning');
     fadeOutUiElement('connection-warnings', function() {
       $('#connection-warnings').css('background', 'transparent');
       $('#connection-warnings').text('');
-      $('#connection-warnings').removeClass('startup-sync-warning');
     });
   }
 }

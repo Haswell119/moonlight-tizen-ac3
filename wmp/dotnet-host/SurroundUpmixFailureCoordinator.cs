@@ -22,30 +22,49 @@ namespace MoonlightWmpHost
         {
             if (!messagePortActive || readStatus == null)
                 return false;
-
             int status = readStatus();
             if ((status & FailedStatusBit) == 0)
                 return false;
-
             int reason = readFailureReason != null ? readFailureReason() : 0;
-            return TryDispatch(status, reason, resolvePendingRequests, sendFailureEvent);
+            return TryDispatch(status, resolvePendingRequests,
+                delegate { if (sendFailureEvent != null) sendFailureEvent(reason); });
+        }
+
+        internal bool PollDetailed(bool messagePortActive, Func<int> readStatus,
+            Func<string> readFailureDetail, Action resolvePendingRequests,
+            Action<string> sendFailureEvent)
+        {
+            if (!messagePortActive || readStatus == null)
+                return false;
+            int status = readStatus();
+            if ((status & FailedStatusBit) == 0)
+                return false;
+            string detail = readFailureDetail != null ? readFailureDetail() : "0";
+            if (String.IsNullOrEmpty(detail)) detail = "0";
+            return TryDispatch(status, resolvePendingRequests,
+                delegate { if (sendFailureEvent != null) sendFailureEvent(detail); });
         }
 
         internal bool TryDispatch(int status, int reason,
             Action resolvePendingRequests, Action<int> sendFailureEvent)
         {
+            return TryDispatch(status, resolvePendingRequests,
+                delegate { if (sendFailureEvent != null) sendFailureEvent(reason); });
+        }
+
+        private bool TryDispatch(int status, Action resolvePendingRequests,
+            Action sendFailureEvent)
+        {
             if ((status & FailedStatusBit) == 0)
                 return false;
-
             if (Interlocked.CompareExchange(ref _eventSent, 1, 0) != 0)
                 return false;
-
             try
             {
                 if (resolvePendingRequests != null)
                     resolvePendingRequests();
                 if (sendFailureEvent != null)
-                    sendFailureEvent(reason);
+                    sendFailureEvent();
                 return true;
             }
             catch

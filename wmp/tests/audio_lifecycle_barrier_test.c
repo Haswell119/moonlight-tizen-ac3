@@ -935,6 +935,7 @@ static bool test_audio_pending_duration_limit(void)
     unsigned saved_count;
     size_t saved_bytes;
     uint64_t saved_duration, saved_rebase_pts;
+    int saved_pts_initialized, saved_pts_rebase_to_clock;
     uint8_t *large_payload = NULL;
     bool ok = true;
 
@@ -951,11 +952,15 @@ static bool test_audio_pending_duration_limit(void)
     saved_bytes = s_audio_pending_bytes;
     saved_duration = s_audio_pending_duration_ns;
     saved_rebase_pts = s_audio_pending_rebase_pts_ns;
+    saved_pts_initialized = s_audio_pending_pts_initialized;
+    saved_pts_rebase_to_clock = s_audio_pending_pts_rebase_to_clock;
     s_audio_pending_head = s_audio_pending_tail = NULL;
     s_audio_pending_count = 0;
     s_audio_pending_bytes = 0;
     s_audio_pending_duration_ns = 0;
     s_audio_pending_rebase_pts_ns = 0;
+    s_audio_pending_pts_initialized = 0;
+    s_audio_pending_pts_rebase_to_clock = 0;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
     /* 129 half-millisecond packets exceed the former fixed 128-packet cap. */
@@ -981,7 +986,7 @@ static bool test_audio_pending_duration_limit(void)
          s_audio_pending_duration_ns == AUDIO_PENDING_MAX_DURATION_NS;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
-    audio_pending_clear("duration_limit_test");
+    audio_pending_clear("duration_limit_test", 1);
 
     /* Capacity is temporal, not a second byte-count limit. */
     large_payload = malloc(1024u * 1024u + 1u);
@@ -996,7 +1001,7 @@ static bool test_audio_pending_duration_limit(void)
         ok = ok && audio_pending_enqueue_locked(&packet, 1) == 0 &&
              s_audio_pending_duration_ns == packet.duration_ns;
         pthread_mutex_unlock(&s_audio_pending_lock);
-        audio_pending_clear("duration_limit_large_packet_test");
+        audio_pending_clear("duration_limit_large_packet_test", 1);
         free(large_payload);
     }
 
@@ -1017,6 +1022,8 @@ static bool test_audio_pending_duration_limit(void)
     s_audio_pending_bytes = saved_bytes;
     s_audio_pending_duration_ns = saved_duration;
     s_audio_pending_rebase_pts_ns = saved_rebase_pts;
+    s_audio_pending_pts_initialized = saved_pts_initialized;
+    s_audio_pending_pts_rebase_to_clock = saved_pts_rebase_to_clock;
     pthread_mutex_unlock(&s_audio_pending_lock);
     return ok;
 }
@@ -1237,7 +1244,7 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
 
     /* Remove the packet queued by the NOT_PREPARED adapter stub before restoring
      * the FIFO owned by the surrounding test suite. */
-    audio_pending_clear("startup_gate_test");
+    audio_pending_clear("startup_gate_test", 1);
     pthread_mutex_lock(&s_audio_pending_lock);
     s_audio_pending_head = saved_head;
     s_audio_pending_tail = saved_tail;

@@ -575,7 +575,7 @@ function hidePerformanceStatsForStreamTermination() {
   } else if (typeof hideStreamDiagnosticsLayer === 'function') {
     hideStreamDiagnosticsLayer();
   }
-  $('#connection-warnings').css('display', 'none').text('');
+  $('#connection-warnings').removeClass('startup-sync-warning').css('display', 'none').text('');
   $('#performance-stats').css('display', 'none').text('');
   resetPerformanceStatsOverlayElementsCache();
   resetPerformanceStatsGraph();

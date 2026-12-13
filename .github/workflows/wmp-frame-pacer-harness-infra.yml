@@ -70,6 +70,8 @@ jobs:
           bash wmp/tests/audio_lifecycle_barrier_test.sh
 
       - name: Run WMP audio routing and sustained-backpressure recovery tests
+        env:
+          CC: ${{ matrix.compiler }}
         run: |
           set -eu
           "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pthread \

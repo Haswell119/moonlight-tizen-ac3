@@ -106,6 +106,48 @@ static inline TimeStamp FrameDuration(double samplesPerFrame, double sampleRate)
   return TimeStamp(samplesPerFrame / sampleRate);
 }
 
+class EmssAudioCallbackTimer {
+public:
+  explicit EmssAudioCallbackTimer(MoonlightInstance* instance)
+    : m_Instance(instance),
+      m_Enabled(instance != nullptr &&
+        s_AudioBackend == AudioBackend::Emss &&
+        instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
+        instance->m_SurroundUpmixEnabled.load(std::memory_order_relaxed)),
+      m_Start(m_Enabled ? std::chrono::steady_clock::now()
+                        : std::chrono::steady_clock::time_point{}) {}
+  ~EmssAudioCallbackTimer() {
+    if (!m_Enabled) return;
+    const auto elapsed = std::chrono::steady_clock::now() - m_Start;
+    m_Instance->m_EmssAudioCallbackTiming.Record(static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+  }
+private:
+  MoonlightInstance* m_Instance;
+  bool m_Enabled;
+  std::chrono::steady_clock::time_point m_Start;
+};
+
+static bool AppendMeasuredAudioPacket(
+  samsung::wasm::ElementaryMediaTrack* track,
+  const samsung::wasm::ElementaryMediaPacket& packet) {
+  const bool measure = g_Instance != nullptr &&
+    s_AudioBackend == AudioBackend::Emss &&
+    g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
+    g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
+  const auto start = measure ? std::chrono::steady_clock::now()
+    : std::chrono::steady_clock::time_point{};
+  const bool accepted = track != nullptr && track->AppendPacket(packet);
+  if (measure) {
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    g_Instance->m_EmssAppendPacketTiming.Record(static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+    if (!accepted) g_Instance->m_EmssAppendPacketFailures.fetch_add(
+      1, std::memory_order_relaxed);
+  }
+  return accepted;
+}
+
 static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
   const std::string& dolbyChannelLayout, bool audioSyncEnabled) {
   if (s_DolbyDecoderInitialized) {
@@ -176,7 +218,7 @@ static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, sa
   };
 
   // Attempt to append the packet to the audio track for rendering
-  if (track->AppendPacket(pkt)) {
+  if (AppendMeasuredAudioPacket(track, pkt)) {
     // If successful, update the presentation timestamp for the next packet
     s_pktPts += s_frameDuration;
   } else {
@@ -204,7 +246,7 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
     session_id
   };
 
-  if (track->AppendPacket(pkt)) {
+  if (AppendMeasuredAudioPacket(track, pkt)) {
     s_pktPts += s_frameDuration;
     if (!s_LoggedFirstOpusPassthroughPacket) {
       MoonlightInstance::ClLogMessage("Opus passthrough: first compressed packet accepted by EMSS\n");
@@ -290,6 +332,9 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   // Initialize packet timestamp and per-session audio bitrate counters.
   s_pktPts = 0s;
+  g_Instance->m_EmssAudioCallbackTiming.Reset();
+  g_Instance->m_EmssAppendPacketTiming.Reset();
+  g_Instance->m_EmssAppendPacketFailures.store(0, std::memory_order_relaxed);
   g_Instance->m_AudioBytesReceived.store(0, std::memory_order_relaxed);
   g_Instance->m_AudioBytesOutput.store(0, std::memory_order_relaxed);
 
@@ -499,6 +544,7 @@ void MoonlightInstance::AudDecCleanup(void) {
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
   const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
+  EmssAudioCallbackTimer audioCallbackTimer(g_Instance);
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
@@ -573,7 +619,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
         return; // The surround filter may still be filling its DSP window.
       }
-      if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+      if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
         return;
@@ -594,7 +640,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       0, 0, 0, 1,
       g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(compressedPacket)) {
+    if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, compressedPacket)) {
       ClLogMessage("Append %s audio packet failed\n", codecName);
       return;
     }
@@ -670,7 +716,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         0, 0, 0, 1,
         g_Instance->m_AudioSessionId.load()
       };
-      if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
+      if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, dolbyPacket)) {
         ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
@@ -724,7 +770,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
       0, 0, 0, 1, g_Instance->m_AudioSessionId.load()
     };
-    if (!g_Instance->m_AudioTrack.AppendPacket(pcmPacket)) {
+    if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
       AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
       return;

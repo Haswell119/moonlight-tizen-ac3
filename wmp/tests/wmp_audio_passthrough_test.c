@@ -524,6 +524,37 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     callbacks.cleanup();
 }
 
+static void test_audio_pts_follow_packet_duration_not_callback_time(
+    const audio_test_layout_t *layout)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    unsigned char first[] = { 0x61, 0x01 };
+    unsigned char second[] = { 0x62, 0x02 };
+    unsigned char third[] = { 0x63, 0x03 };
+
+    reset_capture();
+    make_opus_config(&opus, layout->channels);
+    g_ac3 = 0;
+    g_eac3 = 0;
+    AudEsplus_SetDolbyPassthroughEnabled(0);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+
+    g_clock_pts_ns = 500000000ull;
+    submit_audio_sample(&callbacks, (char *)first, sizeof(first));
+    g_clock_pts_ns = 900000000ull;
+    submit_audio_sample(&callbacks, (char *)second, sizeof(second));
+    g_clock_pts_ns = 1400000000ull;
+    submit_audio_sample(&callbacks, (char *)third, sizeof(third));
+
+    assert(g_submit_count == 3);
+    assert(g_submitted_pts[0] == 500000000ull);
+    assert(g_submitted_pts[1] == 510000000ull);
+    assert(g_submitted_pts[2] == 520000000ull);
+    callbacks.cleanup();
+}
+
 static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *layout)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
@@ -854,6 +885,7 @@ int main(void)
         test_transient_audio_submit_retry_queue(layout);
         test_sustained_audio_backpressure_recovers(layout);
         test_opus_passthrough(layout);
+        test_audio_pts_follow_packet_duration_not_callback_time(layout);
         test_opus_to_eac3_is_not_selected_when_dd_is_off(layout);
         test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(layout);
         test_opus_software_fallback(layout);

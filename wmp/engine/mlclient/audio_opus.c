@@ -41,14 +41,12 @@ static int s_opus_ffmpeg_active; /* Process in Moonlight: FFmpeg Opus -> PCM. */
 static int s_opus_fallback_failed;
 static int s_opus_eac3_transcoding;
 static int s_opus_eac3_failed;
-static int s_opus_eac3_pts_initialized;
 static int s_dolby_software_active;
 static int s_surround_upmix_enabled; /* Last state confirmed by the audio processing route. */
 static int s_surround_upmix_requested;
 static int s_surround_upmix_previous_enabled;
 static uint64_t s_surround_upmix_request_id;
 static int s_audio_playback_mode = ML_ENGINE_AUDIO_PLAYBACK_DIRECT;
-static uint64_t s_opus_eac3_next_pts_ns;
 
 #define OPUS_MAX_FRAME_SAMPLES 5760
 
@@ -468,12 +466,15 @@ static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
     while (s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
         audio_pending_packet_t *head = s_audio_pending_head;
         candidate = head->packet;
-        if (candidate.pts_ns == 0 && s_audio_pending_rebase_pts_ns == 0)
-            s_audio_pending_rebase_pts_ns = esplus_stream_clock_pts_ns();
-        if (candidate.pts_ns == 0 && s_audio_pending_rebase_pts_ns == 0)
-            break;
-        if (candidate.pts_ns < s_audio_pending_rebase_pts_ns)
+        if (candidate.pts_ns == 0) {
+            if (s_audio_pending_rebase_pts_ns == 0)
+                s_audio_pending_rebase_pts_ns = esplus_stream_clock_pts_ns();
+            if (s_audio_pending_rebase_pts_ns == 0)
+                break;
             candidate.pts_ns = s_audio_pending_rebase_pts_ns;
+        } else if (candidate.pts_ns < s_audio_pending_rebase_pts_ns) {
+            candidate.pts_ns = s_audio_pending_rebase_pts_ns;
+        }
 
         result = esplus_submit(&candidate);
         audio_diag_record_submit_locked(result, 1);
@@ -496,8 +497,13 @@ static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
     if (sync_admit) {
         if (!s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
             candidate = *packet;
-            if (candidate.pts_ns < s_audio_pending_rebase_pts_ns)
+            if (candidate.pts_ns == 0) {
+                candidate.pts_ns = s_audio_pending_rebase_pts_ns != 0
+                    ? s_audio_pending_rebase_pts_ns
+                    : esplus_stream_clock_pts_ns();
+            } else if (candidate.pts_ns < s_audio_pending_rebase_pts_ns) {
                 candidate.pts_ns = s_audio_pending_rebase_pts_ns;
+            }
             result = esplus_submit(&candidate);
             audio_diag_record_submit_locked(result, 0);
             if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
@@ -1064,8 +1070,6 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
-    s_opus_eac3_pts_initialized = 0;
-    s_opus_eac3_next_pts_ns = 0;
     s_opus_software_active = 0;
     s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
@@ -1164,8 +1168,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
-    s_opus_eac3_pts_initialized = 0;
-    s_opus_eac3_next_pts_ns = 0;
     s_opus_software_active = 0;
     s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
@@ -1375,8 +1377,6 @@ static void ar_cleanup(void)
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
-    s_opus_eac3_pts_initialized = 0;
-    s_opus_eac3_next_pts_ns = 0;
     s_opus_software_active = 0;
     s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
@@ -1457,7 +1457,7 @@ static void ar_decodePlay(char *data, int len)
         packet.data = pcm;
         packet.size = (uint32_t)((size_t)samples * (size_t)s_channel_count * sizeof(*pcm));
         packet.duration_ns = (uint64_t)samples * 1000000000ull / 48000ull;
-        packet.pts_ns = esplus_stream_clock_pts_ns();
+        packet.pts_ns = 0; /* Assigned in FIFO order from accepted packet durations. */
         if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
             __atomic_store_n(&esplus_stats.audio_transcode_latency_us,
                 dolby_pcm_decoder_average_latency_us(), __ATOMIC_RELAXED);
@@ -1501,14 +1501,7 @@ static void ar_decodePlay(char *data, int len)
             packet.data = encoded_data[i];
             packet.size = (uint32_t)encoded_sizes[i];
             packet.duration_ns = (uint64_t)frame_samples * 1000000000ull / DOLBY_SAMPLE_RATE;
-            if (!s_opus_eac3_pts_initialized) {
-                s_opus_eac3_next_pts_ns = esplus_stream_clock_pts_ns();
-                s_opus_eac3_pts_initialized = s_opus_eac3_next_pts_ns != 0;
-            }
-            packet.pts_ns = s_opus_eac3_pts_initialized
-                ? s_opus_eac3_next_pts_ns : 0;
-            if (s_opus_eac3_pts_initialized)
-                s_opus_eac3_next_pts_ns += packet.duration_ns;
+            packet.pts_ns = 0; /* Assigned in FIFO order from accepted packet durations. */
             audio_submit_or_queue(&packet, 5);
         }
         goto producer_done;
@@ -1540,7 +1533,7 @@ static void ar_decodePlay(char *data, int len)
                                  sizeof(*s_software_pcm));
         packet.duration_ns = (uint64_t)samples * 1000000000ull /
                              (uint64_t)s_sample_rate;
-        packet.pts_ns = esplus_stream_clock_pts_ns();
+        packet.pts_ns = 0; /* Assigned in FIFO order from accepted packet durations. */
         audio_submit_or_queue(&packet, 4);
         goto producer_done;
     }
@@ -1554,7 +1547,7 @@ static void ar_decodePlay(char *data, int len)
     packet.data = data; /* original negotiated compressed packet; no PCM stage */
     packet.size = (uint32_t)len;
     packet.duration_ns = duration_ns;
-    packet.pts_ns = esplus_stream_clock_pts_ns();
+    packet.pts_ns = 0; /* Assigned in FIFO order from accepted packet durations. */
     audio_submit_or_queue(&packet,
         (uint32_t)__atomic_load_n(&s_audio_codec_candidate, __ATOMIC_ACQUIRE));
 producer_done:

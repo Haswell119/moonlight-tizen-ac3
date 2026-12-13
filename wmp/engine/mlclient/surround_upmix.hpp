@@ -177,7 +177,7 @@ private:
     AVFrame* sinkFrame = nullptr;
     AVFrame* silenceFrame = nullptr;
     AVChannelLayout target = {};
-    auto fail = [&](int stage, int avError = SurroundUpmixStages::NoAvError) {
+    auto fail = [&](int stage, int avError) {
       RecordFailure(stage, avError);
       av_frame_free(&sinkFrame);
       av_frame_free(&silenceFrame);
@@ -192,7 +192,7 @@ private:
         av_channel_layout_index_from_channel(&input->ch_layout, AV_CHAN_FRONT_RIGHT) < 0 ||
         input->sample_rate <= 0 || av_get_sample_fmt_name(
           static_cast<AVSampleFormat>(input->format)) == nullptr) {
-      return fail(SurroundUpmixStages::FilterInputValidation);
+      return fail(SurroundUpmixStages::FilterInputValidation, SurroundUpmixStages::NoAvError);
     }
 
     char layout[128];
@@ -281,7 +281,7 @@ private:
 
 #ifdef MOONLIGHT_UPMIX_TESTING
     if (ShouldInjectTestFailure(TestFailGraphInitialization))
-      return fail(SurroundUpmixStages::FilterTestInitialization);
+      return fail(SurroundUpmixStages::FilterTestInitialization, SurroundUpmixStages::NoAvError);
 #endif
 
     sinkFrame = av_frame_alloc();

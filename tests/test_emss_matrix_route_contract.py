@@ -91,6 +91,25 @@ def main() -> int:
         require("m_MatrixFrame = av_frame_alloc();" in source,
                 f"{path}: matrix output frame allocation is missing")
 
+    for path, setter_signature, next_signature in (
+        ("wasm/dolby_decoder.cpp",
+         "void DolbySoftwareDecoder::SetUpmixEnabled(",
+         "bool DolbySoftwareDecoder::InitializeOpus("),
+        ("wasm/opus_dolby_transcoder.cpp",
+         "void OpusDolbyTranscoder::SetUpmixEnabled(",
+         "bool OpusDolbyTranscoder::Initialize("),
+    ):
+        source = (ROOT / path).read_text()
+        setter = function_text(source, setter_signature, next_signature)
+        reset_publish = setter.find("m_MatrixResetRequested.store(true")
+        enable_publish = setter.find("m_UpmixEnabled.store(enabled")
+        require(reset_publish >= 0 and enable_publish > reset_publish,
+                f"{path}: UI must publish matrix reset before enabling upmix")
+        require("m_MatrixState" not in setter,
+                f"{path}: UI thread must not mutate the biquad state")
+        require("m_MatrixResetRequested.exchange(false" in source,
+                f"{path}: AudioRecv must consume the matrix reset request")
+
     adapter = (ROOT / "wasm/surround_upmix_matrix_avframe.hpp").read_text()
     require("AV_SAMPLE_FMT_FLTP" in adapter and
             "AV_CH_LAYOUT_5POINT1_BACK" in adapter and

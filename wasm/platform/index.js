@@ -8081,10 +8081,6 @@ function startGame(host, appID) {
       '\n Disable connection warnings: ' + disableWarnings + 
       '\n Performance statistics: ' + performanceStats);
 
-      // Reset session-owned connection warning state before the transition
-      // becomes visible; startRequest is intentionally later in the launch flow.
-      resetConnectionWarnings();
-
       // Reset all per-session diagnostics state for every launch, including
       // direct Smart Hub launches with the overlay preference disabled.
       if (typeof beginPerformanceStatsStream === 'function') {

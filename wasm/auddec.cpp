@@ -110,16 +110,13 @@ class EmssAudioCallbackTimer {
 public:
   explicit EmssAudioCallbackTimer(MoonlightInstance* instance)
     : m_Instance(instance),
-      m_Enabled(instance != nullptr &&
-        s_AudioBackend == AudioBackend::Emss &&
-        instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
-        instance->m_SurroundUpmixEnabled.load(std::memory_order_relaxed)),
+      m_Enabled(instance != nullptr && instance->ShouldMeasureEmssAudioTiming()),
       m_Start(m_Enabled ? std::chrono::steady_clock::now()
                         : std::chrono::steady_clock::time_point{}) {}
   ~EmssAudioCallbackTimer() {
     if (!m_Enabled) return;
     const auto elapsed = std::chrono::steady_clock::now() - m_Start;
-    m_Instance->m_EmssAudioCallbackTiming.Record(static_cast<uint64_t>(
+    m_Instance->RecordEmssAudioCallbackDuration(static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
   }
 private:
@@ -132,18 +129,15 @@ static bool AppendMeasuredAudioPacket(
   samsung::wasm::ElementaryMediaTrack* track,
   const samsung::wasm::ElementaryMediaPacket& packet) {
   const bool measure = g_Instance != nullptr &&
-    s_AudioBackend == AudioBackend::Emss &&
-    g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
-    g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
+    g_Instance->ShouldMeasureEmssAudioTiming();
   const auto start = measure ? std::chrono::steady_clock::now()
     : std::chrono::steady_clock::time_point{};
   const bool accepted = track != nullptr && track->AppendPacket(packet);
   if (measure) {
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    g_Instance->m_EmssAppendPacketTiming.Record(static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
-    if (!accepted) g_Instance->m_EmssAppendPacketFailures.fetch_add(
-      1, std::memory_order_relaxed);
+    g_Instance->RecordEmssAppendPacketDuration(static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
+      accepted);
   }
   return accepted;
 }

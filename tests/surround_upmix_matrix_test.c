@@ -320,7 +320,7 @@ static void test_full_scale_lfe_and_limiter_headroom(void) {
         }
         total_limiter_activations += state.limiter_activations;
     }
-    printf("PASS: limiter activations: %lu normal, %lu deliberate exceptional\\n",
+    printf("PASS: limiter activations: %lu normal, %lu deliberate exceptional\n",
         (unsigned long)(total_limiter_activations -
             (size_t)32 * 4), (unsigned long)((size_t)32 * 4));
 }

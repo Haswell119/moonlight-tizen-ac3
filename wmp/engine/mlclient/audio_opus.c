@@ -750,6 +750,12 @@ static void audio_surround_upmix_failure_diagnostic(
         if (opus_eac3_transcoder_get_upmix_failure_diagnostic(
                 failure_code, failure_stage, failure_av_error) == 0 &&
             *failure_code != 0) return;
+        /* Keep the legacy getter as a fallback for older native engines and
+         * harnesses that implement only the original code/count ABI. */
+        *failure_stage = 0;
+        *failure_av_error = 0;
+        if (opus_eac3_transcoder_get_upmix_failure(
+                failure_code, &failure_count) == 0 && *failure_code != 0) return;
     }
 }
 

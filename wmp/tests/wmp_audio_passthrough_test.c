@@ -220,11 +220,6 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
         result.raw_status = 0;
         return result;
     }
-    if (packet->pts_ns == 0) {
-        result.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
-        result.raw_status = 0;
-        return result;
-    }
     if (g_next_submit_status >= 0) {
         result.status = (wmp_esplus_submit_status_e)g_next_submit_status;
         result.raw_status = result.status == WMP_ESPLUS_SUBMIT_BACKPRESSURE ? 3 : 0;
@@ -340,7 +335,7 @@ static void test_dolby_passthrough(int eac3, const audio_test_layout_t *layout)
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == (eac3 ? 3u : 2u));
     assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
     assert(g_last_packet.data == frame && g_last_packet.size == sizeof(frame));
-    assert(g_last_packet.pts_ns == 123456789ull);
+    assert(g_last_packet.pts_ns == 0);
     assert(g_last_packet.duration_ns == 32000000ull);
     assert(AudEsplus_GetActiveAudioCodec() == (eac3 ? 3 : 2));
     callbacks.cleanup();
@@ -381,7 +376,7 @@ static void test_dolby_to_pcm_when_moonlight_processing_is_selected(int eac3,
     assert(g_last_packet.data != frame);
     assert(g_last_packet.size == 1536u * (uint32_t)layout->channels * sizeof(int16_t));
     assert(g_last_packet.duration_ns == 32000000ull);
-    assert(g_last_packet.pts_ns == 400000000ull);
+    assert(g_last_packet.pts_ns == 0);
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     callbacks.cleanup();
     AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
@@ -405,8 +400,8 @@ static void test_transient_audio_submit_retry_queue(const audio_test_layout_t *l
 
     assert(g_audio_info.channels == (uint32_t)layout->channels);
 
-    /* Without a shared-clock PTS, the first packet is retained as not prepared.
-     * The next callback establishes a usable PTS, but its retry is backpressured. */
+    /* The first packet keeps PTS zero while queued; the next retry remains
+     * backpressured so the FIFO preserves the initial timeline origin. */
     g_clock_pts_ns = 0;
     g_next_submit_status = WMP_ESPLUS_SUBMIT_BACKPRESSURE;
     submit_audio_sample(&callbacks, (char *)first, sizeof(first));
@@ -414,6 +409,7 @@ static void test_transient_audio_submit_retry_queue(const audio_test_layout_t *l
     first[0] = 0xee; /* The queued payload must own a copy of the transport buffer. */
 
     g_clock_pts_ns = 100000000ull;
+    g_next_submit_status = WMP_ESPLUS_SUBMIT_BACKPRESSURE;
     submit_audio_sample(&callbacks, (char *)second, sizeof(second));
     assert(g_submit_count == 0); /* FIFO head remains queued after transient backpressure. */
 
@@ -424,9 +420,9 @@ static void test_transient_audio_submit_retry_queue(const audio_test_layout_t *l
     assert(g_submitted_first_byte[0] == 0xa1);
     assert(g_submitted_first_byte[1] == 0xb2);
     assert(g_submitted_first_byte[2] == 0xc3);
-    assert(g_submitted_pts[0] == 100000000ull);
-    assert(g_submitted_pts[1] == 132000000ull);
-    assert(g_submitted_pts[2] == 164000000ull);
+    assert(g_submitted_pts[0] == 0);
+    assert(g_submitted_pts[1] == 32000000ull);
+    assert(g_submitted_pts[2] == 64000000ull);
     callbacks.cleanup();
 }
 
@@ -475,10 +471,10 @@ static void test_sustained_audio_backpressure_recovers(const audio_test_layout_t
     assert(g_submitted_first_byte[1] == 0x41);
     assert(g_submitted_first_byte[2] == 0x42);
     assert(g_submitted_first_byte[3] == 0x46);
-    assert(g_submitted_pts[0] == 1000000000ull);
-    assert(g_submitted_pts[1] == 1032000000ull);
-    assert(g_submitted_pts[2] == 1064000000ull);
-    assert(g_submitted_pts[3] == 1096000000ull);
+    assert(g_submitted_pts[0] == 0);
+    assert(g_submitted_pts[1] == 32000000ull);
+    assert(g_submitted_pts[2] == 64000000ull);
+    assert(g_submitted_pts[3] == 96000000ull);
     assert(s_audio_pending_count == 0);
     assert(s_audio_pending_duration_ns == 0);
 
@@ -521,7 +517,7 @@ static void test_opus_passthrough(const audio_test_layout_t *layout)
     assert(g_submit_count == 1);
     assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
     assert(g_last_packet.data == frame && g_last_packet.size == sizeof(frame));
-    assert(g_last_packet.pts_ns == 987654321ull);
+    assert(g_last_packet.pts_ns == 0);
     assert(g_last_packet.duration_ns == 10000000ull);
     assert(AudEsplus_GetActiveAudioCodec() == 1);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
@@ -553,9 +549,19 @@ static void test_audio_pts_follow_packet_duration_not_callback_time(
     submit_audio_sample(&callbacks, (char *)third, sizeof(third));
 
     assert(g_submit_count == 3);
-    assert(g_submitted_pts[0] == 500000000ull);
-    assert(g_submitted_pts[1] == 510000000ull);
-    assert(g_submitted_pts[2] == 520000000ull);
+    assert(g_submitted_pts[0] == 0);
+    assert(g_submitted_pts[1] == 10000000ull);
+    assert(g_submitted_pts[2] == 20000000ull);
+    callbacks.cleanup();
+
+    /* A new renderer session starts at zero even if the shared monotonic
+     * stream clock already has a non-zero elapsed value. */
+    reset_capture();
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    g_clock_pts_ns = 2500000000ull;
+    submit_audio_sample(&callbacks, (char *)first, sizeof(first));
+    assert(g_submit_count == 1);
+    assert(g_submitted_pts[0] == 0);
     callbacks.cleanup();
 }
 
@@ -592,7 +598,7 @@ static void test_opus_to_eac3_when_dd_is_requested(const audio_test_layout_t *la
     assert(g_last_packet.data == g_fake_eac3_packet);
     assert(g_last_packet.size == sizeof(g_fake_eac3_packet));
     assert(g_last_packet.duration_ns == 32000000ull);
-    assert(g_last_packet.pts_ns == 765432100ull);
+    assert(g_last_packet.pts_ns == 0);
     assert(AudEsplus_GetActiveAudioCodec() == 3);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
     assert(esplus_stats.audio_input_channels == (uint32_t)layout->channels);
@@ -648,7 +654,7 @@ static void test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(
     assert(g_last_packet.data != frame);
     assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(int16_t));
     assert(g_last_packet.duration_ns == 10000000ull);
-    assert(g_last_packet.pts_ns == 20000000ull);
+    assert(g_last_packet.pts_ns == 0);
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     callbacks.cleanup();
 }
@@ -705,7 +711,7 @@ static void test_opus_software_fallback(const audio_test_layout_t *layout)
     assert(g_last_packet.data != frame);
     assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(opus_int16));
     assert(g_last_packet.duration_ns == 10000000ull);
-    assert(g_last_packet.pts_ns == 20000000ull);
+    assert(g_last_packet.pts_ns == 0);
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
 

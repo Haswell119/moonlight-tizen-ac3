@@ -140,6 +140,8 @@ static unsigned s_audio_pending_count;
 static size_t s_audio_pending_bytes;
 static uint64_t s_audio_pending_duration_ns;
 static uint64_t s_audio_pending_rebase_pts_ns;
+static int s_audio_pending_pts_initialized;
+static int s_audio_pending_pts_rebase_to_clock;
 
 static uint64_t opus_monotonic_ns(void);
 
@@ -338,7 +340,7 @@ static void audio_diag_report(int force)
 
 }
 
-static void audio_pending_clear(const char *reason)
+static void audio_pending_clear(const char *reason, int rebase_to_clock)
 {
     audio_pending_packet_t *entry;
     unsigned cleared_packets;
@@ -357,6 +359,8 @@ static void audio_pending_clear(const char *reason)
     s_audio_pending_bytes = 0;
     s_audio_pending_duration_ns = 0;
     s_audio_pending_rebase_pts_ns = 0;
+    s_audio_pending_pts_initialized = 0;
+    s_audio_pending_pts_rebase_to_clock = rebase_to_clock;
     pthread_mutex_unlock(&s_audio_pending_lock);
     /* reason and cleared_bytes are consumed only by the optional trace macro. */
     (void)reason;
@@ -437,11 +441,37 @@ static void audio_pending_mark_submitted(const wmp_esplus_packet_t *packet,
 {
     uint64_t next_pts;
     __atomic_store_n(&s_audio_codec_active, (int)codec, __ATOMIC_RELEASE);
-    if (!packet || packet->pts_ns == 0 || packet->duration_ns == 0) return;
+    if (!packet || packet->duration_ns == 0) return;
     next_pts = UINT64_MAX - packet->pts_ns < packet->duration_ns
         ? UINT64_MAX : packet->pts_ns + packet->duration_ns;
-    if (next_pts > s_audio_pending_rebase_pts_ns)
+    if (!s_audio_pending_pts_initialized ||
+        next_pts > s_audio_pending_rebase_pts_ns)
         s_audio_pending_rebase_pts_ns = next_pts;
+    s_audio_pending_pts_initialized = 1;
+    s_audio_pending_pts_rebase_to_clock = 0;
+}
+
+/* A zero PTS is valid for the first packet of a renderer session. Resets
+ * outside renderer initialization retain the previous shared-clock rebase. */
+static int audio_pending_assign_pts_locked(wmp_esplus_packet_t *packet)
+{
+    if (!s_audio_pending_pts_initialized && s_audio_pending_pts_rebase_to_clock) {
+        uint64_t clock_pts_ns = esplus_stream_clock_pts_ns();
+        if (clock_pts_ns == 0)
+            return 0;
+        s_audio_pending_rebase_pts_ns = clock_pts_ns;
+        s_audio_pending_pts_initialized = 1;
+        s_audio_pending_pts_rebase_to_clock = 0;
+    }
+
+    if (packet->pts_ns == 0) {
+        if (s_audio_pending_pts_initialized)
+            packet->pts_ns = s_audio_pending_rebase_pts_ns;
+    } else if (s_audio_pending_pts_initialized &&
+               packet->pts_ns < s_audio_pending_rebase_pts_ns) {
+        packet->pts_ns = s_audio_pending_rebase_pts_ns;
+    }
+    return 1;
 }
 
 /* Called with the audio lifecycle producer reference held. */
@@ -466,15 +496,8 @@ static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
     while (s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
         audio_pending_packet_t *head = s_audio_pending_head;
         candidate = head->packet;
-        if (candidate.pts_ns == 0) {
-            if (s_audio_pending_rebase_pts_ns == 0)
-                s_audio_pending_rebase_pts_ns = esplus_stream_clock_pts_ns();
-            if (s_audio_pending_rebase_pts_ns == 0)
-                break;
-            candidate.pts_ns = s_audio_pending_rebase_pts_ns;
-        } else if (candidate.pts_ns < s_audio_pending_rebase_pts_ns) {
-            candidate.pts_ns = s_audio_pending_rebase_pts_ns;
-        }
+        if (!audio_pending_assign_pts_locked(&candidate))
+            break;
 
         result = esplus_submit(&candidate);
         audio_diag_record_submit_locked(result, 1);
@@ -497,30 +520,26 @@ static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
     if (sync_admit) {
         if (!s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
             candidate = *packet;
-            if (candidate.pts_ns == 0) {
-                candidate.pts_ns = s_audio_pending_rebase_pts_ns != 0
-                    ? s_audio_pending_rebase_pts_ns
-                    : esplus_stream_clock_pts_ns();
-            } else if (candidate.pts_ns < s_audio_pending_rebase_pts_ns) {
-                candidate.pts_ns = s_audio_pending_rebase_pts_ns;
-            }
-            result = esplus_submit(&candidate);
-            audio_diag_record_submit_locked(result, 0);
-            if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
-                audio_pending_mark_submitted(&candidate, codec);
-                current_available = 1;
-            } else if (result.status == WMP_ESPLUS_SUBMIT_BACKPRESSURE ||
-                       result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
+            if (!audio_pending_assign_pts_locked(&candidate)) {
                 current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
             } else {
-                ++s_audio_fifo_diag.queue_dropped;
-                ALOG("audio submit failed status=%d raw=%d\n",
-                     (int)result.status, result.raw_status);
+                result = esplus_submit(&candidate);
+                audio_diag_record_submit_locked(result, 0);
+                if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
+                    audio_pending_mark_submitted(&candidate, codec);
+                    current_available = 1;
+                } else if (result.status == WMP_ESPLUS_SUBMIT_BACKPRESSURE ||
+                           result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
+                    current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
+                } else {
+                    ++s_audio_fifo_diag.queue_dropped;
+                    ALOG("audio submit failed status=%d raw=%d\n",
+                         (int)result.status, result.raw_status);
+                }
             }
         } else {
             candidate = *packet;
-            if (candidate.pts_ns < s_audio_pending_rebase_pts_ns)
-                candidate.pts_ns = s_audio_pending_rebase_pts_ns;
+            (void)audio_pending_assign_pts_locked(&candidate);
             current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
         }
     } else {
@@ -936,7 +955,7 @@ int AudEsplus_BeginAudioRebuild(void)
         return 0;
     }
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    audio_pending_clear("audio_rebuild");
+    audio_pending_clear("audio_rebuild", 1);
     return 1;
 }
 
@@ -979,7 +998,7 @@ int AudEsplus_BeginCatchupSeek(void)
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
 
     /* Drop packets queued in the old playback epoch and reset FIFO PTS rebasing. */
-    audio_pending_clear("audio_catchup_seek");
+    audio_pending_clear("audio_catchup_seek", 1);
 
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     if (s_audio_closing || s_audio_rebuilding || !s_audio_catchup_paused) {
@@ -1060,7 +1079,7 @@ void AudEsplus_SetAudioPlaybackMode(int mode)
 
 void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
 {
-    audio_pending_clear("passthrough_setting_change");
+    audio_pending_clear("passthrough_setting_change", 1);
     s_dolby_passthrough_enabled = enabled != 0;
     s_dolby = 0;
     s_opus_head_size = 0;
@@ -1149,7 +1168,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         ALOG("audio renderer init rejected while previous producers remain active\n");
         return -1;
     }
-    audio_pending_clear("renderer_init");
+    audio_pending_clear("renderer_init", 0);
     audio_diag_reset_session();
     audio_sync_diagnostic_reset();
     s_requested_channel_count = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfig);
@@ -1363,7 +1382,7 @@ static void ar_cleanup(void)
     audio_metadata_callbacks_wait_drained();
     audio_diag_report(1);
     audio_sync_diagnostic_report_final();
-    audio_pending_clear("renderer_cleanup");
+    audio_pending_clear("renderer_cleanup", 0);
     audio_surround_upmix_complete(
         __atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE), 0);
     __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
@@ -1430,7 +1449,7 @@ static void ar_decodePlay(char *data, int len)
          * new player with PCM. Switch to software here, outside the native
          * ESPlus callback and without performing teardown on this packet path. */
         /* Discard compressed packets belonging to the rejected player before PCM takes over. */
-        audio_pending_clear("opus_to_pcm_fallback");
+        audio_pending_clear("opus_to_pcm_fallback", 1);
         s_opus_software_active = 1;
         __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&s_audio_codec_candidate, 4, __ATOMIC_RELEASE);

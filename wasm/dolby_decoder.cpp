@@ -21,7 +21,11 @@ DolbySoftwareDecoder::~DolbySoftwareDecoder() {
 }
 
 void DolbySoftwareDecoder::SetUpmixEnabled(bool enabled) {
-  m_UpmixEnabled.store(enabled, std::memory_order_release);
+  const bool wasEnabled = m_UpmixEnabled.exchange(
+    enabled, std::memory_order_acq_rel);
+  if (enabled && !wasEnabled) {
+    surround_matrix_init(&m_MatrixState, 48000);
+  }
 }
 
 bool DolbySoftwareDecoder::InitializeOpus(

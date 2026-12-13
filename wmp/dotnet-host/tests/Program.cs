@@ -148,6 +148,29 @@ internal static class Program
         Check(failureEvents == 1, "terminal FAILED event remains one-shot");
     }
 
+
+    private static void TestDetailedFailureDiagnostic()
+    {
+        var coordinator = new SurroundUpmixFailureCoordinator();
+        string eventDetail = null;
+        bool dispatched = coordinator.PollDetailed(true,
+            delegate { return 16; },
+            delegate { return "6:115:-22"; },
+            null,
+            delegate(string detail) { eventDetail = detail; });
+        Check(dispatched, "structured diagnostic dispatches");
+        Check(eventDetail == "6:115:-22",
+            "structured diagnostic preserves code, stage and original AVERROR");
+
+        var legacyCoordinator = new SurroundUpmixFailureCoordinator();
+        string legacyDetail = null;
+        legacyCoordinator.PollDetailed(true, delegate { return 16; },
+            delegate { return "6"; }, null,
+            delegate(string detail) { legacyDetail = detail; });
+        Check(legacyDetail == "6",
+            "code-only diagnostic remains compatible with older native engines");
+    }
+
     private static int Main()
     {
         TestFailureWithoutPendingRequest();
@@ -157,6 +180,7 @@ internal static class Program
         TestNewSessionResetsNotification();
         TestCompletionFailureRace();
         TestRespondExceptionDoesNotLoseRequestsOrFailureEvent();
+        TestDetailedFailureDiagnostic();
         Console.WriteLine("PASS: " + _assertions + " host failure coordinator assertions");
         return 0;
     }

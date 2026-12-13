@@ -1,4 +1,5 @@
 #include <atomic>
+#include "audio_timing_stats.hpp"
 #include <chrono>
 #include <memory>
 #include <queue>
@@ -328,6 +329,9 @@ class MoonlightInstance {
   std::string m_DolbyChannelLayout {"Back"};
   std::atomic<uint64_t> m_AudioBytesReceived {0};
   std::atomic<uint64_t> m_AudioBytesOutput {0};
+  AudioTimingHistogram m_EmssAudioCallbackTiming;
+  AudioTimingHistogram m_EmssAppendPacketTiming;
+  std::atomic<uint64_t> m_EmssAppendPacketFailures{0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;

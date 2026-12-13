@@ -142,3 +142,41 @@ c++ -std=c++17 -O2 -Wall -Wextra \
     -lm -pthread
 
 "$EMSS_TEST_BINARY"
+
+# Byte-compare the disabled EMSS Opus->E-AC-3 path against the immutable baseline.
+BASELINE_SHA="29e3f23d62ed679a5c75cddb8047060485f7837a"
+if ! git cat-file -e "${BASELINE_SHA}^{commit}" 2>/dev/null; then
+    git fetch --no-tags --depth=1 origin "$BASELINE_SHA"
+fi
+BASELINE_DIR="$WORK_DIR/baseline-matrix-disabled"
+mkdir -p "$BASELINE_DIR"
+for source in opus_dolby_transcoder.hpp opus_dolby_transcoder.cpp surround_upmix.hpp; do
+    git show "$BASELINE_SHA:wasm/$source" > "$BASELINE_DIR/$source"
+done
+
+EQUIVALENCE_FLAGS=(
+    -std=c++17 -O2 -Wall -Wextra
+    -I"$ROOT/moonlight-common-c/src"
+    -I"$ROOT/opus/include"
+    -I"$PREFIX/include"
+)
+EQUIVALENCE_LIBS=(
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample)
+    $(pkg-config --cflags --libs opus)
+    -lm -pthread
+)
+CANDIDATE_EQ="$WORK_DIR/emss-matrix-disabled-candidate"
+BASELINE_EQ="$WORK_DIR/emss-matrix-disabled-baseline"
+c++ "${EQUIVALENCE_FLAGS[@]}" -I"$ROOT/wasm" \
+    "$ROOT/tests/emss_matrix_equivalence_test.cpp" \
+    "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+    -o "$CANDIDATE_EQ" "${EQUIVALENCE_LIBS[@]}"
+c++ "${EQUIVALENCE_FLAGS[@]}" -I"$BASELINE_DIR" \
+    "$ROOT/tests/emss_matrix_equivalence_test.cpp" \
+    "$BASELINE_DIR/opus_dolby_transcoder.cpp" \
+    -o "$BASELINE_EQ" "${EQUIVALENCE_LIBS[@]}"
+
+"$CANDIDATE_EQ" "$WORK_DIR/matrix-disabled-candidate.bin"
+"$BASELINE_EQ" "$WORK_DIR/matrix-disabled-baseline.bin"
+cmp "$WORK_DIR/matrix-disabled-baseline.bin" "$WORK_DIR/matrix-disabled-candidate.bin"
+echo "PASS: disabled EMSS E-AC-3 access units are byte-identical to $BASELINE_SHA"

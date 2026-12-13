@@ -172,7 +172,7 @@ static inline int surround_upmix_matrix_process(
         output[surround_left][sample] = surround_matrix_limit(
             state, state->surround_gain * difference);
         output[surround_right][sample] = surround_matrix_limit(
-            state->surround_gain * difference);
+            state, state->surround_gain * difference);
 
         if (layout == SURROUND_MATRIX_7_1) {
             output[6][sample] = output[4][sample];

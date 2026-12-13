@@ -187,7 +187,7 @@ void RunCycleCharacterization(const char* layoutName) {
                       "av_opt_get did not confirm the effective stereo input layout");
                 Check(std::strstr(diagnostic, "chl_out:") != nullptr,
                       "av_opt_get did not report the effective output layout");
-                std::printf("SURROUND-CONFIG: %s\\n", diagnostic);
+                std::printf("SURROUND-CONFIG: %s\n", diagnostic);
             }
             inputPosition += packet;
             stats.inputSamples += static_cast<uint64_t>(packet);

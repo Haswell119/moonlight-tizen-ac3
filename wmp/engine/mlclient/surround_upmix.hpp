@@ -8,6 +8,7 @@ extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
+#include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 }
@@ -41,10 +42,15 @@ public:
   bool IsActive() const { return m_Graph != nullptr; }
   int GetFailureStage() const { return m_FailureStage; }
   int GetFailureAvError() const { return m_FailureAvError; }
+  void CopyConfigurationDiagnostic(char* destination, size_t capacity) const {
+    if (destination == nullptr || capacity == 0) return;
+    std::snprintf(destination, capacity, "%s", m_ConfigurationDiagnostic);
+  }
   // Start a new transcoder session without erasing a failure during Cleanup().
   void ResetFailureDiagnostic() {
     m_FailureStage = 0;
     m_FailureAvError = SurroundUpmixStages::NoAvError;
+    m_ConfigurationDiagnostic[0] = '\0';
   }
 #ifdef MOONLIGHT_UPMIX_TESTING
   enum TestFailurePoint {
@@ -249,9 +255,64 @@ private:
       "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
     if (result < 0) return fail(SurroundUpmixStages::FilterPanCreate, result);
 
-    result = avfilter_graph_create_filter(&surround, surroundFilter,
-      "upmix_surround", surroundArgs, nullptr, graph);
-    if (result < 0) return fail(SurroundUpmixStages::FilterSurroundCreate, result);
+    // Allocate the surround context separately so every AVOption setter and
+    // filter init has its own stable failure stage instead of collapsing them
+    // into avfilter_graph_create_filter()'s single return code.
+    surround = avfilter_graph_alloc_filter(graph, surroundFilter, "upmix_surround");
+    if (surround == nullptr)
+      return fail(SurroundUpmixStages::FilterSurroundAllocate, AVERROR(ENOMEM));
+
+    AVChannelLayout stereo = {};
+    result = av_channel_layout_from_mask(&stereo, AV_CH_LAYOUT_STEREO);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundSetInputLayout, result);
+    result = av_opt_set_chlayout(
+      surround, "chl_in", &stereo, AV_OPT_SEARCH_CHILDREN);
+    av_channel_layout_uninit(&stereo);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundSetInputLayout, result);
+
+    result = av_opt_set_chlayout(
+      surround, "chl_out", &target, AV_OPT_SEARCH_CHILDREN);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundSetOutputLayout, result);
+
+    result = av_opt_set(surround, "lfe", "1", AV_OPT_SEARCH_CHILDREN);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundSetLfe, result);
+
+    result = av_opt_set(surround, "win_size", "1024", AV_OPT_SEARCH_CHILDREN);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundSetWindowSize, result);
+
+    result = av_opt_set(surround, "overlap", "0.5", AV_OPT_SEARCH_CHILDREN);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundSetOverlap, result);
+
+    // Capture the effective serialized channel layouts before init. av_opt_get
+    // allocates these strings; free them immediately after copying into the
+    // bounded diagnostic buffer. This path runs only during graph setup.
+    uint8_t* effectiveInput = nullptr;
+    uint8_t* effectiveOutput = nullptr;
+    const int inputGetResult = av_opt_get(
+      surround, "chl_in", AV_OPT_SEARCH_CHILDREN, &effectiveInput);
+    const int outputGetResult = av_opt_get(
+      surround, "chl_out", AV_OPT_SEARCH_CHILDREN, &effectiveOutput);
+    std::snprintf(m_ConfigurationDiagnostic, sizeof(m_ConfigurationDiagnostic),
+      "args=%s; effective=chl_in:%s(%d),chl_out:%s(%d)",
+      surroundArgs,
+      inputGetResult >= 0 && effectiveInput != nullptr
+        ? reinterpret_cast<const char*>(effectiveInput) : "unavailable",
+      inputGetResult,
+      outputGetResult >= 0 && effectiveOutput != nullptr
+        ? reinterpret_cast<const char*>(effectiveOutput) : "unavailable",
+      outputGetResult);
+    av_freep(&effectiveInput);
+    av_freep(&effectiveOutput);
+
+    result = avfilter_init_str(surround, nullptr);
+    if (result < 0)
+      return fail(SurroundUpmixStages::FilterSurroundInitialize, result);
 
     // Configure abuffersink before initialization: sample_formats is not a
     // runtime option in FFmpeg 9.0.2.
@@ -404,6 +465,7 @@ private:
   uint64_t m_OutputLayout = 0;
   int m_FailureStage = 0;
   int m_FailureAvError = SurroundUpmixStages::NoAvError;
+  char m_ConfigurationDiagnostic[384] = {};
 #ifdef MOONLIGHT_UPMIX_TESTING
   inline static std::atomic<int> s_TestFailPoint{TestFailNone};
   inline static std::atomic<int> s_TestFailAfter{0};

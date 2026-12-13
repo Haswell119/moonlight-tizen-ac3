@@ -65,6 +65,7 @@ bool OpusDolbyTranscoder::Initialize(
   bool eac3
 ) {
   Cleanup();
+  m_UpmixFilter.ResetFailureDiagnostic();
 
   const auto* opusConfig =
     static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration);

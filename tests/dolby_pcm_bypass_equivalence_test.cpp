@@ -564,7 +564,13 @@ void TestTranscodeExceptionBypassRecovery() {
         stage == SurroundUpmixStages::TranscoderExceptionBypass &&
         avError == 0,
         "recoverable Transcode exception diagnostic is incorrect");
-  std::puts("PASS: exception after complete bypass shadow recovers without sample loss");
+  candidate.Cleanup();
+  Check(candidate.Initialize(&source.config, 6, true, true),
+        "same-instance Transcode reinitialization after exception failed");
+  candidate.GetUpmixFailureDiagnostic(&code, &stage, &avError);
+  Check(code == 0 && stage == 0 && avError == 0,
+        "new transcoder session retained the previous filter failure diagnostic");
+  std::puts("PASS: exception after complete bypass shadow recovers without sample loss and resets per session");
 }
 
 void TestTranscodeExceptionAfterFifoReadIsTerminal() {

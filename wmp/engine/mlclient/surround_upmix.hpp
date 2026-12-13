@@ -41,6 +41,11 @@ public:
   bool IsActive() const { return m_Graph != nullptr; }
   int GetFailureStage() const { return m_FailureStage; }
   int GetFailureAvError() const { return m_FailureAvError; }
+  // Start a new transcoder session without erasing a failure during Cleanup().
+  void ResetFailureDiagnostic() {
+    m_FailureStage = 0;
+    m_FailureAvError = SurroundUpmixStages::NoAvError;
+  }
 #ifdef MOONLIGHT_UPMIX_TESTING
   enum TestFailurePoint {
     TestFailNone = 0,

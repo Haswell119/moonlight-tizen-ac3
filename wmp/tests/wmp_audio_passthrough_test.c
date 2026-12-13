@@ -430,6 +430,57 @@ static void test_transient_audio_submit_retry_queue(const audio_test_layout_t *l
     callbacks.cleanup();
 }
 
+static void test_sustained_audio_backpressure_recovers(const audio_test_layout_t *layout)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    unsigned char packets[7][4];
+    unsigned i;
+
+    reset_capture();
+    make_opus_config(&opus, layout->channels);
+    g_ac3 = 0;
+    g_eac3 = 1;
+    AudEsplus_SetDolbyPassthroughEnabled(1);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+
+    g_clock_pts_ns = 1000000000ull;
+    for (i = 0; i < 6; ++i) {
+        packets[i][0] = (unsigned char)(0x40u + i);
+        packets[i][1] = 0x11;
+        packets[i][2] = 0x22;
+        packets[i][3] = 0x33;
+        /* ESPlus remains backpressured throughout this burst. */
+        g_next_submit_status = WMP_ESPLUS_SUBMIT_BACKPRESSURE;
+        submit_audio_sample(&callbacks, (char *)packets[i], sizeof(packets[i]));
+    }
+
+    assert(g_submit_count == 0);
+    assert(s_audio_pending_count != 0);
+    assert(s_audio_pending_duration_ns <= AUDIO_PENDING_MAX_DURATION_NS);
+    assert(s_audio_fifo_diag.queue_dropped != 0);
+
+    /* Once ESPlus accepts packets again, the retained FIFO must drain in order
+     * and the current packet must follow it rather than leaving audio wedged. */
+    packets[6][0] = 0x46;
+    packets[6][1] = 0x11;
+    packets[6][2] = 0x22;
+    packets[6][3] = 0x33;
+    g_clock_pts_ns = 1200000000ull;
+    submit_audio_sample(&callbacks, (char *)packets[6], sizeof(packets[6]));
+
+    assert(g_submit_count == 4);
+    assert(g_submitted_first_byte[0] == 0x40);
+    assert(g_submitted_first_byte[1] == 0x41);
+    assert(g_submitted_first_byte[2] == 0x42);
+    assert(g_submitted_first_byte[3] == 0x46);
+    assert(s_audio_pending_count == 0);
+    assert(s_audio_pending_duration_ns == 0);
+
+    callbacks.cleanup();
+}
+
 static void test_opus_passthrough(const audio_test_layout_t *layout)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
@@ -801,6 +852,7 @@ int main(void)
             test_dolby_to_pcm_when_moonlight_processing_is_selected(1, layout);
         }
         test_transient_audio_submit_retry_queue(layout);
+        test_sustained_audio_backpressure_recovers(layout);
         test_opus_passthrough(layout);
         test_opus_to_eac3_is_not_selected_when_dd_is_off(layout);
         test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(layout);

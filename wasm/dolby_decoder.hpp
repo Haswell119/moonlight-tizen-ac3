@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include "surround_upmix.hpp"
+#include "surround_upmix_matrix.h"
 #include <vector>
 
 struct AVCodecContext;
@@ -26,10 +27,13 @@ public:
 
 private:
   bool ConfigureResampler(const AVFrame* frame);
+  bool EnsureMatrixFrame();
   bool AppendUpmixedFrame(AVFrame* frame, int validSamples,
     std::vector<int16_t>& pcm, int& samplesPerChannel);
 
   SurroundUpmixFilter m_UpmixFilter;
+  SurroundUpmixMatrixState m_MatrixState{};
+  AVFrame* m_MatrixFrame = nullptr;
   std::atomic<bool> m_UpmixEnabled{false};
   AVCodecContext* m_CodecContext = nullptr;
   AVFrame* m_Frame = nullptr;

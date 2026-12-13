@@ -28,12 +28,12 @@ OpusDolbyTranscoder::~OpusDolbyTranscoder() {
 }
 
 void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
-  const bool wasEnabled = m_UpmixEnabled.exchange(
-    enabled, std::memory_order_acq_rel);
+  const bool wasEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   if (enabled && !wasEnabled) {
-    // The UI thread only posts this atomic request. AudioRecv owns the DSP state.
+    // Publish the reset before enabling so AudioRecv observes both atomics in order.
     m_MatrixResetRequested.store(true, std::memory_order_release);
   }
+  m_UpmixEnabled.store(enabled, std::memory_order_release);
 }
 
 bool OpusDolbyTranscoder::Initialize(

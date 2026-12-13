@@ -366,9 +366,29 @@ void TestOptionSetBitwiseEquivalence() {
         const CapturedChannels configured = RunOptionSetGraph(layouts[i], false);
         Check(legacy == configured,
             "separate surround option setters changed output samples from legacy args graph");
-        std::printf("OPTION-SET %s: bit-identical to legacy args graph (%zu channels)\\n",
+        std::printf("OPTION-SET %s: bit-identical to legacy args graph (%zu channels)\n",
             names[i], configured.size());
     }
+}
+
+void TestSurroundInitFailureStage() {
+    SurroundUpmixFilter filter;
+    filter.SetOutputLayout(AV_CH_LAYOUT_5POINT1_BACK);
+    SurroundUpmixFilter::SetTestFailurePoint(
+        SurroundUpmixFilter::TestFailSurroundInit);
+    AVFrame* input = MakeFrame(240, AV_CH_LAYOUT_5POINT1_BACK, 0);
+    const bool processed = filter.Process(input, [](AVFrame*, int) { return true; });
+    av_frame_free(&input);
+    Check(!processed, "injected surround init validation must fail");
+    Check(filter.GetFailureStage() == SurroundUpmixStages::FilterSurroundInitialize,
+          "surround init failure did not report its dedicated stage");
+    Check(filter.GetFailureAvError() == AVERROR(EINVAL),
+          "surround init failure did not preserve EINVAL");
+    char diagnostic[384] = {};
+    filter.CopyConfigurationDiagnostic(diagnostic, sizeof(diagnostic));
+    Check(std::strstr(diagnostic, "effective=chl_in:stereo(0)") != nullptr,
+          "effective surround options were not retained for init failure");
+    filter.Cleanup();
 }
 
 std::vector<float> RunImpulse() {
@@ -475,6 +495,7 @@ int main() {
     RunCycleCharacterization("5.1-side");
     RunCycleCharacterization("7.1");
     TestOptionSetBitwiseEquivalence();
+    TestSurroundInitFailureStage();
 
     TestLatency();
     TestConvergence("5.1-back");

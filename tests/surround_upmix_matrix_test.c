@@ -1,50 +1,254 @@
 #include "../wasm/surround_upmix_matrix.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 #define RATE 48000
 #define PI 3.14159265358979323846
-static void ck(int v,const char*m){if(!v){fprintf(stderr,"FAIL: %s\n",m);exit(1);}}
-static double energy(const float*x,int n){double e=0;for(int i=0;i<n;i++)e+=(double)x[i]*x[i];return e/n;}
-static void sine(float*x,int n,double hz,double a){for(int i=0;i<n;i++)x[i]=(float)(a*sin(2*PI*hz*i/RATE));}
-static void clear(float p[8][4800],int ch,int n){for(int c=0;c<ch;c++)memset(p[c],0,(size_t)n*sizeof(float));}
-static void test_discard(void){
- enum{N=4800};float inbuf[8][N]={{0}},outbuf[8][N]={{0}};const float*in[8];float*out[8];
- for(int c=0;c<6;c++){in[c]=inbuf[c];out[c]=outbuf[c];}
- int src[]={2,3,4,5};for(int k=0;k<4;k++){clear(inbuf,6,N);clear(outbuf,6,N);sine(inbuf[src[k]],N,997,.5);SurroundUpmixMatrixState s;surround_matrix_init(&s,RATE);ck(surround_upmix_matrix_process(&s,in,6,0,1,out,6,SURROUND_MATRIX_5_1_BACK,N),"5.1 process failed");for(int c=0;c<6;c++)ck(energy(outbuf[c],N)<1e-12,"FC/LFE/BL/BR leaked into output");}
+#define MAX_SAMPLES 4800
+
+static void check(int condition, const char* message) {
+    if (!condition) {
+        fprintf(stderr, "FAIL: %s\n", message);
+        exit(1);
+    }
 }
-static void test_gain_and_lfe(void){
- enum{N=4800};float inbuf[8][N]={{0}},outbuf[8][N]={{0}};const float*in[8];float*out[8];for(int c=0;c<6;c++){in[c]=inbuf[c];out[c]=outbuf[c];}
- SurroundUpmixMatrixState s;surround_matrix_init(&s,RATE);sine(inbuf[0],N,60,.4);
- ck(surround_upmix_matrix_process(&s,in,6,0,1,out,6,SURROUND_MATRIX_5_1_BACK,N),"left-only process failed");
- ck(energy(outbuf[0],N)>.07,"FL passthrough gain incorrect");
- ck(energy(outbuf[1],N)<1e-12,"FR not silent for left-only signal");
- ck(energy(outbuf[2],N)>.008&&energy(outbuf[2],N)<.012,"centre coefficient incorrect");
- ck(energy(outbuf[4],N)>.015&&energy(outbuf[4],N)<.025,"surround k=0.5 incorrect");
- ck(energy(outbuf[3],N)>.005,"60 Hz signal missing from LFE");
- for(int c=0;c<6;c++)for(int i=0;i<N;i++)ck(fabsf(outbuf[c][i])<=1,"output clipped");
+
+static double energy(const float* samples, int count) {
+    double sum = 0.0;
+    for (int i = 0; i < count; ++i) {
+        sum += (double)samples[i] * samples[i];
+    }
+    return sum / count;
 }
-static void test_lowpass(void){
- enum{N=4800};float inbuf[8][N]={{0}},outbuf[8][N]={{0}};const float*in[8];float*out[8];for(int c=0;c<6;c++){in[c]=inbuf[c];out[c]=outbuf[c];}
- SurroundUpmixMatrixState lo,hi;surround_matrix_init(&lo,RATE);surround_matrix_init(&hi,RATE);sine(inbuf[0],N,60,.5);sine(inbuf[1],N,60,.5);
- ck(surround_upmix_matrix_process(&lo,in,6,0,1,out,6,SURROUND_MATRIX_5_1_BACK,N),"60 Hz failed");double le=energy(outbuf[3],N);
- clear(inbuf,6,N);clear(outbuf,6,N);sine(inbuf[0],N,1000,.5);sine(inbuf[1],N,1000,.5);
- ck(surround_upmix_matrix_process(&hi,in,6,0,1,out,6,SURROUND_MATRIX_5_1_BACK,N),"1 kHz failed");double he=energy(outbuf[3],N);
- ck(le>he*20,"120 Hz LFE low-pass attenuation insufficient");
+
+static void make_sine(
+    float* output,
+    int count,
+    double frequency,
+    double amplitude
+) {
+    for (int i = 0; i < count; ++i) {
+        output[i] = (float)(
+            amplitude * sin(2.0 * PI * frequency * i / RATE));
+    }
 }
-static void test_71(void){
- enum{N=4800};float inbuf[8][N]={{0}},outbuf[8][N]={{0}};const float*in[8];float*out[8];for(int c=0;c<8;c++){in[c]=inbuf[c];out[c]=outbuf[c];}
- SurroundUpmixMatrixState s;surround_matrix_init(&s,RATE);sine(inbuf[0],N,400,.3);
- ck(surround_upmix_matrix_process(&s,in,8,0,1,out,8,SURROUND_MATRIX_7_1,N),"7.1 failed");
- for(int c=4;c<8;c++)ck(energy(outbuf[c],N)>.005,"7.1 surround mapping missing");
- ck(memcmp(outbuf[4],outbuf[6],N*sizeof(float))==0&&memcmp(outbuf[5],outbuf[7],N*sizeof(float))==0,"7.1 back/side mapping mismatch");
+
+static void clear_planes(
+    float planes[8][MAX_SAMPLES],
+    int channels,
+    int samples
+) {
+    for (int channel = 0; channel < channels; ++channel) {
+        memset(planes[channel], 0, (size_t)samples * sizeof(float));
+    }
 }
-static void test_packet_continuity(void){
- enum{N=1440,B=240};float inbuf[2][N]={{0}},wholebuf[6][N]={{0}},splitbuf[6][N]={{0}};const float*in[2]={inbuf[0],inbuf[1]};float*whole[6];for(int c=0;c<6;c++)whole[c]=wholebuf[c];
- sine(inbuf[0],N,60,.4);sine(inbuf[1],N,45,.2);SurroundUpmixMatrixState a,b;surround_matrix_init(&a,RATE);surround_matrix_init(&b,RATE);
- ck(surround_upmix_matrix_process(&a,in,2,0,1,whole,6,SURROUND_MATRIX_5_1_SIDE,N),"whole process failed");
- for(int off=0;off<N;off+=B){const float*pi[2]={inbuf[0]+off,inbuf[1]+off};float*po[6];for(int c=0;c<6;c++)po[c]=splitbuf[c]+off;ck(surround_upmix_matrix_process(&b,pi,2,0,1,po,6,SURROUND_MATRIX_5_1_SIDE,B),"packet process failed");}
- for(int c=0;c<6;c++)ck(memcmp(wholebuf[c],splitbuf[c],N*sizeof(float))==0,"biquad state discontinuity at packet boundary");
+
+static void test_discard_non_front_channels(void) {
+    enum { SAMPLES = MAX_SAMPLES };
+    float input_storage[8][SAMPLES] = {{0}};
+    float output_storage[8][SAMPLES] = {{0}};
+    const float* input[8];
+    float* output[6];
+
+    for (int channel = 0; channel < 8; ++channel) {
+        input[channel] = input_storage[channel];
+    }
+    for (int channel = 0; channel < 6; ++channel) {
+        output[channel] = output_storage[channel];
+    }
+
+    /* FC, LFE, BL, BR, SL and SR must all be discarded. */
+    const int source_channels[] = {2, 3, 4, 5, 6, 7};
+    for (size_t source = 0;
+         source < sizeof(source_channels) / sizeof(source_channels[0]);
+         ++source) {
+        clear_planes(input_storage, 8, SAMPLES);
+        clear_planes(output_storage, 6, SAMPLES);
+        make_sine(input_storage[source_channels[source]], SAMPLES, 997.0, 0.5);
+
+        SurroundUpmixMatrixState state;
+        surround_matrix_init(&state, RATE);
+        check(surround_upmix_matrix_process(
+            &state, input, 8, 0, 1, output, 6,
+            SURROUND_MATRIX_5_1_BACK, SAMPLES),
+            "5.1 matrix processing rejected valid input");
+
+        for (int channel = 0; channel < 6; ++channel) {
+            check(energy(output_storage[channel], SAMPLES) < 1e-12,
+                "non-FL/FR input channel leaked into matrix output");
+        }
+    }
 }
-int main(void){test_discard();test_gain_and_lfe();test_lowpass();test_71();test_packet_continuity();puts("PASS: matrix gain, channel isolation, 5.1/7.1 and biquad continuity");return 0;}
+
+static void test_front_matrix_gain_and_energy(void) {
+    enum { SAMPLES = MAX_SAMPLES };
+    float input_storage[8][SAMPLES] = {{0}};
+    float output_storage[8][SAMPLES] = {{0}};
+    const float* input[6];
+    float* output[6];
+
+    for (int channel = 0; channel < 6; ++channel) {
+        input[channel] = input_storage[channel];
+        output[channel] = output_storage[channel];
+    }
+
+    SurroundUpmixMatrixState state;
+    surround_matrix_init(&state, RATE);
+    make_sine(input_storage[0], SAMPLES, 60.0, 0.4);
+
+    check(surround_upmix_matrix_process(
+        &state, input, 6, 0, 1, output, 6,
+        SURROUND_MATRIX_5_1_BACK, SAMPLES),
+        "left-only 5.1 matrix processing failed");
+
+    check(energy(output_storage[0], SAMPLES) > 0.07,
+        "FL passthrough gain is incorrect");
+    check(energy(output_storage[1], SAMPLES) < 1e-12,
+        "FR must remain silent for left-only input");
+    check(energy(output_storage[2], SAMPLES) > 0.008 &&
+          energy(output_storage[2], SAMPLES) < 0.012,
+        "centre gain does not match 0.707*(L+R)/2");
+    check(energy(output_storage[4], SAMPLES) > 0.015 &&
+          energy(output_storage[4], SAMPLES) < 0.025,
+        "surround difference gain k=0.5 is incorrect");
+    check(energy(output_storage[3], SAMPLES) > 0.005,
+        "low-frequency left input did not reach LFE");
+
+    for (int channel = 0; channel < 6; ++channel) {
+        for (int sample = 0; sample < SAMPLES; ++sample) {
+            check(fabsf(output_storage[channel][sample]) <= 1.0f,
+                "matrix output exceeded normalized full scale");
+        }
+    }
+}
+
+static void test_lfe_lowpass(void) {
+    enum { SAMPLES = MAX_SAMPLES };
+    float input_storage[8][SAMPLES] = {{0}};
+    float output_storage[8][SAMPLES] = {{0}};
+    const float* input[6];
+    float* output[6];
+
+    for (int channel = 0; channel < 6; ++channel) {
+        input[channel] = input_storage[channel];
+        output[channel] = output_storage[channel];
+    }
+
+    SurroundUpmixMatrixState low_state;
+    SurroundUpmixMatrixState high_state;
+    surround_matrix_init(&low_state, RATE);
+    surround_matrix_init(&high_state, RATE);
+
+    make_sine(input_storage[0], SAMPLES, 60.0, 0.5);
+    make_sine(input_storage[1], SAMPLES, 60.0, 0.5);
+    check(surround_upmix_matrix_process(
+        &low_state, input, 6, 0, 1, output, 6,
+        SURROUND_MATRIX_5_1_BACK, SAMPLES),
+        "60 Hz LFE processing failed");
+    const double low_energy = energy(output_storage[3], SAMPLES);
+
+    clear_planes(input_storage, 6, SAMPLES);
+    clear_planes(output_storage, 6, SAMPLES);
+    make_sine(input_storage[0], SAMPLES, 1000.0, 0.5);
+    make_sine(input_storage[1], SAMPLES, 1000.0, 0.5);
+    check(surround_upmix_matrix_process(
+        &high_state, input, 6, 0, 1, output, 6,
+        SURROUND_MATRIX_5_1_BACK, SAMPLES),
+        "1 kHz LFE processing failed");
+    const double high_energy = energy(output_storage[3], SAMPLES);
+
+    check(low_energy > high_energy * 20.0,
+        "120 Hz LFE low-pass does not sufficiently attenuate 1 kHz");
+}
+
+static void test_71_layout(void) {
+    enum { SAMPLES = MAX_SAMPLES };
+    float input_storage[8][SAMPLES] = {{0}};
+    float output_storage[8][SAMPLES] = {{0}};
+    const float* input[8];
+    float* output[8];
+
+    for (int channel = 0; channel < 8; ++channel) {
+        input[channel] = input_storage[channel];
+        output[channel] = output_storage[channel];
+    }
+
+    SurroundUpmixMatrixState state;
+    surround_matrix_init(&state, RATE);
+    make_sine(input_storage[0], SAMPLES, 400.0, 0.3);
+    check(surround_upmix_matrix_process(
+        &state, input, 8, 0, 1, output, 8,
+        SURROUND_MATRIX_7_1, SAMPLES),
+        "7.1 matrix processing failed");
+
+    for (int channel = 4; channel < 8; ++channel) {
+        check(energy(output_storage[channel], SAMPLES) > 0.005,
+            "7.1 surround mapping is incomplete");
+    }
+    check(memcmp(output_storage[4], output_storage[6],
+                 SAMPLES * sizeof(float)) == 0 &&
+          memcmp(output_storage[5], output_storage[7],
+                 SAMPLES * sizeof(float)) == 0,
+        "7.1 back/side channel order or gain differs");
+}
+
+static void test_biquad_continuity_across_packets(void) {
+    enum { TOTAL = 1440, BLOCK = 240 };
+    float input_storage[2][TOTAL] = {{0}};
+    float whole_storage[6][TOTAL] = {{0}};
+    float split_storage[6][TOTAL] = {{0}};
+    const float* input[2] = {input_storage[0], input_storage[1]};
+    float* whole_output[6];
+
+    for (int channel = 0; channel < 6; ++channel) {
+        whole_output[channel] = whole_storage[channel];
+    }
+
+    make_sine(input_storage[0], TOTAL, 60.0, 0.4);
+    make_sine(input_storage[1], TOTAL, 45.0, 0.2);
+
+    SurroundUpmixMatrixState whole_state;
+    SurroundUpmixMatrixState split_state;
+    surround_matrix_init(&whole_state, RATE);
+    surround_matrix_init(&split_state, RATE);
+
+    check(surround_upmix_matrix_process(
+        &whole_state, input, 2, 0, 1, whole_output, 6,
+        SURROUND_MATRIX_5_1_SIDE, TOTAL),
+        "whole-buffer matrix processing failed");
+
+    for (int offset = 0; offset < TOTAL; offset += BLOCK) {
+        const float* packet_input[2] = {
+            input_storage[0] + offset,
+            input_storage[1] + offset
+        };
+        float* packet_output[6];
+        for (int channel = 0; channel < 6; ++channel) {
+            packet_output[channel] = split_storage[channel] + offset;
+        }
+
+        check(surround_upmix_matrix_process(
+            &split_state, packet_input, 2, 0, 1, packet_output, 6,
+            SURROUND_MATRIX_5_1_SIDE, BLOCK),
+            "split-packet matrix processing failed");
+    }
+
+    for (int channel = 0; channel < 6; ++channel) {
+        check(memcmp(whole_storage[channel], split_storage[channel],
+                     TOTAL * sizeof(float)) == 0,
+            "biquad state was not continuous across packet boundaries");
+    }
+}
+
+int main(void) {
+    test_discard_non_front_channels();
+    test_front_matrix_gain_and_energy();
+    test_lfe_lowpass();
+    test_71_layout();
+    test_biquad_continuity_across_packets();
+    puts("PASS: matrix gain, channel isolation, 5.1/7.1 layout and biquad continuity");
+    return 0;
+}

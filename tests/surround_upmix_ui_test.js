@@ -123,6 +123,7 @@ context.sendMessage = function(name, args) {
   return Promise.resolve(true);
 };
 findUpmixOption(3).action();
+context.window._activeStreamingEngine = 'ESPLUSPLAYER';
 setImmediate(function() {
   assert.strictEqual(snackbars[5], 'Audio upmix enabled',
     'successful EMSS requests show a snackbar');
@@ -130,7 +131,9 @@ setImmediate(function() {
   context.sendMessage = function() {
     return Promise.reject(new Error('simulated EMSS request failure'));
   };
+  context.window._activeStreamingEngine = 'EMSS';
   findUpmixOption(3).action();
+  context.window._activeStreamingEngine = 'ESPLUSPLAYER';
   setImmediate(function() {
     assert.strictEqual(snackbars[6], 'Surround upmix failed',
       'failed EMSS requests show a translated snackbar in Release UI');

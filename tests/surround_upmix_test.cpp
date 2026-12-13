@@ -26,6 +26,7 @@ extern "C" {
 #include <libavutil/samplefmt.h>
 }
 
+#define MOONLIGHT_UPMIX_TESTING
 #define private public
 #include "../wmp/engine/mlclient/surround_upmix.hpp"
 #undef private

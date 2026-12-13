@@ -884,6 +884,100 @@ static bool test_cleanup_races_with_late_resume(void)
 }
 
 
+static bool test_audio_pending_duration_limit(void)
+{
+    uint8_t payload[4] = { 1, 2, 3, 4 };
+    wmp_esplus_packet_t packet;
+    audio_pending_packet_t *saved_head, *saved_tail;
+    unsigned saved_count;
+    size_t saved_bytes;
+    uint64_t saved_duration, saved_rebase_pts;
+    uint8_t *large_payload = NULL;
+    bool ok = true;
+
+    memset(&packet, 0, sizeof(packet));
+    packet.type = WMP_ESPLUS_STREAM_AUDIO;
+    packet.data = payload;
+    packet.size = sizeof(payload);
+    packet.duration_ns = 500000ull;
+
+    pthread_mutex_lock(&s_audio_pending_lock);
+    saved_head = s_audio_pending_head;
+    saved_tail = s_audio_pending_tail;
+    saved_count = s_audio_pending_count;
+    saved_bytes = s_audio_pending_bytes;
+    saved_duration = s_audio_pending_duration_ns;
+    saved_rebase_pts = s_audio_pending_rebase_pts_ns;
+    s_audio_pending_head = s_audio_pending_tail = NULL;
+    s_audio_pending_count = 0;
+    s_audio_pending_bytes = 0;
+    s_audio_pending_duration_ns = 0;
+    s_audio_pending_rebase_pts_ns = 0;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+
+    /* 129 half-millisecond packets exceed the former fixed 128-packet cap. */
+    for (unsigned i = 0; i < 129; ++i) {
+        pthread_mutex_lock(&s_audio_pending_lock);
+        int rc = audio_pending_enqueue_locked(&packet, 1);
+        pthread_mutex_unlock(&s_audio_pending_lock);
+        if (rc != 0) { ok = false; break; }
+    }
+    pthread_mutex_lock(&s_audio_pending_lock);
+    ok = ok && s_audio_pending_count == 129 &&
+         s_audio_pending_duration_ns == 64500000ull;
+    packet.duration_ns = 35500000ull;
+    ok = ok && audio_pending_enqueue_locked(&packet, 1) == 0 &&
+         s_audio_pending_duration_ns == AUDIO_PENDING_MAX_DURATION_NS;
+    packet.duration_ns = 1ull;
+    ok = ok && audio_pending_enqueue_locked(&packet, 1) != 0 &&
+         s_audio_pending_duration_ns == AUDIO_PENDING_MAX_DURATION_NS;
+    audio_pending_pop_locked();
+    ok = ok && s_audio_pending_duration_ns == 99500000ull;
+    packet.duration_ns = 500000ull;
+    ok = ok && audio_pending_enqueue_locked(&packet, 1) == 0 &&
+         s_audio_pending_duration_ns == AUDIO_PENDING_MAX_DURATION_NS;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+
+    audio_pending_clear("duration_limit_test");
+
+    /* Capacity is temporal, not a second byte-count limit. */
+    large_payload = malloc(1024u * 1024u + 1u);
+    if (!large_payload) {
+        ok = false;
+    } else {
+        memset(large_payload, 0x5a, 1024u * 1024u + 1u);
+        packet.data = large_payload;
+        packet.size = 1024u * 1024u + 1u;
+        packet.duration_ns = 1000000ull;
+        pthread_mutex_lock(&s_audio_pending_lock);
+        ok = ok && audio_pending_enqueue_locked(&packet, 1) == 0 &&
+             s_audio_pending_duration_ns == packet.duration_ns;
+        pthread_mutex_unlock(&s_audio_pending_lock);
+        audio_pending_clear("duration_limit_large_packet_test");
+        free(large_payload);
+    }
+
+    /* A packet without a duration cannot be admitted into a time-bounded FIFO. */
+    packet.data = payload;
+    packet.size = sizeof(payload);
+    packet.duration_ns = 0;
+    pthread_mutex_lock(&s_audio_pending_lock);
+    ok = ok && audio_pending_enqueue_locked(&packet, 1) != 0;
+    packet.duration_ns = AUDIO_PENDING_MAX_DURATION_NS + 1ull;
+    ok = ok && audio_pending_enqueue_locked(&packet, 1) != 0;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+
+    pthread_mutex_lock(&s_audio_pending_lock);
+    s_audio_pending_head = saved_head;
+    s_audio_pending_tail = saved_tail;
+    s_audio_pending_count = saved_count;
+    s_audio_pending_bytes = saved_bytes;
+    s_audio_pending_duration_ns = saved_duration;
+    s_audio_pending_rebase_pts_ns = saved_rebase_pts;
+    pthread_mutex_unlock(&s_audio_pending_lock);
+    return ok;
+}
+
 static void audio_sync_test_configure(int policy, int diagnostics,
                                       uint64_t first_ns)
 {
@@ -966,6 +1060,7 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     audio_pending_packet_t *saved_head, *saved_tail;
     unsigned saved_count;
     size_t saved_bytes;
+    uint64_t saved_duration;
     uint64_t saved_rebase_pts;
 
     memset(&pending, 0, sizeof(pending));
@@ -1003,10 +1098,12 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     saved_tail = s_audio_pending_tail;
     saved_count = s_audio_pending_count;
     saved_bytes = s_audio_pending_bytes;
+    saved_duration = s_audio_pending_duration_ns;
     saved_rebase_pts = s_audio_pending_rebase_pts_ns;
     s_audio_pending_head = s_audio_pending_tail = &pending;
     s_audio_pending_count = 1;
     s_audio_pending_bytes = sizeof(queued_payload);
+    s_audio_pending_duration_ns = pending.packet.duration_ns;
     s_audio_pending_rebase_pts_ns = 0;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
@@ -1024,6 +1121,7 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
                      s_audio_pending_tail == &pending &&
                      s_audio_pending_count == 1 &&
                      s_audio_pending_bytes == sizeof(queued_payload) &&
+                     s_audio_pending_duration_ns == 20000000ull &&
                      pending.packet.pts_ns == 987654321ull &&
                      pending.packet.data == queued_payload &&
                      s_audio_fifo_diag.submit_attempts == 1 &&
@@ -1037,6 +1135,7 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     s_audio_pending_tail = saved_tail;
     s_audio_pending_count = saved_count;
     s_audio_pending_bytes = saved_bytes;
+    s_audio_pending_duration_ns = saved_duration;
     s_audio_pending_rebase_pts_ns = saved_rebase_pts;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
@@ -1058,6 +1157,7 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     audio_pending_packet_t *saved_head, *saved_tail;
     unsigned saved_count;
     size_t saved_bytes;
+    uint64_t saved_duration;
     uint64_t now_ns = opus_monotonic_ns();
 
     memset(&packet, 0, sizeof(packet));
@@ -1077,9 +1177,11 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     saved_tail = s_audio_pending_tail;
     saved_count = s_audio_pending_count;
     saved_bytes = s_audio_pending_bytes;
+    saved_duration = s_audio_pending_duration_ns;
     s_audio_pending_head = s_audio_pending_tail = NULL;
     s_audio_pending_count = 0;
     s_audio_pending_bytes = 0;
+    s_audio_pending_duration_ns = 0;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
     audio_submit_or_queue(&packet, 1);
@@ -1098,6 +1200,7 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     s_audio_pending_tail = saved_tail;
     s_audio_pending_count = saved_count;
     s_audio_pending_bytes = saved_bytes;
+    s_audio_pending_duration_ns = saved_duration;
     pthread_mutex_unlock(&s_audio_pending_lock);
     return bypassed;
 }
@@ -1254,6 +1357,7 @@ static bool run_concurrency_suite(void)
         return false;
     }
     bool ok = true;
+    if (!test_audio_pending_duration_limit()) { fprintf(stderr, "Audio pending duration limit failed\\n"); ok = false; }
     if (!test_audio_sync_burst_limit()) { fprintf(stderr, "Audio Sync burst limit failed\\n"); ok = false; }
     if (!test_audio_sync_pause_recovers_admission()) { fprintf(stderr, "Audio Sync pause recovery failed\\n"); ok = false; }
     if (!test_audio_sync_continuous_realtime_flow()) { fprintf(stderr, "Audio Sync realtime flow failed\\n"); ok = false; }

@@ -101,7 +101,7 @@ else
     make install-libs install-headers
 fi
 
-pkg-config --exists libavfilter libavcodec libavutil libswresample || {
+pkg-config --exists libavfilter libavcodec libavutil libswresample opus || {
     echo "FFmpeg pkg-config metadata was not installed correctly." >&2
     exit 1
 }
@@ -115,3 +115,21 @@ c++ -std=c++17 -O2 -Wall -Wextra \
     -lm -pthread
 
 "$TEST_BINARY"
+
+# Compile the production EMSS Opus decoder and transcoder against the same
+# host FFmpeg build, then exercise both routes with real multistream Opus packets.
+EMSS_TEST_BINARY="$WORK_DIR/emss_opus_upmix_integration_test"
+c++ -std=c++17 -O2 -Wall -Wextra \
+    -I"$ROOT/wasm" \
+    -I"$ROOT/moonlight-common-c/src" \
+    -I"$ROOT/opus/include" \
+    -I"$PREFIX/include" \
+    "$ROOT/tests/emss_opus_upmix_integration_test.cpp" \
+    "$ROOT/wasm/dolby_decoder.cpp" \
+    "$ROOT/wasm/opus_dolby_transcoder.cpp" \
+    -o "$EMSS_TEST_BINARY" \
+    $(pkg-config --static --cflags --libs libavfilter libavcodec libavutil libswresample) \
+    $(pkg-config --cflags --libs opus) \
+    -lm -pthread
+
+"$EMSS_TEST_BINARY"

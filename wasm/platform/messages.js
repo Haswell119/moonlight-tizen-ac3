@@ -1875,18 +1875,11 @@ function drawCaptureTimingLatencyGraph(elements, width) {
       performanceStatsCaptureTimingPresentationState === 'unsupported') return;
   if (performanceStatsCaptureTimingSupported === null) return;
   if (performanceStatsCaptureTimingSupported !== true) {
-    setPerformanceStatsElementDisplay(canvas, 'block');
+    // The session contract excludes this graph when the host does not support
+    // Capture Timing. Hide both elements instead of rendering an unavailable
+    // placeholder or reserving space in the statistics overlay.
+    setPerformanceStatsElementDisplay(canvas, 'none');
     setPerformanceStatsElementDisplay(waiting, 'none');
-    width = Number.isFinite(width) ? width : getPerformanceStatsOverlayCanvasWidth(elements);
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT) canvas.height = PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT;
-    var unsupportedContext = canvas.getContext('2d');
-    if (unsupportedContext) {
-      unsupportedContext.clearRect(0, 0, canvas.width, canvas.height);
-      unsupportedContext.fillStyle = 'rgba(255,255,255,0.75)';
-      unsupportedContext.font = '12px sans-serif';
-      unsupportedContext.fillText(t('Host-client latency unavailable'), 4, 12);
-    }
     performanceStatsCaptureTimingPresentationState = 'unsupported';
     return;
   }

@@ -227,8 +227,8 @@ private:
       input->sample_rate, input->sample_rate,
       av_get_sample_fmt_name(static_cast<AVSampleFormat>(input->format)), layout);
 
-    char surroundArgs[256];
-    std::snprintf(surroundArgs, sizeof(surroundArgs),
+    char surroundOptions[256];
+    std::snprintf(surroundOptions, sizeof(surroundOptions),
       "chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5", outputLayout);
 
 #ifdef MOONLIGHT_UPMIX_TESTING
@@ -308,8 +308,8 @@ private:
     const int outputGetResult = av_opt_get(
       surround, "chl_out", AV_OPT_SEARCH_CHILDREN, &effectiveOutput);
     std::snprintf(m_ConfigurationDiagnostic, sizeof(m_ConfigurationDiagnostic),
-      "args=%s; effective=chl_in:%s(%d),chl_out:%s(%d)",
-      surroundArgs,
+      "requested=%s; effective=chl_in:%s(%d),chl_out:%s(%d)",
+      surroundOptions,
       inputGetResult >= 0 && effectiveInput != nullptr
         ? reinterpret_cast<const char*>(effectiveInput) : "unavailable",
       inputGetResult,

@@ -265,7 +265,6 @@ CapturedChannels RunOptionSetGraph(uint64_t outputLayout, bool useLegacyArgs) {
     CapturedChannels captured;
 
     if (!useLegacyArgs) {
-        Stats stats;
         SurroundUpmixFilter filter;
         filter.SetOutputLayout(outputLayout);
         AVFrame* input = MakeFrame(1024, inputLayout, 0);

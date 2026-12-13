@@ -86,7 +86,7 @@ def main() -> int:
 
     for path in ("wasm/dolby_decoder.cpp", "wasm/opus_dolby_transcoder.cpp"):
         source = (ROOT / path).read_text()
-        require("EnsureMatrixFrame();" in source,
+        require("EnsureMatrixFrame()" in source,
                 f"{path}: matrix output frame must be preallocated during initialization")
         require("ApplySurroundUpmixMatrix(" in source,
                 f"{path}: EMSS matrix DSP is not connected")

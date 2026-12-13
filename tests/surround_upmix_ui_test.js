@@ -90,22 +90,28 @@ assert.strictEqual(context.surroundUpmixFailed, false,
 assert.strictEqual(context.surroundUpmixFailureReason, null);
 assert.strictEqual(context.surroundUpmixFailureDiagnostic, null);
 
-context.handleSurroundUpmixFailure(6, 115, -22);
+context.handleSurroundUpmixFailure(6, 138, -22);
 assert.strictEqual(context.surroundUpmixFailureReason, 6);
-assert.strictEqual(context.surroundUpmixFailureDiagnostic, '6:115:-22');
-assert.strictEqual(snackbars[1], 'Surround upmix failed (6:115:-22)',
+assert.strictEqual(context.surroundUpmixFailureDiagnostic, '6:138:-22');
+assert.strictEqual(snackbars[1], 'Surround upmix failed (6:138:-22)',
   'structured diagnostic must be visible in the snackbar');
+
+context.resetSurroundUpmixFailureState();
+context.handleSurroundUpmixFailure(6, 133, -22);
+assert.strictEqual(context.surroundUpmixFailureDiagnostic, '6:133:-22');
+assert.strictEqual(snackbars[2], 'Surround upmix failed (6:133:-22)',
+  'an individual option-set stage is preserved in the snackbar');
 
 context.resetSurroundUpmixFailureState();
 context.handleSurroundUpmixFailure(0);
 assert.strictEqual(context.surroundUpmixFailureReason, 0,
   'a zero failure reason is retained as a valid numeric reason');
-assert.strictEqual(snackbars[2], 'Surround upmix failed',
+assert.strictEqual(snackbars[3], 'Surround upmix failed',
   'reason zero displays the translated failure message without a numeric suffix');
 
 context.resetSurroundUpmixFailureState();
 context.handleSurroundUpmixFailure(7);
-assert.strictEqual(snackbars[3], 'Surround upmix failed (7)',
+assert.strictEqual(snackbars[4], 'Surround upmix failed (7)',
   'a non-zero failure reason remains visible in the translated message');
 context.resetSurroundUpmixFailureState();
 

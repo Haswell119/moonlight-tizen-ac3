@@ -295,7 +295,12 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
 
   if (g_Instance->m_OpusToDolbyTranscode.load() &&
       s_AudioBackend == AudioBackend::Emss) {
-    const int outputChannels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+    const int requestedOutputChannels =
+      CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+    // E-AC-3 is limited to 5.1. Keep the Opus decoder's input channel count
+    // independent so an unexpected 7.1 stream can still be decoded and downmixed.
+    const int outputChannels = kOpusDolbyTranscodeEac3 && requestedOutputChannels == 8
+      ? 6 : requestedOutputChannels;
     s_channelCount = static_cast<size_t>(outputChannels);
     s_sampleRate = 48000;
     s_samplesPerFrame = opusConfig->samplesPerFrame;
@@ -322,10 +327,11 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       1000.0 * opusConfig->samplesPerFrame / opusConfig->sampleRate;
     const double outputFrameDurationMs =
       1000.0 * outputFrameSamples / s_sampleRate;
-    ClLogMessage("Initialized FFmpeg Opus decoder + %s encoder (%d channels, 48 kHz); "
-      "Opus input: %d samples / %.2f ms, Dolby output: %d samples / %.2f ms\n",
-      kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", outputChannels,
-      opusConfig->samplesPerFrame, inputPacketDurationMs,
+    ClLogMessage("Initialized FFmpeg Opus decoder (%d input channels) + %s encoder "
+      "(%d output channels, 48 kHz); Opus input: %d samples / %.2f ms, "
+      "Dolby output: %d samples / %.2f ms\n",
+      opusConfig->channelCount, kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3",
+      outputChannels, opusConfig->samplesPerFrame, inputPacketDurationMs,
       outputFrameSamples, outputFrameDurationMs);
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
@@ -707,7 +713,8 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
           s_DolbyDecodeErrors);
       return;
     }
-    AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
+    // The filter may buffer samples until its DSP window is complete. Do not
+    // report success until non-empty PCM has actually been accepted by EMSS.
     if (decodedSamples <= 0 || s_DolbyPcm.empty()) return;
 
     const TimeStamp decodedDuration = FrameDuration(decodedSamples, s_sampleRate);
@@ -722,6 +729,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       ClLogMessage("Append FFmpeg-decoded Opus PCM packet failed\n");
       return;
     }
+    AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     s_DolbyDecodeErrors = 0;
     s_pktPts = packetPts + decodedDuration;
     s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + decodedDuration;

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include "surround_upmix.hpp"
+#include "surround_upmix_matrix.h"
 #include <cstdint>
 #include <vector>
 
@@ -30,8 +31,11 @@ public:
 
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
+  bool EnsureMatrixFrame();
 
   SurroundUpmixFilter m_UpmixFilter;
+  SurroundUpmixMatrixState m_MatrixState{};
+  AVFrame* m_MatrixFrame = nullptr;
   std::atomic<bool> m_UpmixEnabled{false};
   AVCodecContext* m_DecoderContext = nullptr;
   AVCodecContext* m_EncoderContext = nullptr;

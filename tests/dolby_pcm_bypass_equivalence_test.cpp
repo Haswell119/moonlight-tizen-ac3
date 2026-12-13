@@ -32,19 +32,19 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <opus/opus_multistream.h>
 }
-#define private public
-#include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
-#undef private
 #ifdef MOONLIGHT_UPMIX_TESTING
 static int TestAvfilterGraphConfig(AVFilterGraph* graph, AVDictionary** options);
 #define avfilter_graph_config TestAvfilterGraphConfig
 #endif
 #define private public
-#include "../wmp/engine/mlclient/opus_eac3_transcoder.hpp"
+#include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
 #undef private
 #ifdef MOONLIGHT_UPMIX_TESTING
 #undef avfilter_graph_config
 #endif
+#define private public
+#include "../wmp/engine/mlclient/opus_eac3_transcoder.hpp"
+#undef private
 
 extern "C" {
 #include <libavcodec/avcodec.h>

@@ -16,20 +16,14 @@ def baseline(path: str) -> str:
     ).stdout
 
 
-def body(source: str, signature: str) -> str:
+def function_text(source: str, signature: str, next_signature: str) -> str:
     start = source.find(signature)
     if start < 0:
         raise AssertionError(f"missing function: {signature}")
-    opening = source.find("{", start)
-    depth = 0
-    for pos in range(opening, len(source)):
-        if source[pos] == "{":
-            depth += 1
-        elif source[pos] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[opening + 1:pos]
-    raise AssertionError(f"unterminated function: {signature}")
+    end = source.find(next_signature, start)
+    if end < 0:
+        raise AssertionError(f"missing function boundary after: {signature}")
+    return source[start:end]
 
 
 def require(condition: bool, message: str) -> None:
@@ -50,13 +44,15 @@ def main() -> int:
             "malloc" not in matrix and "new " not in matrix,
             "matrix DSP must not depend on FFmpeg graph, FFT or allocation")
 
-    candidate_transcoder = body(
+    candidate_transcoder = function_text(
         (ROOT / "wasm/opus_dolby_transcoder.cpp").read_text(),
         "bool OpusDolbyTranscoder::Transcode(",
+        "int OpusDolbyTranscoder::GetOutputFrameSamples(",
     )
-    baseline_transcoder = body(
+    baseline_transcoder = function_text(
         baseline("wasm/opus_dolby_transcoder.cpp"),
         "bool OpusDolbyTranscoder::Transcode(",
+        "int OpusDolbyTranscoder::GetOutputFrameSamples(",
     )
     candidate_direct = candidate_transcoder[
         candidate_transcoder.find("AVFrame* fifoFrame = m_DecodedFrame;"):
@@ -67,13 +63,15 @@ def main() -> int:
     require(candidate_direct == baseline_direct,
             "disabled OpusDolbyTranscoder packet path differs from 29e3f23")
 
-    candidate_decoder = body(
+    candidate_decoder = function_text(
         (ROOT / "wasm/dolby_decoder.cpp").read_text(),
         "bool DolbySoftwareDecoder::Decode(",
+        "void DolbySoftwareDecoder::Cleanup(",
     )
-    baseline_decoder = body(
+    baseline_decoder = function_text(
         baseline("wasm/dolby_decoder.cpp"),
         "bool DolbySoftwareDecoder::Decode(",
+        "void DolbySoftwareDecoder::Cleanup(",
     )
     candidate_direct = candidate_decoder[
         candidate_decoder.find("const int maximumSamples = swr_get_out_samples"):

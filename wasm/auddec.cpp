@@ -665,7 +665,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
-        ClLogMessage("Append FFmpeg-encoded %s packet failed\\n",
+        ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
         AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
         return;

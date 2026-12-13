@@ -475,6 +475,10 @@ static void test_sustained_audio_backpressure_recovers(const audio_test_layout_t
     assert(g_submitted_first_byte[1] == 0x41);
     assert(g_submitted_first_byte[2] == 0x42);
     assert(g_submitted_first_byte[3] == 0x46);
+    assert(g_submitted_pts[0] == 1000000000ull);
+    assert(g_submitted_pts[1] == 1032000000ull);
+    assert(g_submitted_pts[2] == 1064000000ull);
+    assert(g_submitted_pts[3] == 1096000000ull);
     assert(s_audio_pending_count == 0);
     assert(s_audio_pending_duration_ns == 0);
 

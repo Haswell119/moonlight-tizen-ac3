@@ -30,6 +30,7 @@ typedef struct SurroundUpmixMatrixState {
     SurroundMatrixBiquad lfe;
     float surround_gain;
     int sample_rate;
+    size_t limiter_activations;
 } SurroundUpmixMatrixState;
 
 /*
@@ -60,16 +61,23 @@ static inline void surround_matrix_init(
     state->lfe.y2 = 0.0f;
     state->surround_gain = 0.5f;
     state->sample_rate = sample_rate;
+    state->limiter_activations = 0;
 }
 
-static inline float surround_matrix_limit(float value) {
+static inline float surround_matrix_limit(
+    SurroundUpmixMatrixState* state,
+    float value
+) {
     if (!isfinite(value)) {
+        ++state->limiter_activations;
         return 0.0f;
     }
     if (value > 1.0f) {
+        ++state->limiter_activations;
         return 1.0f;
     }
     if (value < -1.0f) {
+        ++state->limiter_activations;
         return -1.0f;
     }
     return value;
@@ -155,14 +163,14 @@ static inline int surround_upmix_matrix_process(
         const float sum = left + right;
         const float difference = left - right;
 
-        output[0][sample] = surround_matrix_limit(left);
-        output[1][sample] = surround_matrix_limit(right);
+        output[0][sample] = surround_matrix_limit(state, left);
+        output[1][sample] = surround_matrix_limit(state, right);
         output[2][sample] = surround_matrix_limit(
-            0.7071067811865475f * (sum * 0.5f));
+            state, 0.7071067811865475f * (sum * 0.5f));
         output[3][sample] = surround_matrix_limit(
-            surround_matrix_lfe(&state->lfe, sum));
+            state, surround_matrix_lfe(&state->lfe, sum * 0.5f));
         output[surround_left][sample] = surround_matrix_limit(
-            state->surround_gain * difference);
+            state, state->surround_gain * difference);
         output[surround_right][sample] = surround_matrix_limit(
             state->surround_gain * difference);
 

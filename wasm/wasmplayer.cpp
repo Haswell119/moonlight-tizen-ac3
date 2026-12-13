@@ -2374,9 +2374,27 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
     } else if (audioEnabled) {
       append("Audio bitrate: - kbps\n");
     }
-    if (opusToDolbyFallback) {
-      append("Audio transcode: %.2f ms avg\n",
-        g_Instance->m_OpusDolbyTranscodeLatencyMs.load(std::memory_order_relaxed));
+    const bool emssUpmixActive = audioEnabled &&
+      g_Instance->m_AudioBackend == AudioBackend::Emss &&
+      g_Instance->m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
+    if (opusToDolbyFallback || emssUpmixActive) {
+      const double transcodeAverage = opusToDolbyFallback
+        ? g_Instance->m_OpusDolbyTranscodeLatencyMs.load(std::memory_order_relaxed)
+        : 0.0;
+      const double callbackMaximumMs =
+        static_cast<double>(g_Instance->m_EmssAudioCallbackTiming.MaxNs()) / 1000000.0;
+      const double callbackP99Ms =
+        static_cast<double>(g_Instance->m_EmssAudioCallbackTiming.Percentile99Ns()) / 1000000.0;
+      const double appendMaximumMs =
+        static_cast<double>(g_Instance->m_EmssAppendPacketTiming.MaxNs()) / 1000000.0;
+      const double appendP99Ms =
+        static_cast<double>(g_Instance->m_EmssAppendPacketTiming.Percentile99Ns()) / 1000000.0;
+      append("Audio transcode: %.2f avg | call %.2f/%.2f max/p99 | "
+             "AppendPacket %.2f/%.2f max/p99 | fail %llu\n",
+        transcodeAverage, callbackMaximumMs, callbackP99Ms,
+        appendMaximumMs, appendP99Ms,
+        static_cast<unsigned long long>(
+          g_Instance->m_EmssAppendPacketFailures.load(std::memory_order_relaxed)));
     }
 
     if (audioEnabled) {

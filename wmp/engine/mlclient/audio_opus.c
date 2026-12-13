@@ -733,20 +733,32 @@ int AudEsplus_GetActiveAudioCodec(void)
 
 /* 0=unknown, 1=hardware/direct, 2=software processing. The candidate is
  * selected during ESPlus registration and changes if OPUS falls back to PCM. */
-static int audio_surround_upmix_failure_code(void)
+static void audio_surround_upmix_failure_diagnostic(
+    int* failure_code, int* failure_stage, int* failure_av_error)
 {
-    int failure_code = 0;
     uint32_t failure_count = 0;
+    if (!failure_code || !failure_stage || !failure_av_error) return;
+    *failure_code = 0;
+    *failure_stage = 0;
+    *failure_av_error = 0;
 
     if (s_dolby_software_active || s_opus_ffmpeg_active) {
-        if (dolby_pcm_decoder_get_upmix_failure(&failure_code, &failure_count) == 0 &&
-            failure_code != 0) return failure_code;
+        if (dolby_pcm_decoder_get_upmix_failure(failure_code, &failure_count) == 0 &&
+            *failure_code != 0) return;
     }
     if (s_opus_eac3_transcoding) {
-        if (opus_eac3_transcoder_get_upmix_failure(&failure_code, &failure_count) == 0 &&
-            failure_code != 0) return failure_code;
+        if (opus_eac3_transcoder_get_upmix_failure_diagnostic(
+                failure_code, failure_stage, failure_av_error) == 0 &&
+            *failure_code != 0) return;
     }
-    return 0;
+}
+
+static int audio_surround_upmix_failure_code(void)
+{
+    int failure_code = 0, failure_stage = 0, failure_av_error = 0;
+    audio_surround_upmix_failure_diagnostic(
+        &failure_code, &failure_stage, &failure_av_error);
+    return failure_code;
 }
 
 int AudEsplus_GetSurroundUpmixFailureCode(void)
@@ -756,6 +768,17 @@ int AudEsplus_GetSurroundUpmixFailureCode(void)
     failure_code = audio_surround_upmix_failure_code();
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     return failure_code;
+}
+
+int AudEsplus_GetSurroundUpmixFailureDiagnostic(
+    int* failure_code, int* failure_stage, int* failure_av_error)
+{
+    if (!failure_code || !failure_stage || !failure_av_error) return -1;
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    audio_surround_upmix_failure_diagnostic(
+        failure_code, failure_stage, failure_av_error);
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return 0;
 }
 
 int AudEsplus_GetSurroundUpmixStatus(void)

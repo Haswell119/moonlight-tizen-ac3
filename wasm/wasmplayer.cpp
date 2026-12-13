@@ -2381,7 +2381,6 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
       const double transcodeAverage = opusToDolbyFallback
         ? g_Instance->m_OpusDolbyTranscodeLatencyMs.load(std::memory_order_relaxed)
         : 0.0;
-      const char* transcodeAverageText = opusToDolbyFallback ? "avg" : "n/a";
       const double callbackMaximumMs =
         static_cast<double>(g_Instance->m_EmssAudioCallbackTiming.MaxNs()) / 1000000.0;
       const double callbackP99Ms =
@@ -2391,17 +2390,16 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
       const double appendP99Ms =
         static_cast<double>(g_Instance->m_EmssAppendPacketTiming.Percentile99Ns()) / 1000000.0;
       if (opusToDolbyFallback) {
-        append("Audio transcode: %.2f %s | call %.2f/%.2f max/p99 | "
-               "AppendPacket %.2f/%.2f max/p99 | fail %llu\n",
-          transcodeAverage, transcodeAverageText, callbackMaximumMs, callbackP99Ms,
+        append("Audio transcode: %.2f | A(max/p99) %.2f/%.2f | "
+               "AP(max/p99) %.2f/%.2f | F %llu\n",
+          transcodeAverage, callbackMaximumMs, callbackP99Ms,
           appendMaximumMs, appendP99Ms,
           static_cast<unsigned long long>(
             g_Instance->m_EmssAppendPacketFailures.load(std::memory_order_relaxed)));
       } else {
-        append("Audio transcode: %s | call %.2f/%.2f max/p99 | "
-               "AppendPacket %.2f/%.2f max/p99 | fail %llu\n",
-          transcodeAverageText, callbackMaximumMs, callbackP99Ms,
-          appendMaximumMs, appendP99Ms,
+        append("Audio transcode: - | A(max/p99) %.2f/%.2f | "
+               "AP(max/p99) %.2f/%.2f | F %llu\n",
+          callbackMaximumMs, callbackP99Ms, appendMaximumMs, appendP99Ms,
           static_cast<unsigned long long>(
             g_Instance->m_EmssAppendPacketFailures.load(std::memory_order_relaxed)));
       }

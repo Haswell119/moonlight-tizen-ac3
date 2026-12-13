@@ -178,6 +178,7 @@ bool OpusDolbyTranscoder::Initialize(
 
   m_NextEncoderPts = 0;
   surround_matrix_init(&m_MatrixState, 48000);
+  EnsureMatrixFrame();
   return true;
 }
 

@@ -1112,6 +1112,7 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     size_t saved_bytes;
     uint64_t saved_duration;
     uint64_t saved_rebase_pts;
+    int saved_pts_initialized, saved_pts_rebase_to_clock;
 
     memset(&pending, 0, sizeof(pending));
     pending.payload = queued_payload;
@@ -1150,11 +1151,15 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     saved_bytes = s_audio_pending_bytes;
     saved_duration = s_audio_pending_duration_ns;
     saved_rebase_pts = s_audio_pending_rebase_pts_ns;
+    saved_pts_initialized = s_audio_pending_pts_initialized;
+    saved_pts_rebase_to_clock = s_audio_pending_pts_rebase_to_clock;
     s_audio_pending_head = s_audio_pending_tail = &pending;
     s_audio_pending_count = 1;
     s_audio_pending_bytes = sizeof(queued_payload);
     s_audio_pending_duration_ns = pending.packet.duration_ns;
     s_audio_pending_rebase_pts_ns = 0;
+    s_audio_pending_pts_initialized = 0;
+    s_audio_pending_pts_rebase_to_clock = 0;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
     /* Start the virtual queue at the current clock so the 120 ms ahead value
@@ -1187,6 +1192,8 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     s_audio_pending_bytes = saved_bytes;
     s_audio_pending_duration_ns = saved_duration;
     s_audio_pending_rebase_pts_ns = saved_rebase_pts;
+    s_audio_pending_pts_initialized = saved_pts_initialized;
+    s_audio_pending_pts_rebase_to_clock = saved_pts_rebase_to_clock;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
     pthread_mutex_lock(&s_lock);
@@ -1207,7 +1214,8 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     audio_pending_packet_t *saved_head, *saved_tail;
     unsigned saved_count;
     size_t saved_bytes;
-    uint64_t saved_duration;
+    uint64_t saved_duration, saved_rebase_pts;
+    int saved_pts_initialized, saved_pts_rebase_to_clock;
     uint64_t now_ns = opus_monotonic_ns();
 
     memset(&packet, 0, sizeof(packet));
@@ -1228,10 +1236,16 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     saved_count = s_audio_pending_count;
     saved_bytes = s_audio_pending_bytes;
     saved_duration = s_audio_pending_duration_ns;
+    saved_rebase_pts = s_audio_pending_rebase_pts_ns;
+    saved_pts_initialized = s_audio_pending_pts_initialized;
+    saved_pts_rebase_to_clock = s_audio_pending_pts_rebase_to_clock;
     s_audio_pending_head = s_audio_pending_tail = NULL;
     s_audio_pending_count = 0;
     s_audio_pending_bytes = 0;
     s_audio_pending_duration_ns = 0;
+    s_audio_pending_rebase_pts_ns = 0;
+    s_audio_pending_pts_initialized = 0;
+    s_audio_pending_pts_rebase_to_clock = 0;
     pthread_mutex_unlock(&s_audio_pending_lock);
 
     audio_submit_or_queue(&packet, 1);
@@ -1251,6 +1265,9 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     s_audio_pending_count = saved_count;
     s_audio_pending_bytes = saved_bytes;
     s_audio_pending_duration_ns = saved_duration;
+    s_audio_pending_rebase_pts_ns = saved_rebase_pts;
+    s_audio_pending_pts_initialized = saved_pts_initialized;
+    s_audio_pending_pts_rebase_to_clock = saved_pts_rebase_to_clock;
     pthread_mutex_unlock(&s_audio_pending_lock);
     return bypassed;
 }

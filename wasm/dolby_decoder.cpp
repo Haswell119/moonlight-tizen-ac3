@@ -127,7 +127,7 @@ bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBac
   }
 
   surround_matrix_init(&m_MatrixState, 48000);
-  EnsureMatrixFrame();
+  if (EnsureMatrixFrame()) ConfigureResampler(m_MatrixFrame);
   return true;
 }
 

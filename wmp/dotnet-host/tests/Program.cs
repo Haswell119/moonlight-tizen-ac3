@@ -155,12 +155,20 @@ internal static class Program
         string eventDetail = null;
         bool dispatched = coordinator.PollDetailed(true,
             delegate { return 16; },
-            delegate { return "6:115:-22"; },
+            delegate { return "6:138:-22"; },
             null,
             delegate(string detail) { eventDetail = detail; });
         Check(dispatched, "structured diagnostic dispatches");
-        Check(eventDetail == "6:115:-22",
+        Check(eventDetail == "6:138:-22",
             "structured diagnostic preserves code, stage and original AVERROR");
+
+        var optionCoordinator = new SurroundUpmixFailureCoordinator();
+        string optionDetail = null;
+        optionCoordinator.PollDetailed(true, delegate { return 16; },
+            delegate { return "6:133:-22"; }, null,
+            delegate(string detail) { optionDetail = detail; });
+        Check(optionDetail == "6:133:-22",
+            "individual AVOption setter stages retain the structured failure format");
 
         var legacyCoordinator = new SurroundUpmixFailureCoordinator();
         string legacyDetail = null;

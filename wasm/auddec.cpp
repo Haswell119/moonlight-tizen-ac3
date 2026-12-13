@@ -643,9 +643,12 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
       return;
     }
-    AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     const TimeStamp encodedFrameDuration = FrameDuration(outputFrameSamples, s_sampleRate);
 
+    // Keep an upmix request pending until FFmpeg has produced at least one Dolby
+    // access unit and EMSS has accepted every access unit produced by this call.
+    // Transcode() may legitimately buffer decoded samples without producing output.
+    bool deliveredEncodedPacket = false;
     for (const auto& encodedPacket : s_EncodedDolbyPackets) {
       if (encodedPacket.empty()) {
         continue;
@@ -662,10 +665,12 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
         g_Instance->m_AudioSessionId.load()
       };
       if (!g_Instance->m_AudioTrack.AppendPacket(dolbyPacket)) {
-        ClLogMessage("Append FFmpeg-encoded %s packet failed\n",
+        ClLogMessage("Append FFmpeg-encoded %s packet failed\\n",
           kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3");
-        continue;
+        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
+        return;
       }
+      deliveredEncodedPacket = true;
       if (collectPerformanceStats &&
           g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
         g_Instance->m_AudioBytesOutput.fetch_add(
@@ -674,6 +679,9 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       s_pktPts += encodedFrameDuration;
       s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + encodedFrameDuration;
       s_OpusDolbyTranscodeErrors = 0;
+    }
+    if (deliveredEncodedPacket) {
+      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     }
     return;
   }

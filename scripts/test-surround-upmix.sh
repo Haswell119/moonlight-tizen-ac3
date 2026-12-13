@@ -20,6 +20,15 @@ command -v python3 >/dev/null
 
 python3 "$ROOT/tests/test_upmix_state_snapshot.py"
 
+# The matrix DSP is a standalone C routine: test its gains, channel isolation,
+# 5.1/7.1 channel order, clipping guard and persistent LFE filter state.
+MATRIX_TEST_BINARY="${TMPDIR:-/tmp}/surround_upmix_matrix_test.$"
+trap 'rm -f "$MATRIX_TEST_BINARY"' EXIT
+cc -std=c11 -O2 -Wall -Wextra \
+    "$ROOT/tests/surround_upmix_matrix_test.c" \
+    -o "$MATRIX_TEST_BINARY" -lm
+"$MATRIX_TEST_BINARY"
+
 # Use a unique disposable directory. Never recursively delete caller-provided
 # paths: WORK_BASE is only a parent for this run, not a directory to clean.
 mkdir -p "$WORK_BASE"

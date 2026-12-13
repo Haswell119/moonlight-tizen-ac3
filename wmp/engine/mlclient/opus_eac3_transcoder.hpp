@@ -75,7 +75,9 @@ public:
 private:
   bool DrainEncoder(std::vector<std::vector<uint8_t>>& encodedPackets);
   bool PublishUpmixFailure(int code, int stage, int avError);
-  void MarkUpmixFailed(int code, int stage, int avError);
+  void MarkUpmixFailed(int code,
+                       int stage = SurroundUpmixStages::TranscoderExceptionTerminal,
+                       int avError = SurroundUpmixStages::NoAvError);
   bool PrepareUpmixStaging();
   bool EnsureBypassShadow();
   bool CanUpmixFrame(int currentFrames, int currentSamples, int nextSamples) const;

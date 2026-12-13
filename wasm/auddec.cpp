@@ -543,8 +543,8 @@ void MoonlightInstance::AudDecCleanup(void) {
 }
 
 void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLength) {
-  const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
   EmssAudioCallbackTimer audioCallbackTimer(g_Instance);
+  const int upmixCallbackId = AudDecCaptureSurroundUpmixRequest();
   // Count compressed payload bytes for a measured incoming audio bitrate in the stats overlay.
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&

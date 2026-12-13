@@ -148,6 +148,7 @@ BASELINE_SHA="29e3f23d62ed679a5c75cddb8047060485f7837a"
 if ! git cat-file -e "${BASELINE_SHA}^{commit}" 2>/dev/null; then
     git fetch --no-tags --depth=1 origin "$BASELINE_SHA"
 fi
+python3 "$ROOT/tests/test_emss_matrix_route_contract.py"
 BASELINE_DIR="$WORK_DIR/baseline-matrix-disabled"
 mkdir -p "$BASELINE_DIR"
 for source in opus_dolby_transcoder.hpp opus_dolby_transcoder.cpp surround_upmix.hpp; do

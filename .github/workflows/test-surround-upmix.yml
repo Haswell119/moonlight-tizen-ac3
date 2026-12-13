@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/ffmpeg-surround-filter
+      - diag/surround-create-log
   pull_request:
     branches:
       - feature/ffmpeg-surround-filter

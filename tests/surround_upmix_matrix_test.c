@@ -41,7 +41,7 @@ static void test_71(void){
  ck(memcmp(outbuf[4],outbuf[6],N*sizeof(float))==0&&memcmp(outbuf[5],outbuf[7],N*sizeof(float))==0,"7.1 back/side mapping mismatch");
 }
 static void test_packet_continuity(void){
- enum{N=1440,B=240};float inbuf[2][N]={{0}},wholebuf[6][N]={{0}},splitbuf[6][N]={{0}};const float*in[2]={inbuf[0],inbuf[1]};float*whole[6],*split[6];for(int c=0;c<6;c++){whole[c]=wholebuf[c];split[c]=splitbuf[c];}
+ enum{N=1440,B=240};float inbuf[2][N]={{0}},wholebuf[6][N]={{0}},splitbuf[6][N]={{0}};const float*in[2]={inbuf[0],inbuf[1]};float*whole[6];for(int c=0;c<6;c++)whole[c]=wholebuf[c];
  sine(inbuf[0],N,60,.4);sine(inbuf[1],N,45,.2);SurroundUpmixMatrixState a,b;surround_matrix_init(&a,RATE);surround_matrix_init(&b,RATE);
  ck(surround_upmix_matrix_process(&a,in,2,0,1,whole,6,SURROUND_MATRIX_5_1_SIDE,N),"whole process failed");
  for(int off=0;off<N;off+=B){const float*pi[2]={inbuf[0]+off,inbuf[1]+off};float*po[6];for(int c=0;c<6;c++)po[c]=splitbuf[c]+off;ck(surround_upmix_matrix_process(&b,pi,2,0,1,po,6,SURROUND_MATRIX_5_1_SIDE,B),"packet process failed");}

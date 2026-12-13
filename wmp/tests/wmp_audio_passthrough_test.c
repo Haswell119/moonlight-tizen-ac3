@@ -711,7 +711,7 @@ static void test_opus_software_fallback(const audio_test_layout_t *layout)
     assert(g_last_packet.data != frame);
     assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(opus_int16));
     assert(g_last_packet.duration_ns == 10000000ull);
-    assert(g_last_packet.pts_ns == 0);
+    assert(g_last_packet.pts_ns == 20000000ull);
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     assert(__atomic_load_n(&esplus_stats.audio_input_codec, __ATOMIC_RELAXED) == 1u);
 

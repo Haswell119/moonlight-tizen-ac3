@@ -31,7 +31,8 @@ void OpusDolbyTranscoder::SetUpmixEnabled(bool enabled) {
   const bool wasEnabled = m_UpmixEnabled.exchange(
     enabled, std::memory_order_acq_rel);
   if (enabled && !wasEnabled) {
-    surround_matrix_init(&m_MatrixState, 48000);
+    // The UI thread only posts this atomic request. AudioRecv owns the DSP state.
+    m_MatrixResetRequested.store(true, std::memory_order_release);
   }
 }
 
@@ -182,6 +183,7 @@ bool OpusDolbyTranscoder::Initialize(
 
   m_NextEncoderPts = 0;
   surround_matrix_init(&m_MatrixState, 48000);
+  m_MatrixResetRequested.store(false, std::memory_order_relaxed);
   EnsureMatrixFrame();
   return true;
 }
@@ -258,6 +260,9 @@ bool OpusDolbyTranscoder::Transcode(
 
     if (m_UpmixEnabled.load(std::memory_order_acquire)) {
 #if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
+      if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
+        surround_matrix_init(&m_MatrixState, 48000);
+      }
       if (!EnsureMatrixFrame() ||
           !ApplySurroundUpmixMatrix(&m_MatrixState, m_DecodedFrame,
             m_MatrixFrame, m_ChannelLayout) ||

@@ -8566,8 +8566,9 @@ function getStreamMenuOptions(surroundStatus) {
           var enable = !(surroundStatus & 4);
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
-          }).catch(function(error) {
-            console.error('[index.js] Could not change surround upmix state:', error);
+          }).catch(function() {
+            // The Stream Menu is the user-facing result channel in Release builds too.
+            snackbarLog(t('Surround upmix failed'));
           });
         }
       }

@@ -374,6 +374,7 @@ static int audio_pending_enqueue_locked(const wmp_esplus_packet_t *packet,
     if (!packet || !packet->data || packet->size == 0 ||
         packet->duration_ns == 0 ||
         packet->duration_ns > AUDIO_PENDING_MAX_DURATION_NS ||
+        s_audio_pending_duration_ns > AUDIO_PENDING_MAX_DURATION_NS ||
         packet->duration_ns >
             AUDIO_PENDING_MAX_DURATION_NS - s_audio_pending_duration_ns) {
         ++s_audio_fifo_diag.queue_dropped;

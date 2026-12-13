@@ -107,7 +107,7 @@ pkg-config --exists libavfilter libavcodec libavutil libswresample || {
 }
 
 TEST_BINARY="$WORK_DIR/surround_upmix_test"
-c++ -std=c++17 -O2 -Wall -Wextra \
+c++ -std=c++17 -O2 -Wall -Wextra -DMOONLIGHT_UPMIX_TESTING \
     -I"$PREFIX/include" \
     "$ROOT/tests/surround_upmix_test.cpp" \
     -o "$TEST_BINARY" \

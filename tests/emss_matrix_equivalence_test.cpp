@@ -6,6 +6,7 @@ extern "C" {
 }
 
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>

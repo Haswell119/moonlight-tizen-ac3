@@ -155,6 +155,20 @@ class MoonlightInstance {
   void SetSurroundUpmixEnabled(bool enabled) {
     m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
   }
+  bool ShouldMeasureEmssAudioTiming() const {
+    return m_AudioBackend == AudioBackend::Emss &&
+      m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
+      m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
+  }
+  void RecordEmssAudioCallbackDuration(uint64_t durationNs) {
+    m_EmssAudioCallbackTiming.Record(durationNs);
+  }
+  void RecordEmssAppendPacketDuration(uint64_t durationNs, bool accepted) {
+    m_EmssAppendPacketTiming.Record(durationNs);
+    if (!accepted) {
+      m_EmssAppendPacketFailures.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
   MessageResult StopStream();
 
   MessageResult CancelRequest();

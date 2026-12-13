@@ -37,7 +37,14 @@ enum Filter : int {
   FilterDrainFrame = 128,
   FilterDrainSinkRead = 129,
   FilterDrainCallback = 130,
-  FilterDrainOutputRejected = 131
+  FilterDrainOutputRejected = 131,
+  FilterSurroundAllocate = 132,
+  FilterSurroundSetInputLayout = 133,
+  FilterSurroundSetOutputLayout = 134,
+  FilterSurroundSetLfe = 135,
+  FilterSurroundSetWindowSize = 136,
+  FilterSurroundSetOverlap = 137,
+  FilterSurroundInitialize = 138
 };
 
 enum Transcoder : int {

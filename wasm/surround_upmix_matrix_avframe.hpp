@@ -23,8 +23,8 @@ static inline bool ApplySurroundUpmixMatrix(
       input->nb_samples <= 0 || input->nb_samples > 8192 ||
       input->ch_layout.nb_channels < 2 ||
       input->ch_layout.nb_channels > 8 ||
-      output->ch_layout.nb_channels != 6 &&
-        output->ch_layout.nb_channels != 8 ||
+      (output->ch_layout.nb_channels != 6 &&
+       output->ch_layout.nb_channels != 8) ||
       av_frame_make_writable(output) < 0) {
     return false;
   }

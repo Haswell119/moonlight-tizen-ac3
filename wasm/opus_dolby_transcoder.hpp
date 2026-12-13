@@ -41,7 +41,9 @@ private:
   AVPacket* m_EncodedPacket = nullptr;
   AVAudioFifo* m_AudioFifo = nullptr;
   SwrContext* m_Resampler = nullptr;
+  uint64_t m_InputChannelLayout = 0;
   uint64_t m_ChannelLayout = 0;
+  int m_InputChannels = 0;
   int m_Channels = 0;
   int64_t m_NextEncoderPts = 0;
   std::atomic<uint64_t> m_ProcessingTimeNs{0};

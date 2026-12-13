@@ -306,6 +306,7 @@ static void audio_diag_report(int force)
     (void)session_ms;
     (void)queued_packets;
     (void)queued_bytes;
+    (void)queued_duration_ns;
     (void)first_success_ms;
     (void)first_input_ms;
     MLT_DIAG("audio_fifo flow session_ms=%llu input_packets=%llu input_bytes=%llu submit_attempts=%llu success=%llu not_prepared=%llu backpressure=%llu other_failures=%llu retry_attempts=%llu retry_success=%llu retry_not_prepared=%llu retry_backpressure=%llu",

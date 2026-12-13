@@ -1,5 +1,7 @@
 #include "opus_dolby_transcoder.hpp"
 #include "surround_upmix.hpp"
+#include "surround_upmix_mode.hpp"
+#include "surround_upmix_matrix_avframe.hpp"
 
 extern "C" {
 #include "Limelight.h"
@@ -175,6 +177,24 @@ bool OpusDolbyTranscoder::Initialize(
   }
 
   m_NextEncoderPts = 0;
+  surround_matrix_init(&m_MatrixState, 48000);
+  return true;
+}
+
+bool OpusDolbyTranscoder::EnsureMatrixFrame() {
+  if (m_MatrixFrame != nullptr) return true;
+  if (m_Channels != 6 && m_Channels != 8) return false;
+
+  m_MatrixFrame = av_frame_alloc();
+  if (m_MatrixFrame == nullptr) return false;
+  m_MatrixFrame->format = AV_SAMPLE_FMT_FLTP;
+  m_MatrixFrame->sample_rate = 48000;
+  m_MatrixFrame->nb_samples = 8192;
+  if (av_channel_layout_from_mask(&m_MatrixFrame->ch_layout, m_ChannelLayout) < 0 ||
+      av_frame_get_buffer(m_MatrixFrame, 0) < 0) {
+    av_frame_free(&m_MatrixFrame);
+    return false;
+  }
   return true;
 }
 
@@ -232,6 +252,16 @@ bool OpusDolbyTranscoder::Transcode(
     }
 
     if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+#if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
+      if (!EnsureMatrixFrame() ||
+          !ApplySurroundUpmixMatrix(&m_MatrixState, m_DecodedFrame,
+            m_MatrixFrame, m_ChannelLayout) ||
+          !WriteUpmixFifoFrame(m_AudioFifo, m_MatrixFrame,
+            m_DecodedFrame->nb_samples)) {
+        av_frame_unref(m_DecodedFrame);
+        return false;
+      }
+#else
       m_UpmixFilter.SetOutputLayout(m_ChannelLayout);
       if (!m_UpmixFilter.Process(m_DecodedFrame, [&](AVFrame* upmixed, int validSamples) {
             return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
@@ -239,16 +269,19 @@ bool OpusDolbyTranscoder::Transcode(
         av_frame_unref(m_DecodedFrame);
         return false;
       }
+#endif
       av_frame_unref(m_DecodedFrame);
       continue;
     }
 
+#if !MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
     if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
           return WriteUpmixFifoFrame(m_AudioFifo, upmixed, validSamples);
         })) {
       av_frame_unref(m_DecodedFrame);
       return false;
     }
+#endif
 
     AVFrame* fifoFrame = m_DecodedFrame;
     if (m_Resampler != nullptr) {
@@ -372,6 +405,7 @@ bool OpusDolbyTranscoder::DrainEncoder(
 void OpusDolbyTranscoder::Cleanup() {
   m_UpmixEnabled.store(false, std::memory_order_release);
   m_UpmixFilter.Cleanup();
+  av_frame_free(&m_MatrixFrame);
   av_audio_fifo_free(m_AudioFifo);
   m_AudioFifo = nullptr;
   swr_free(&m_Resampler);

@@ -571,6 +571,7 @@ static bool reset_lifecycle(void)
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     s_audio_accepting = 1; s_audio_rebuilding = 0; s_audio_closing = 0;
     s_audio_active_producers = 0; s_audio_rebuild_target_generation = 0;
+    s_audio_catchup_paused = 0; s_audio_catchup_was_accepting = 0;
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     s_opus_fallback_failed = 0;
     return true;
@@ -712,6 +713,48 @@ static bool test_begin_exclusion_and_generation(void)
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     return stale_rejected && current_accepted;
 }
+static bool test_catchup_seek_restores_admission(void)
+{
+    reset_lifecycle();
+
+    if (!AudEsplus_BeginCatchupSeek()) return false;
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    bool paused = s_audio_catchup_paused && !s_audio_accepting &&
+                  s_audio_catchup_was_accepting;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    if (!paused || AudEsplus_BeginCatchupSeek()) return false;
+
+    /* Both an accepted and a rejected native seek must restore admission. */
+    AudEsplus_EndCatchupSeek(1);
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    bool accepted_restored = s_audio_accepting && !s_audio_catchup_paused;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    if (!accepted_restored || !AudEsplus_BeginCatchupSeek()) return false;
+    AudEsplus_EndCatchupSeek(0);
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    bool rejected_restored = s_audio_accepting && !s_audio_catchup_paused &&
+                             !s_audio_closing;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return rejected_restored;
+}
+
+static bool test_cleanup_prevents_catchup_resume(void)
+{
+    reset_lifecycle();
+    if (!AudEsplus_BeginCatchupSeek()) return false;
+
+    /* Teardown can race the native seek completion callback. */
+    ar_cleanup();
+    AudEsplus_EndCatchupSeek(1);
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    bool remains_closed = s_audio_closing && !s_audio_accepting &&
+                          !s_audio_catchup_paused;
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return remains_closed;
+}
+
 static bool test_cleanup_prevents_late_resume(void)
 {
     reset_lifecycle();
@@ -1371,6 +1414,8 @@ static bool run_concurrency_suite(void)
     if (!test_begin_waits_for_all_producers()) { fprintf(stderr, "Begin did not drain all producers\n"); ok = false; }
     if (!test_cleanup_waits_and_wins()) { fprintf(stderr, "Cleanup did not drain producer\n"); ok = false; }
     if (!test_stop_rejects_new_producers()) { fprintf(stderr, "Stop did not reject producer\n"); ok = false; }
+    if (!test_catchup_seek_restores_admission()) { fprintf(stderr, "Catch-up seek did not restore audio admission\n"); ok = false; }
+    if (!test_cleanup_prevents_catchup_resume()) { fprintf(stderr, "Cleanup allowed late catch-up resume\n"); ok = false; }
     if (!test_begin_exclusion_and_generation()) { fprintf(stderr, "Begin exclusion/generation failed\n"); ok = false; }
     if (!test_cleanup_prevents_late_resume()) { fprintf(stderr, "Late End reopened after cleanup\n"); ok = false; }
     if (!test_cleanup_races_with_late_resume()) { fprintf(stderr, "Cleanup/End concurrent race failed\n"); ok = false; }

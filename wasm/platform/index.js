@@ -8567,8 +8567,11 @@ function getStreamMenuOptions(surroundStatus) {
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
           }).catch(function() {
-            // The Stream Menu is the user-facing result channel in Release builds too.
-            snackbarLog(t('Surround upmix failed'));
+            // WMP reports terminal processing failures through its native failure event.
+            // EMSS has no equivalent event, so report its rejected request here.
+            if (window._activeStreamingEngine !== 'ESPLUSPLAYER') {
+              snackbarLog(t('Surround upmix failed'));
+            }
           });
         }
       }

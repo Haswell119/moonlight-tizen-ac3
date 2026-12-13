@@ -76,6 +76,7 @@ bool DolbySoftwareDecoder::InitializeOpus(
     (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
   m_IsOpus = true;
   surround_matrix_init(&m_MatrixState, 48000);
+  EnsureMatrixFrame();
   return true;
 }
 
@@ -126,6 +127,7 @@ bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBac
   }
 
   surround_matrix_init(&m_MatrixState, 48000);
+  EnsureMatrixFrame();
   return true;
 }
 

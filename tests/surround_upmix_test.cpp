@@ -163,7 +163,7 @@ int CountSinkResidual(SurroundUpmixFilter& filter) {
 
 void RunCycleCharacterization(const char* layoutName) {
     const uint64_t outputLayout = LayoutMask(layoutName);
-    const uint64_t inputLayout = AV_CH_LAYOUT_5POINT1;
+    const uint64_t inputLayout = AV_CH_LAYOUT_5POINT1_BACK;
     const int packetSizes[] = {240, 120, 480};
     Stats stats;
     SurroundUpmixFilter filter;
@@ -176,6 +176,16 @@ void RunCycleCharacterization(const char* layoutName) {
             AVFrame* input = MakeFrame(packet, inputLayout, inputPosition);
             Check(filter.Process(input, MakeCallback(stats)),
                   "Process failed during 100-cycle characterization");
+            if (cycle == 0 && packet == packetSizes[0]) {
+                char diagnostic[384] = {};
+                filter.CopyConfigurationDiagnostic(diagnostic, sizeof(diagnostic));
+                Check(std::strstr(diagnostic, "args=chl_in=stereo:chl_out=") != nullptr,
+                      "surround option arguments were not retained");
+                Check(std::strstr(diagnostic, "effective=chl_in:stereo(0)") != nullptr,
+                      "av_opt_get did not confirm the effective stereo input layout");
+                Check(std::strstr(diagnostic, "chl_out:") != nullptr,
+                      "av_opt_get did not report the effective output layout");
+            }
             inputPosition += packet;
             stats.inputSamples += static_cast<uint64_t>(packet);
             av_frame_free(&input);
@@ -233,6 +243,133 @@ void RunCycleCharacterization(const char* layoutName) {
     }
     // Count, continuity and channel-energy are characterization metrics here.
     // They are intentionally reported rather than used as pass/fail criteria.
+}
+
+using CapturedChannels = std::vector<std::vector<float>>;
+
+void CaptureChannels(CapturedChannels& captured, AVFrame* frame, int validSamples) {
+    const int channels = frame->ch_layout.nb_channels;
+    Check(channels > 0 && channels <= 8, "unexpected channel count in bitwise reference");
+    if (captured.empty()) captured.resize(static_cast<size_t>(channels));
+    Check(captured.size() == static_cast<size_t>(channels),
+          "output channel count changed between frames");
+    for (int channel = 0; channel < channels; ++channel) {
+        const float* samples = reinterpret_cast<const float*>(frame->extended_data[channel]);
+        captured[static_cast<size_t>(channel)].insert(
+            captured[static_cast<size_t>(channel)].end(), samples, samples + validSamples);
+    }
+}
+
+CapturedChannels RunOptionSetGraph(uint64_t outputLayout, bool useLegacyArgs) {
+    const uint64_t inputLayout = AV_CH_LAYOUT_5POINT1_BACK;
+    CapturedChannels captured;
+
+    if (!useLegacyArgs) {
+        Stats stats;
+        SurroundUpmixFilter filter;
+        filter.SetOutputLayout(outputLayout);
+        AVFrame* input = MakeFrame(1024, inputLayout, 0);
+        Check(filter.Process(input, [&](AVFrame* frame, int samples) {
+            CaptureChannels(captured, frame, samples);
+            return true;
+        }), "new option-set graph failed during Process");
+        av_frame_free(&input);
+        Check(filter.Flush([&](AVFrame* frame, int samples) {
+            CaptureChannels(captured, frame, samples);
+            return true;
+        }), "new option-set graph failed during Flush");
+        Check(!captured.empty(), "new option-set graph produced no output");
+        return captured;
+    }
+
+    AVFilterGraph* graph = avfilter_graph_alloc();
+    Check(graph != nullptr, "legacy reference graph allocation failed");
+    AVChannelLayout inputDescription = {};
+    AVChannelLayout outputDescription = {};
+    Check(av_channel_layout_from_mask(&inputDescription, inputLayout) >= 0,
+          "legacy input layout construction failed");
+    Check(av_channel_layout_from_mask(&outputDescription, outputLayout) >= 0,
+          "legacy output layout construction failed");
+    char inputName[128] = {};
+    char outputName[128] = {};
+    Check(av_channel_layout_describe(&inputDescription, inputName, sizeof(inputName)) >= 0,
+          "legacy input layout description failed");
+    Check(av_channel_layout_describe(&outputDescription, outputName, sizeof(outputName)) >= 0,
+          "legacy output layout description failed");
+    av_channel_layout_uninit(&inputDescription);
+    av_channel_layout_uninit(&outputDescription);
+
+    char sourceArgs[512] = {};
+    std::snprintf(sourceArgs, sizeof(sourceArgs),
+        "time_base=1/%d:sample_rate=%d:sample_fmt=fltp:channel_layout=%s",
+        kRate, kRate, inputName);
+    char surroundArgs[256] = {};
+    std::snprintf(surroundArgs, sizeof(surroundArgs),
+        "chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5",
+        outputName);
+
+    const AVFilter* sourceFilter = avfilter_get_by_name("abuffer");
+    const AVFilter* panFilter = avfilter_get_by_name("pan");
+    const AVFilter* surroundFilter = avfilter_get_by_name("surround");
+    const AVFilter* sinkFilter = avfilter_get_by_name("abuffersink");
+    Check(sourceFilter && panFilter && surroundFilter && sinkFilter,
+          "legacy reference graph filter lookup failed");
+    AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
+    Check(avfilter_graph_create_filter(&source, sourceFilter, "upmix_input",
+        sourceArgs, nullptr, graph) >= 0, "legacy abuffer creation failed");
+    Check(avfilter_graph_create_filter(&pan, panFilter, "upmix_extract_lr",
+        "stereo|c0=FL|c1=FR", nullptr, graph) >= 0, "legacy pan creation failed");
+    Check(avfilter_graph_create_filter(&surround, surroundFilter, "upmix_surround",
+        surroundArgs, nullptr, graph) >= 0, "legacy surround creation failed");
+
+    sink = avfilter_graph_alloc_filter(graph, sinkFilter, "upmix_output");
+    Check(sink != nullptr, "legacy sink allocation failed");
+    const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
+    Check(av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
+        0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format) >= 0,
+        "legacy sink sample format setup failed");
+    Check(avfilter_init_str(sink, nullptr) >= 0, "legacy sink initialization failed");
+    Check(avfilter_link(source, 0, pan, 0) >= 0, "legacy source-pan link failed");
+    Check(avfilter_link(pan, 0, surround, 0) >= 0, "legacy pan-surround link failed");
+    Check(avfilter_link(surround, 0, sink, 0) >= 0, "legacy surround-sink link failed");
+    Check(avfilter_graph_config(graph, nullptr) >= 0, "legacy graph configuration failed");
+
+    AVFrame* input = MakeFrame(1024, inputLayout, 0);
+    const int sendResult = av_buffersrc_add_frame_flags(
+        source, input, AV_BUFFERSRC_FLAG_KEEP_REF);
+    av_frame_free(&input);
+    Check(sendResult >= 0, "legacy source frame submission failed");
+
+    AVFrame* output = av_frame_alloc();
+    Check(output != nullptr, "legacy output frame allocation failed");
+    while (true) {
+        const int result = av_buffersink_get_frame(sink, output);
+        if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) break;
+        Check(result >= 0, "legacy sink read failed");
+        CaptureChannels(captured, output, output->nb_samples);
+        av_frame_unref(output);
+    }
+    av_frame_free(&output);
+    avfilter_graph_free(&graph);
+    Check(!captured.empty(), "legacy reference graph produced no output");
+    return captured;
+}
+
+void TestOptionSetBitwiseEquivalence() {
+    const uint64_t layouts[] = {
+        AV_CH_LAYOUT_5POINT1_BACK,
+        AV_CH_LAYOUT_5POINT1,
+        AV_CH_LAYOUT_7POINT1
+    };
+    const char* names[] = {"5.1(back)", "5.1(side)", "7.1"};
+    for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); ++i) {
+        const CapturedChannels legacy = RunOptionSetGraph(layouts[i], true);
+        const CapturedChannels configured = RunOptionSetGraph(layouts[i], false);
+        Check(legacy == configured,
+            "separate surround option setters changed output samples from legacy args graph");
+        std::printf("OPTION-SET %s: bit-identical to legacy args graph (%zu channels)\\n",
+            names[i], configured.size());
+    }
 }
 
 std::vector<float> RunImpulse() {
@@ -338,6 +475,7 @@ int main() {
     RunCycleCharacterization("5.1-back");
     RunCycleCharacterization("5.1-side");
     RunCycleCharacterization("7.1");
+    TestOptionSetBitwiseEquivalence();
 
     TestLatency();
     TestConvergence("5.1-back");

@@ -8,7 +8,6 @@ extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
-#include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 }
@@ -66,7 +65,8 @@ public:
     TestFailFlushAfterOutput = 9,
     TestFailBypassShadow = 10,
     TestFailTranscodeExceptionAfterBypassShadow = 11,
-    TestFailTranscodeExceptionAfterFifoRead = 12
+    TestFailTranscodeExceptionAfterFifoRead = 12,
+    TestFailSurroundInit = 13
   };
   static void SetTestFailurePoint(int point, int after = 0) {
     s_TestFailAfter.store(after, std::memory_order_relaxed);
@@ -288,6 +288,15 @@ private:
     result = av_opt_set(surround, "overlap", "0.5", AV_OPT_SEARCH_CHILDREN);
     if (result < 0)
       return fail(SurroundUpmixStages::FilterSurroundSetOverlap, result);
+
+#ifdef MOONLIGHT_UPMIX_TESTING
+    if (ShouldInjectTestFailure(TestFailSurroundInit)) {
+      // The valid option setters above must succeed; this test-only override
+      // exercises af_surround.c's own init() validation and EINVAL mapping.
+      av_opt_set(surround, "lfe_low", "256", AV_OPT_SEARCH_CHILDREN);
+      av_opt_set(surround, "lfe_high", "128", AV_OPT_SEARCH_CHILDREN);
+    }
+#endif
 
     // Capture the effective serialized channel layouts before init. av_opt_get
     // allocates these strings; free them immediately after copying into the

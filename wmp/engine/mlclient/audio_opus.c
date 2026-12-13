@@ -125,8 +125,7 @@ static void audio_metadata_callbacks_wait_drained(void)
  * subsequent audio callbacks; it never blocks the transport callback waiting
  * for ESPlus capacity.
  */
-#define AUDIO_PENDING_MAX_PACKETS 128u
-#define AUDIO_PENDING_MAX_BYTES (1024u * 1024u)
+#define AUDIO_PENDING_MAX_DURATION_NS 100000000ull
 #define AUDIO_PENDING_RETRY_BUDGET 16u
 
 typedef struct audio_pending_packet {
@@ -141,6 +140,7 @@ static audio_pending_packet_t *s_audio_pending_head;
 static audio_pending_packet_t *s_audio_pending_tail;
 static unsigned s_audio_pending_count;
 static size_t s_audio_pending_bytes;
+static uint64_t s_audio_pending_duration_ns;
 static uint64_t s_audio_pending_rebase_pts_ns;
 
 static uint64_t opus_monotonic_ns(void);
@@ -167,6 +167,7 @@ typedef struct {
     uint64_t first_success_ms;
     unsigned max_queue_packets;
     size_t max_queue_bytes;
+    uint64_t max_queue_duration_ns;
     int first_success_seen;
     int last_status;
     int last_raw_status;
@@ -275,6 +276,7 @@ static void audio_diag_report(int force)
     uint64_t session_ms;
     unsigned queued_packets;
     size_t queued_bytes;
+    uint64_t queued_duration_ns;
     long long first_success_ms;
     long long first_input_ms;
 
@@ -289,6 +291,7 @@ static void audio_diag_report(int force)
     snapshot = s_audio_fifo_diag;
     queued_packets = s_audio_pending_count;
     queued_bytes = s_audio_pending_bytes;
+    queued_duration_ns = s_audio_pending_duration_ns;
     first_success_ms = snapshot.first_success_seen
         ? (long long)snapshot.first_success_ms : -1ll;
     first_input_ms = snapshot.first_input_ns >= snapshot.session_start_ns &&
@@ -318,11 +321,13 @@ static void audio_diag_report(int force)
         (unsigned long long)snapshot.retry_successes,
         (unsigned long long)snapshot.retry_not_prepared,
         (unsigned long long)snapshot.retry_backpressure);
-    MLT_DIAG("audio_fifo queue pending_packets=%u pending_bytes=%zu limit_packets=%u limit_bytes=%u retry_budget=%u peak_packets=%u peak_bytes=%zu enqueued=%llu dropped=%llu cleared=%llu audio_sync_policy_rejected=%llu first_input_ms=%lld first_success_ms=%lld last_status=%d last_raw=%d codec_candidate=%d codec_active=%d",
+    MLT_DIAG("audio_fifo queue pending_packets=%u pending_bytes=%zu pending_duration_ms=%llu duration_limit_ms=%llu retry_budget=%u peak_packets=%u peak_bytes=%zu peak_duration_ms=%llu enqueued=%llu dropped=%llu cleared=%llu audio_sync_policy_rejected=%llu first_input_ms=%lld first_success_ms=%lld last_status=%d last_raw=%d codec_candidate=%d codec_active=%d",
         queued_packets, queued_bytes,
-        AUDIO_PENDING_MAX_PACKETS, (unsigned)AUDIO_PENDING_MAX_BYTES,
+        (unsigned long long)(queued_duration_ns / 1000000ull),
+        (unsigned long long)(AUDIO_PENDING_MAX_DURATION_NS / 1000000ull),
         AUDIO_PENDING_RETRY_BUDGET,
         snapshot.max_queue_packets, snapshot.max_queue_bytes,
+        (unsigned long long)(snapshot.max_queue_duration_ns / 1000000ull),
         (unsigned long long)snapshot.queue_enqueued,
         (unsigned long long)snapshot.queue_dropped,
         (unsigned long long)snapshot.queue_cleared,
@@ -351,6 +356,7 @@ static void audio_pending_clear(const char *reason)
     s_audio_pending_tail = NULL;
     s_audio_pending_count = 0;
     s_audio_pending_bytes = 0;
+    s_audio_pending_duration_ns = 0;
     s_audio_pending_rebase_pts_ns = 0;
     pthread_mutex_unlock(&s_audio_pending_lock);
     /* reason and cleared_bytes are consumed only by the optional trace macro. */
@@ -366,12 +372,15 @@ static int audio_pending_enqueue_locked(const wmp_esplus_packet_t *packet,
 {
     audio_pending_packet_t *entry;
     if (!packet || !packet->data || packet->size == 0 ||
-        s_audio_pending_count >= AUDIO_PENDING_MAX_PACKETS ||
-        packet->size > AUDIO_PENDING_MAX_BYTES - s_audio_pending_bytes) {
+        packet->duration_ns == 0 ||
+        packet->duration_ns > AUDIO_PENDING_MAX_DURATION_NS ||
+        packet->duration_ns >
+            AUDIO_PENDING_MAX_DURATION_NS - s_audio_pending_duration_ns) {
         ++s_audio_fifo_diag.queue_dropped;
-        ALOG("audio retry queue full; dropping newest packet (queued=%u bytes=%zu packet=%u)\n",
-             s_audio_pending_count, s_audio_pending_bytes,
-             packet ? packet->size : 0u);
+        ALOG("audio retry queue duration limit/invalid packet; dropping newest packet (queued_ms=%llu packet_ms=%llu limit_ms=%llu)\n",
+             (unsigned long long)(s_audio_pending_duration_ns / 1000000ull),
+             (unsigned long long)(packet ? packet->duration_ns / 1000000ull : 0),
+             (unsigned long long)(AUDIO_PENDING_MAX_DURATION_NS / 1000000ull));
         return -1;
     }
     entry = calloc(1, sizeof(*entry));
@@ -398,12 +407,15 @@ static int audio_pending_enqueue_locked(const wmp_esplus_packet_t *packet,
     s_audio_pending_tail = entry;
     ++s_audio_pending_count;
     s_audio_pending_bytes += packet->size;
+    s_audio_pending_duration_ns += packet->duration_ns;
     ++s_audio_fifo_diag.queue_enqueued;
 
     if (s_audio_pending_count > s_audio_fifo_diag.max_queue_packets)
         s_audio_fifo_diag.max_queue_packets = s_audio_pending_count;
     if (s_audio_pending_bytes > s_audio_fifo_diag.max_queue_bytes)
         s_audio_fifo_diag.max_queue_bytes = s_audio_pending_bytes;
+    if (s_audio_pending_duration_ns > s_audio_fifo_diag.max_queue_duration_ns)
+        s_audio_fifo_diag.max_queue_duration_ns = s_audio_pending_duration_ns;
     return 0;
 }
 
@@ -415,6 +427,7 @@ static void audio_pending_pop_locked(void)
     if (!s_audio_pending_head) s_audio_pending_tail = NULL;
     --s_audio_pending_count;
     s_audio_pending_bytes -= entry->packet.size;
+    s_audio_pending_duration_ns -= entry->packet.duration_ns;
     free(entry->payload);
     free(entry);
 }

@@ -115,6 +115,28 @@ assert.strictEqual(snackbars[4], 'Surround upmix failed (7)',
   'a non-zero failure reason remains visible in the translated message');
 context.resetSurroundUpmixFailureState();
 
+// EMSS upmix requests must report both promise outcomes through the visible snackbar.
+context.window._activeStreamingEngine = 'EMSS';
+context.sendMessage = function(name, args) {
+  assert.strictEqual(name, 'setSurroundUpmixEnabled');
+  assert.deepStrictEqual(Array.from(args), [true]);
+  return Promise.resolve(true);
+};
+findUpmixOption(3).action();
+setImmediate(function() {
+  assert.strictEqual(snackbars[5], 'Audio upmix enabled',
+    'successful EMSS requests show a snackbar');
+
+  context.sendMessage = function() {
+    return Promise.reject(new Error('simulated EMSS request failure'));
+  };
+  findUpmixOption(3).action();
+  setImmediate(function() {
+    assert.strictEqual(snackbars[6], 'Surround upmix failed',
+      'failed EMSS requests show a translated snackbar in Release UI');
+  });
+});
+
 context.getSurroundUpmixStatus().then(function(status) {
   assert.strictEqual(status & 16, 16,
     'a status response containing bit 16 persists terminal state');

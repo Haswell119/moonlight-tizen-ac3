@@ -2349,8 +2349,8 @@ void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
   OpusDolbyTranscoder transcoder;
   if (!transcoder.Initialize(&source.config, channels, useBackSurround, true)) {
     if (channels == 8) {
-      std::puts("UNSUPPORTED: bundled FFmpeg 9.0.2 E-AC-3 encoder does not advertise 7.1; "
-                "OpusDolbyTranscoder 8-channel route is unavailable without encoder changes");
+      std::puts("UNSUPPORTED: this memory harness requests 7.1 E-AC-3 output; "
+                "the production EMSS route downmixes 7.1 Opus input to 5.1 E-AC-3");
       return;
     }
     Check(false, "memory OpusDolbyTranscoder initialization failed");
@@ -3238,7 +3238,7 @@ int main() {
   TestOpusBypassCopyAfterDisableAndFailed();
   TestCounterInstrumentValidityAndAlignedTransitions();
 
-  std::puts("NOT REPRODUCIBLE: 7.1 OpusDolbyTranscoder route; bundled E-AC-3 encoder does not expose 7.1 output");
+  std::puts("NOT COVERED HERE: 7.1 E-AC-3 output; production 7.1 Opus input -> 5.1 E-AC-3 is tested by emss_opus_upmix_integration_test");
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
   TestOpusFixedFifoCapacityAndToggleCycles();
@@ -3284,15 +3284,16 @@ int main() {
   std::puts("PASS: Dolby fail-safe injection, FAILED persistence, and 1000-packet stress");
   // 5.1 Back input exercises channel-layout remapping to the decoder's
   // negotiated decoder output layout. Back-to-Side is tested directly through
-  // the real class AppendPcm/SwrContext below. 7.1 is exercised directly because the
-  // vendored E-AC-3 encoder does not offer a 7.1 encode layout.
+  // the real class AppendPcm/SwrContext below. 7.1 E-AC-3 output is not available
+  // from the vendored encoder; the separate EMSS integration test covers 7.1 Opus input.
   RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6,
             "a2ae74196f53b5771b480fae99a1bbb10e163723845835c550752b99f522c45f");
   RunDirectSwrLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6,
       "d1cc56d56ae8147317c809463687b0bf7b6d6c10639c31d7815365367d7b9617");
-  // The vendored E-AC-3 encoder does not support 7.1 input. Exercise the real
-  // decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a fabricated
-  // or mislabeled E-AC-3 bitstream.
+  // The vendored E-AC-3 encoder cannot produce a 7.1 output bitstream. Exercise
+  // the real decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a
+  // fabricated or mislabeled E-AC-3 bitstream. Opus 7.1 input downmix is covered
+  // separately by the production EMSS transcoder integration test.
   DolbyPcmDecoder before, after;
   Check(before.Initialize(true, 8) && after.Initialize(true, 8),
         "7.1 decoder context initialization failed");

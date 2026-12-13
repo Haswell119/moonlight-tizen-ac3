@@ -277,15 +277,15 @@ private:
     if (result < 0)
       return fail(SurroundUpmixStages::FilterSurroundSetOutputLayout, result);
 
-    result = av_opt_set(surround, "lfe", "1", AV_OPT_SEARCH_CHILDREN);
+    result = av_opt_set_int(surround, "lfe", 1, AV_OPT_SEARCH_CHILDREN);
     if (result < 0)
       return fail(SurroundUpmixStages::FilterSurroundSetLfe, result);
 
-    result = av_opt_set(surround, "win_size", "1024", AV_OPT_SEARCH_CHILDREN);
+    result = av_opt_set_int(surround, "win_size", 1024, AV_OPT_SEARCH_CHILDREN);
     if (result < 0)
       return fail(SurroundUpmixStages::FilterSurroundSetWindowSize, result);
 
-    result = av_opt_set(surround, "overlap", "0.5", AV_OPT_SEARCH_CHILDREN);
+    result = av_opt_set_double(surround, "overlap", 0.5, AV_OPT_SEARCH_CHILDREN);
     if (result < 0)
       return fail(SurroundUpmixStages::FilterSurroundSetOverlap, result);
 

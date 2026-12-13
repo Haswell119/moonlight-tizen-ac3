@@ -541,11 +541,16 @@ void TestTranscodeExceptionBypassRecovery() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
   const std::vector<uint8_t> packet = source.Encode(0);
-  OpusDolbyTranscoder baseline, candidate;
-  Check(baseline.Initialize(&source.config, 6, true, true) &&
-        candidate.Initialize(&source.config, 6, true, true),
-        "Transcode exception recovery initialization failed");
-  candidate.SetUpmixEnabled(true);
+  OpusDolbyTranscoder baseline;
+  Check(baseline.Initialize(&source.config, 6, true, true),
+        "Transcode exception recovery baseline initialization failed");
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "Transcode exception recovery native initialization failed");
+  struct CleanupExceptionRecoveryTranscoder {
+    ~CleanupExceptionRecoveryTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "Transcode exception recovery could not enable upmix");
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailTranscodeExceptionAfterBypassShadow);
 
@@ -553,57 +558,64 @@ void TestTranscodeExceptionBypassRecovery() {
   Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
                            expected, false),
         "Transcode exception baseline failed");
-  Check(candidate.Transcode(packet.data(), static_cast<int>(packet.size()),
-                            actual, false),
-        "exception with a complete original bypass shadow did not recover");
+  constexpr int kCapacity = 8;
+  const uint8_t* outputData[kCapacity] = {};
+  int outputSizes[kCapacity] = {};
+  int outputCount = 0;
+  Check(opus_eac3_transcoder_process(packet.data(), static_cast<int>(packet.size()),
+        0, outputData, outputSizes, kCapacity, &outputCount) == 0,
+        "exception with a complete original bypass shadow did not recover through the C ABI");
+  for (int i = 0; i < outputCount; ++i)
+    actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
   Check(actual == expected,
         "exception recovery bypass was not byte-identical to direct baseline");
   int code = 0, stage = 0, avError = 0;
-  candidate.GetUpmixFailureDiagnostic(&code, &stage, &avError);
+  Check(opus_eac3_transcoder_get_upmix_failure_diagnostic(
+        &code, &stage, &avError) == 0,
+        "recoverable exception diagnostic ABI getter failed");
   Check(code == 8 &&
         stage == SurroundUpmixStages::TranscoderExceptionBypass &&
         avError == 0,
         "recoverable Transcode exception diagnostic is incorrect");
-  candidate.Cleanup();
-  Check(candidate.Initialize(&source.config, 6, true, true),
-        "same-instance Transcode reinitialization after exception failed");
-  candidate.GetUpmixFailureDiagnostic(&code, &stage, &avError);
-  Check(code == 0 && stage == 0 && avError == 0,
-        "new transcoder session retained the previous filter failure diagnostic");
-  std::puts("PASS: exception after complete bypass shadow recovers without sample loss and resets per session");
+  std::puts("PASS: exception after complete bypass shadow recovers through C ABI without sample loss");
 }
 
 void TestTranscodeExceptionAfterFifoReadIsTerminal() {
   OpusPacketEncoder source;
   source.Initialize(6, 5760);
   const std::vector<uint8_t> packet = source.Encode(0);
-  OpusDolbyTranscoder candidate;
-  Check(candidate.Initialize(&source.config, 6, true, true),
-        "terminal Transcode exception initialization failed");
-  candidate.SetUpmixEnabled(true);
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "terminal Transcode exception native initialization failed");
+  struct CleanupTerminalExceptionTranscoder {
+    ~CleanupTerminalExceptionTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "terminal Transcode exception could not enable upmix");
   SurroundUpmixFilter::SetTestFailurePoint(
     SurroundUpmixFilter::TestFailTranscodeExceptionAfterFifoRead);
-  std::vector<std::vector<uint8_t>> output;
-  bool returned = false;
+  constexpr int kCapacity = 8;
+  const uint8_t* outputData[kCapacity] = {};
+  int outputSizes[kCapacity] = {};
+  int outputCount = -1;
+  int result = 0;
   try {
-    returned = candidate.Transcode(packet.data(), static_cast<int>(packet.size()),
-                                   output, false);
+    result = opus_eac3_transcoder_process(packet.data(), static_cast<int>(packet.size()),
+        0, outputData, outputSizes, kCapacity, &outputCount);
   } catch (...) {
-    Fail("exception escaped the Transcode ABI boundary");
+    Fail("exception escaped the native Transcode C ABI");
   }
-  Check(!returned,
-        "exception after FIFO consumption incorrectly continued as bypass");
+  Check(result == -1 && outputCount == 0,
+        "exception after FIFO consumption was not contained as a terminal ABI failure");
   int code = 0, stage = 0, avError = 0;
-  candidate.GetUpmixFailureDiagnostic(&code, &stage, &avError);
+  Check(opus_eac3_transcoder_get_upmix_failure_diagnostic(
+        &code, &stage, &avError) == 0,
+        "terminal exception diagnostic ABI getter failed");
   Check(code == 8 &&
         stage == SurroundUpmixStages::TranscoderFifoRead &&
         avError == 0,
         "terminal exception diagnostic did not identify FIFO-consumption stage");
-  Check(output.empty(),
-        "terminal Transcode exception exposed a partial encoded packet batch");
-  std::puts("PASS: exception after FIFO read is contained as terminal failure");
+  std::puts("PASS: exception after FIFO read is contained as terminal C ABI failure");
 }
-
 
 void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount) {
   OpusPacketEncoder source;

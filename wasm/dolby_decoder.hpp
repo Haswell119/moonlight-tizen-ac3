@@ -33,6 +33,7 @@ private:
 
   SurroundUpmixFilter m_UpmixFilter;
   SurroundUpmixMatrixState m_MatrixState{};
+  std::atomic<bool> m_MatrixResetRequested{false};
   AVFrame* m_MatrixFrame = nullptr;
   std::atomic<bool> m_UpmixEnabled{false};
   AVCodecContext* m_CodecContext = nullptr;

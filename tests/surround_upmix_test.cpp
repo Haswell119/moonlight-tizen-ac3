@@ -181,12 +181,13 @@ void RunCycleCharacterization(const char* layoutName) {
             if (cycle == 0 && packet == packetSizes[0]) {
                 char diagnostic[384] = {};
                 filter.CopyConfigurationDiagnostic(diagnostic, sizeof(diagnostic));
-                Check(std::strstr(diagnostic, "args=chl_in=stereo:chl_out=") != nullptr,
+                Check(std::strstr(diagnostic, "requested=chl_in=stereo:chl_out=") != nullptr,
                       "surround option arguments were not retained");
                 Check(std::strstr(diagnostic, "effective=chl_in:stereo(0)") != nullptr,
                       "av_opt_get did not confirm the effective stereo input layout");
                 Check(std::strstr(diagnostic, "chl_out:") != nullptr,
                       "av_opt_get did not report the effective output layout");
+                std::printf("SURROUND-CONFIG: %s\\n", diagnostic);
             }
             inputPosition += packet;
             stats.inputSamples += static_cast<uint64_t>(packet);

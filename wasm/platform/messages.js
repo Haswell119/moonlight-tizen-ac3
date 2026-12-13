@@ -357,6 +357,26 @@ function replaceKnownStatsLabels(text) {
 var startupSyncWarningMessage = null;
 var connectionWarningMessage = null;
 window._startupSyncDegradedWarningPendingMessage = null;
+
+// Reset the warning model and its presentation as one lifecycle operation.
+// This is used at session boundaries, where an asynchronous fade callback
+// must not be responsible for clearing session-owned UI state.
+function resetConnectionWarnings() {
+  window._startupSyncDegradedWarningPendingMessage = null;
+  startupSyncWarningMessage = null;
+  connectionWarningMessage = null;
+
+  var element = document.getElementById('connection-warnings');
+  if (!element) return;
+  if (typeof cancelUiElementFade === 'function') cancelUiElementFade(element);
+  element.style.display = 'none';
+  element.style.opacity = '';
+  element.style.transition = '';
+  element.style.background = '';
+  element.textContent = '';
+  element.classList.remove('startup-sync-warning');
+}
+
 function renderConnectionWarnings() {
   var message = connectionWarningMessage || startupSyncWarningMessage;
   var showingStartupSync = !connectionWarningMessage && !!startupSyncWarningMessage;
@@ -574,7 +594,7 @@ function hidePerformanceStatsForStreamTermination() {
   } else if (typeof hideStreamDiagnosticsLayer === 'function') {
     hideStreamDiagnosticsLayer();
   }
-  $('#connection-warnings').css('display', 'none').text('');
+  resetConnectionWarnings();
   $('#performance-stats').css('display', 'none').text('');
   resetPerformanceStatsOverlayElementsCache();
   resetPerformanceStatsGraph();
@@ -2355,10 +2375,7 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
-      window._startupSyncDegradedWarningPendingMessage = null;
-      startupSyncWarningMessage = null;
-      connectionWarningMessage = null;
-      renderConnectionWarnings();
+      resetConnectionWarnings();
       streamTerminationTransitionActive = false;
       h264TrackRejectionClosingMessage = null;
       videoTrackNotSupportedClosingMessage = null;

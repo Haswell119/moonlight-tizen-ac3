@@ -8564,12 +8564,13 @@ function getStreamMenuOptions(surroundStatus) {
         disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
         action: function() {
           var enable = !(surroundStatus & 4);
+          var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
           }).catch(function() {
             // WMP reports terminal processing failures through its native failure event.
             // EMSS has no equivalent event, so report its rejected request here.
-            if (window._activeStreamingEngine !== 'ESPLUSPLAYER') {
+            if (!isWmpEngine) {
               snackbarLog(t('Surround upmix failed'));
             }
           });

@@ -1,5 +1,7 @@
 #include "dolby_decoder.hpp"
 #include "surround_upmix.hpp"
+#include "surround_upmix_mode.hpp"
+#include "surround_upmix_matrix_avframe.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -73,6 +75,7 @@ bool DolbySoftwareDecoder::InitializeOpus(
   m_OpusInputChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
     (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
   m_IsOpus = true;
+  surround_matrix_init(&m_MatrixState, 48000);
   return true;
 }
 
@@ -122,6 +125,25 @@ bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBac
       break;
   }
 
+  surround_matrix_init(&m_MatrixState, 48000);
+  return true;
+}
+
+bool DolbySoftwareDecoder::EnsureMatrixFrame() {
+  if (m_MatrixFrame != nullptr) return true;
+  if (m_OutputChannels != 6 && m_OutputChannels != 8) return false;
+
+  m_MatrixFrame = av_frame_alloc();
+  if (m_MatrixFrame == nullptr) return false;
+  m_MatrixFrame->format = AV_SAMPLE_FMT_FLTP;
+  m_MatrixFrame->sample_rate = 48000;
+  m_MatrixFrame->nb_samples = 8192;
+  if (av_channel_layout_from_mask(&m_MatrixFrame->ch_layout,
+        m_OutputChannelLayout) < 0 ||
+      av_frame_get_buffer(m_MatrixFrame, 0) < 0) {
+    av_frame_free(&m_MatrixFrame);
+    return false;
+  }
   return true;
 }
 
@@ -249,6 +271,16 @@ bool DolbySoftwareDecoder::Decode(
     }
 
     if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+#if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
+      if (!EnsureMatrixFrame() ||
+          !ApplySurroundUpmixMatrix(&m_MatrixState, m_Frame, m_MatrixFrame,
+            m_OutputChannelLayout) ||
+          !AppendUpmixedFrame(m_MatrixFrame, m_Frame->nb_samples,
+            pcm, samplesPerChannel)) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
+#else
       m_UpmixFilter.SetOutputLayout(m_OutputChannelLayout);
       if (!m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
             return AppendUpmixedFrame(upmixed, validSamples, pcm, samplesPerChannel);
@@ -256,13 +288,18 @@ bool DolbySoftwareDecoder::Decode(
         av_frame_unref(m_Frame);
         return false;
       }
+#endif
       av_frame_unref(m_Frame);
       continue;
     }
 
+#if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
+    if (!ConfigureResampler(m_Frame)) {
+#else
     if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
           return AppendUpmixedFrame(upmixed, validSamples, pcm, samplesPerChannel);
         }) || !ConfigureResampler(m_Frame)) {
+#endif
       av_frame_unref(m_Frame);
       return false;
     }
@@ -304,6 +341,7 @@ bool DolbySoftwareDecoder::Decode(
 void DolbySoftwareDecoder::Cleanup() {
   m_UpmixEnabled.store(false, std::memory_order_release);
   m_UpmixFilter.Cleanup();
+  av_frame_free(&m_MatrixFrame);
   swr_free(&m_Resampler);
   av_frame_free(&m_Frame);
   avcodec_free_context(&m_CodecContext);

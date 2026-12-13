@@ -176,7 +176,7 @@ void TestPcmRoute(int channels) {
   const size_t compared = std::min(bypass.size(), upmixed.size());
   Check(!std::equal(bypass.begin(), bypass.begin() + compared, upmixed.begin()),
     "enabling the FFmpeg surround filter did not change PCM output");
-  std::printf("PASS: EMSS Opus-to-PCM %d-channel input, FFmpeg upmix changes output\n",
+  std::printf("PASS: EMSS Opus-to-PCM %d-channel input, selected upmix changes output\n",
     channels);
 }
 

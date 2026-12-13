@@ -81,6 +81,15 @@ int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_
     if (failure_count) *failure_count = 0;
     return 0;
 }
+int opus_eac3_transcoder_get_upmix_failure_diagnostic(
+    int *failure_code, int *failure_stage, int *failure_av_error)
+{
+    if (!failure_code || !failure_stage || !failure_av_error) return -1;
+    *failure_code = 0;
+    *failure_stage = 0;
+    *failure_av_error = 0;
+    return 0;
+}
 
 #endif
 

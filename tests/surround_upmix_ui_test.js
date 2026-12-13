@@ -21,6 +21,7 @@ const snackbars = [];
 const context = {
   surroundUpmixFailed: false,
   surroundUpmixFailureReason: null,
+  surroundUpmixFailureDiagnostic: null,
   performanceStatsCollectionRequested: false,
   window: {
     _activeStreamingEngine: 'ESPLUSPLAYER',
@@ -87,18 +88,57 @@ context.resetSurroundUpmixFailureState();
 assert.strictEqual(context.surroundUpmixFailed, false,
   'a new WMP session clears the previous session terminal state');
 assert.strictEqual(context.surroundUpmixFailureReason, null);
+assert.strictEqual(context.surroundUpmixFailureDiagnostic, null);
 
+context.handleSurroundUpmixFailure(6, 138, -22);
+assert.strictEqual(context.surroundUpmixFailureReason, 6);
+assert.strictEqual(context.surroundUpmixFailureDiagnostic, '6:138:-22');
+assert.strictEqual(snackbars[1], 'Surround upmix failed (6:138:-22)',
+  'structured diagnostic must be visible in the snackbar');
+
+context.resetSurroundUpmixFailureState();
+context.handleSurroundUpmixFailure(6, 133, -22);
+assert.strictEqual(context.surroundUpmixFailureDiagnostic, '6:133:-22');
+assert.strictEqual(snackbars[2], 'Surround upmix failed (6:133:-22)',
+  'an individual option-set stage is preserved in the snackbar');
+
+context.resetSurroundUpmixFailureState();
 context.handleSurroundUpmixFailure(0);
 assert.strictEqual(context.surroundUpmixFailureReason, 0,
   'a zero failure reason is retained as a valid numeric reason');
-assert.strictEqual(snackbars[1], 'Surround upmix failed',
+assert.strictEqual(snackbars[3], 'Surround upmix failed',
   'reason zero displays the translated failure message without a numeric suffix');
 
 context.resetSurroundUpmixFailureState();
 context.handleSurroundUpmixFailure(7);
-assert.strictEqual(snackbars[2], 'Surround upmix failed (7)',
+assert.strictEqual(snackbars[4], 'Surround upmix failed (7)',
   'a non-zero failure reason remains visible in the translated message');
 context.resetSurroundUpmixFailureState();
+
+// EMSS upmix requests must report both promise outcomes through the visible snackbar.
+context.window._activeStreamingEngine = 'EMSS';
+context.sendMessage = function(name, args) {
+  assert.strictEqual(name, 'setSurroundUpmixEnabled');
+  assert.deepStrictEqual(Array.from(args), [true]);
+  return Promise.resolve(true);
+};
+findUpmixOption(3).action();
+context.window._activeStreamingEngine = 'ESPLUSPLAYER';
+setImmediate(function() {
+  assert.strictEqual(snackbars[5], 'Audio upmix enabled',
+    'successful EMSS requests show a snackbar');
+
+  context.sendMessage = function() {
+    return Promise.reject(new Error('simulated EMSS request failure'));
+  };
+  context.window._activeStreamingEngine = 'EMSS';
+  findUpmixOption(3).action();
+  context.window._activeStreamingEngine = 'ESPLUSPLAYER';
+  setImmediate(function() {
+    assert.strictEqual(snackbars[6], 'Surround upmix failed',
+      'failed EMSS requests show a translated snackbar in Release UI');
+  });
+});
 
 context.getSurroundUpmixStatus().then(function(status) {
   assert.strictEqual(status & 16, 16,

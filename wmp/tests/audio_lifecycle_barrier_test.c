@@ -389,6 +389,15 @@ int opus_eac3_transcoder_get_upmix_failure(int *failure_code, uint32_t *failure_
     if (failure_count) *failure_count = g_stub_upmix_failure_code ? 1u : 0u;
     return 0;
 }
+int opus_eac3_transcoder_get_upmix_failure_diagnostic(
+    int *failure_code, int *failure_stage, int *failure_av_error)
+{
+    if (!failure_code || !failure_stage || !failure_av_error) return -1;
+    *failure_code = g_stub_upmix_failure_code;
+    *failure_stage = 0;
+    *failure_av_error = 0;
+    return 0;
+}
 uint32_t opus_eac3_transcoder_average_latency_us(void) { return 0; }
 int opus_multistream_decode(OpusMSDecoder *st, const unsigned char *data,
     opus_int32 len, opus_int16 *pcm, int frame_size, int decode_fec)

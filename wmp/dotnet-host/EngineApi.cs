@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace MoonlightWmpHost
@@ -220,6 +221,10 @@ namespace MoonlightWmpHost
         internal delegate int SurroundUpmixFailureCodeFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int SurroundUpmixFailureDiagnosticFn(
+            out int failureCode, out int failureStage, out int failureAvError);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int SetSurroundUpmixEnabledFn(int enabled, ulong requestId);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -332,6 +337,7 @@ namespace MoonlightWmpHost
         internal readonly AudioProcessingRouteFn GetAudioProcessingRoute;
         internal readonly SurroundUpmixStatusFn GetSurroundUpmixStatus;
         internal readonly SurroundUpmixFailureCodeFn GetSurroundUpmixFailureCode;
+        internal readonly SurroundUpmixFailureDiagnosticFn GetSurroundUpmixFailureDiagnostic;
         internal readonly SetSurroundUpmixEnabledFn SetSurroundUpmixEnabled;
         internal readonly AudioQualityFn GetRequestedAudioQuality;
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
@@ -406,6 +412,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_surround_upmix_status");
             GetSurroundUpmixFailureCode = BindOptional<SurroundUpmixFailureCodeFn>(
                 resolve, "ml_engine_get_surround_upmix_failure_code");
+            GetSurroundUpmixFailureDiagnostic = BindOptional<SurroundUpmixFailureDiagnosticFn>(
+                resolve, "ml_engine_get_surround_upmix_failure_diagnostic");
             SetSurroundUpmixEnabled = Bind<SetSurroundUpmixEnabledFn>(
                 resolve, "ml_engine_set_surround_upmix_enabled");
             _setSurroundUpmixCallback = Bind<SetSurroundUpmixCallbackFn>(
@@ -497,6 +505,30 @@ namespace MoonlightWmpHost
             int code = LastError(bytes, bytes.Length);
             diagnostic = ReadUtf8(bytes);
             return code;
+        }
+
+        // Newer native engines expose code, stage and the original FFmpeg error.
+        // Fall back to the legacy code-only getter for older packaged engines.
+        internal string GetSurroundUpmixFailureDetail()
+        {
+            int legacyCode = GetSurroundUpmixFailureCode != null
+                ? GetSurroundUpmixFailureCode() : 0;
+            if (legacyCode == 0)
+                return "0";
+
+            if (GetSurroundUpmixFailureDiagnostic != null)
+            {
+                int code, stage, avError;
+                if (GetSurroundUpmixFailureDiagnostic(
+                        out code, out stage, out avError) == 0 &&
+                    code == legacyCode && stage > 0)
+                {
+                    return code.ToString(CultureInfo.InvariantCulture) + ":" +
+                        stage.ToString(CultureInfo.InvariantCulture) + ":" +
+                        avError.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            return legacyCode.ToString(CultureInfo.InvariantCulture);
         }
 
         private static T Bind<T>(Func<string, IntPtr> resolve, string name)

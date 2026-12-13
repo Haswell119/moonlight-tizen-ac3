@@ -791,8 +791,8 @@ vm.runInNewContext(source, transportContext);
   // The unsolicited terminal event carries its reason in detail and must not
   // consume or resolve an unrelated request that is still pending.
   const upmixFailureReasons = [];
-  window.handleSurroundUpmixFailure = function(reason) {
-    upmixFailureReasons.push(reason);
+  window.handleSurroundUpmixFailure = function(code, stage, avError) {
+    upmixFailureReasons.push([code, stage, avError]);
   };
   const upmixStatusRequestSent = new Promise(function(resolve) {
     resolveUpmixStatusRequestSent = resolve;
@@ -807,8 +807,18 @@ vm.runInNewContext(source, transportContext);
     {key: 'event', value: 'surroundUpmixFailed'},
     {key: 'detail', value: '3'}
   ]);
-  assert.deepStrictEqual(upmixFailureReasons, [3],
-    'surroundUpmixFailed must forward the decimal reason from detail');
+  assert.deepStrictEqual(upmixFailureReasons, [[3, undefined, undefined]],
+    'surroundUpmixFailed must preserve the legacy decimal reason format');
+  messageListener([
+    {key: 'protocol', value: 'moonlight-wmp/1'},
+    {key: 'type', value: 'event'},
+    {key: 'event', value: 'surroundUpmixFailed'},
+    {key: 'detail', value: '6:115:-22'}
+  ]);
+  assert.deepStrictEqual(upmixFailureReasons, [
+    [3, undefined, undefined],
+    [6, 115, -22]
+  ], 'structured detail must forward code, stage and signed AVERROR');
   assert.strictEqual(typeof heldUpmixStatusResponse, 'function',
     'the test must hold the real request response while the event is delivered');
   heldUpmixStatusResponse();
@@ -824,7 +834,7 @@ vm.runInNewContext(source, transportContext);
       {key: 'protocol', value: 'moonlight-wmp/1'},
       {key: 'type', value: 'event'},
       {key: 'event', value: 'surroundUpmixFailed'},
-      {key: 'detail', value: '3'}
+      {key: 'detail', value: '6:115:-22'}
     ]);
   }, 'a client without a failure-event handler must ignore the event without throwing');
   assert.strictEqual(handledEvents.length, handledBeforeUnknownFailure,

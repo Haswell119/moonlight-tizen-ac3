@@ -135,17 +135,22 @@ private:
     if (result >= 0)
       result = avfilter_graph_create_filter(&surround, avfilter_get_by_name("surround"),
         "upmix_surround", surroundArgs, nullptr, graph);
-    if (result >= 0)
-      result = avfilter_graph_create_filter(&sink, avfilter_get_by_name("abuffersink"),
-        "upmix_output", nullptr, nullptr, graph);
-    if (result >= 0) result = avfilter_link(source, 0, pan, 0);
-    if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
-    if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
     if (result >= 0) {
+      sink = avfilter_graph_alloc_filter(
+        graph, avfilter_get_by_name("abuffersink"), "upmix_output");
+      if (sink == nullptr) result = AVERROR(ENOMEM);
+    }
+    if (result >= 0) {
+      // abuffersink's sample format is a construction-time option. Allocate
+      // its context first, set the format, and only then initialize the filter.
       const enum AVSampleFormat format = AV_SAMPLE_FMT_FLTP;
       result = av_opt_set_array(sink, "sample_formats", AV_OPT_SEARCH_CHILDREN,
         0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
     }
+    if (result >= 0) result = avfilter_init_str(sink, nullptr);
+    if (result >= 0) result = avfilter_link(source, 0, pan, 0);
+    if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
+    if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
     if (result >= 0) result = avfilter_graph_config(graph, nullptr);
 
     av_channel_layout_uninit(&target);

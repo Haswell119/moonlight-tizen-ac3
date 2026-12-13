@@ -41,9 +41,9 @@ bool OpusDolbyTranscoder::Initialize(
     static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration);
   if (opusConfig == nullptr ||
       (opusConfig->channelCount != 2 && opusConfig->channelCount != 6 && opusConfig->channelCount != 8) ||
-      opusConfig->channelCount != outputChannels ||
-      (outputChannels != 2 && outputChannels != 6 && outputChannels != 8) ||
-      (outputChannels == 8 && !eac3) ||
+      (outputChannels != 2 && outputChannels != 6) ||
+      (eac3 && outputChannels > 6) ||
+      outputChannels > opusConfig->channelCount ||
       opusConfig->streams <= 0 ||
       opusConfig->coupledStreams < 0 ||
       opusConfig->coupledStreams > opusConfig->streams ||
@@ -51,10 +51,15 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
+  // The Opus decoder follows the negotiated input stream layout. Dolby encoders
+  // are configured independently: the E-AC-3 path is limited to stereo or 5.1,
+  // so an unexpected 7.1 Opus stream is downmixed before encoding.
+  m_InputChannels = opusConfig->channelCount;
+  m_InputChannelLayout = m_InputChannels == 2 ? AV_CH_LAYOUT_STEREO :
+    (m_InputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
   m_Channels = outputChannels;
   m_ChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
-    (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 :
-      (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1));
+    (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1);
 
   const AVCodec* decoder = avcodec_find_decoder(AV_CODEC_ID_OPUS);
   const AVCodec* encoder = avcodec_find_encoder(eac3 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3);
@@ -72,7 +77,7 @@ bool OpusDolbyTranscoder::Initialize(
 
   // FFmpeg's Opus decoder needs an OpusHead for multistream input. Mapping family 255
   // preserves Moonlight's already-normalized channel order without a second reordering.
-  const int extradataSize = outputChannels == 2 ? 19 : 21 + outputChannels;
+  const int extradataSize = m_InputChannels == 2 ? 19 : 21 + m_InputChannels;
   m_DecoderContext->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(extradataSize) + AV_INPUT_BUFFER_PADDING_SIZE));
   if (m_DecoderContext->extradata == nullptr) {
@@ -83,7 +88,7 @@ bool OpusDolbyTranscoder::Initialize(
   uint8_t* head = m_DecoderContext->extradata;
   std::memcpy(head, "OpusHead", 8);
   head[8] = 1;
-  head[9] = static_cast<uint8_t>(opusConfig->channelCount);
+  head[9] = static_cast<uint8_t>(m_InputChannels);
   head[10] = 0; // Pre-skip: RTP packets begin at the decoded stream start.
   head[11] = 0;
   head[12] = 0x80; // 48000 Hz, little-endian input sample rate.
@@ -92,11 +97,11 @@ bool OpusDolbyTranscoder::Initialize(
   head[15] = 0;
   head[16] = 0; // Output gain.
   head[17] = 0;
-  head[18] = outputChannels == 2 ? 0 : 255;
-  if (outputChannels > 2) {
+  head[18] = m_InputChannels == 2 ? 0 : 255;
+  if (m_InputChannels > 2) {
     head[19] = static_cast<uint8_t>(opusConfig->streams);
     head[20] = static_cast<uint8_t>(opusConfig->coupledStreams);
-    for (int i = 0; i < outputChannels; ++i) {
+    for (int i = 0; i < m_InputChannels; ++i) {
       head[21 + i] = opusConfig->mapping[i];
     }
   }
@@ -108,12 +113,12 @@ bool OpusDolbyTranscoder::Initialize(
     return false;
   }
 
-  if (outputChannels == 6 && m_ChannelLayout != AV_CH_LAYOUT_5POINT1_BACK) {
+  if (m_InputChannelLayout != m_ChannelLayout) {
     AVChannelLayout outputLayout = {};
     AVChannelLayout inputLayout = {};
     int layoutResult = av_channel_layout_from_mask(&outputLayout, m_ChannelLayout);
     if (layoutResult >= 0) {
-      layoutResult = av_channel_layout_from_mask(&inputLayout, AV_CH_LAYOUT_5POINT1_BACK);
+      layoutResult = av_channel_layout_from_mask(&inputLayout, m_InputChannelLayout);
     }
     if (layoutResult >= 0) {
       layoutResult = swr_alloc_set_opts2(
@@ -209,7 +214,7 @@ bool OpusDolbyTranscoder::Transcode(
     }
     if (receiveResult < 0 ||
         m_DecodedFrame->format != AV_SAMPLE_FMT_FLTP ||
-        m_DecodedFrame->ch_layout.nb_channels != m_Channels ||
+        m_DecodedFrame->ch_layout.nb_channels != m_InputChannels ||
         m_DecodedFrame->sample_rate != 48000 ||
         m_DecodedFrame->nb_samples <= 0) {
       av_frame_unref(m_DecodedFrame);
@@ -219,8 +224,7 @@ bool OpusDolbyTranscoder::Transcode(
     // Mapping family 255 preserves Moonlight's Opus channel order. Its 5.1 mapping
     // is back-surround ordered; swresample remaps it when the selected Dolby layout
     // requests conventional side-surround channels.
-    const uint64_t inputLayout = m_Channels == 8 ? AV_CH_LAYOUT_7POINT1 :
-      (m_Channels == 6 ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_STEREO);
+    const uint64_t inputLayout = m_InputChannelLayout;
     av_channel_layout_uninit(&m_DecodedFrame->ch_layout);
     if (av_channel_layout_from_mask(&m_DecodedFrame->ch_layout, inputLayout) < 0) {
       av_frame_unref(m_DecodedFrame);
@@ -377,7 +381,9 @@ void OpusDolbyTranscoder::Cleanup() {
   av_frame_free(&m_DecodedFrame);
   avcodec_free_context(&m_EncoderContext);
   avcodec_free_context(&m_DecoderContext);
+  m_InputChannelLayout = 0;
   m_ChannelLayout = 0;
+  m_InputChannels = 0;
   m_Channels = 0;
   m_NextEncoderPts = 0;
   m_ProcessingTimeNs.store(0, std::memory_order_relaxed);

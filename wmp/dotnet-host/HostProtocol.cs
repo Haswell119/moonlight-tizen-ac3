@@ -2632,14 +2632,13 @@ namespace MoonlightWmpHost
 
                     // Failure is persistent in the native processor. Poll only while
                     // the control MessagePort exists; no native callback performs IPC.
-                    SurroundUpmixFailure.Poll(_port != null,
+                    SurroundUpmixFailure.PollDetailed(_port != null,
                         delegate { return _engine.GetSurroundUpmixStatus(); },
-                        delegate { return _engine.GetSurroundUpmixFailureCode != null ? _engine.GetSurroundUpmixFailureCode() : 0; },
+                        delegate { return _engine.GetSurroundUpmixFailureDetail(); },
                         ResolvePendingSurroundUpmixRequestsAsFailed,
-                        delegate(int reason)
+                        delegate(string detail)
                         {
-                            Event(appId, remotePort, "surroundUpmixFailed",
-                                reason.ToString(CultureInfo.InvariantCulture));
+                            Event(appId, remotePort, "surroundUpmixFailed", detail);
                         });
                     if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
                     {

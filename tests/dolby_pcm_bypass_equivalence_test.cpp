@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cerrno>
 #include <new>
 #include <thread>
 #include "../wmp/engine/mlclient/surround_upmix_notification.h"
@@ -31,9 +32,16 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <opus/opus_multistream.h>
 }
+#ifdef MOONLIGHT_UPMIX_TESTING
+static int TestAvfilterGraphConfig(AVFilterGraph* graph, AVDictionary** options);
+#define avfilter_graph_config TestAvfilterGraphConfig
+#endif
 #define private public
 #include "../wmp/engine/mlclient/dolby_pcm_decoder.cpp"
 #undef private
+#ifdef MOONLIGHT_UPMIX_TESTING
+#undef avfilter_graph_config
+#endif
 #define private public
 #include "../wmp/engine/mlclient/opus_eac3_transcoder.hpp"
 #undef private
@@ -490,6 +498,131 @@ void TestNativeOpusAbiGraphInitializationFailureRecovery() {
   std::puts("PASS: native Opus C ABI survives graph-initialization FAILED and four subsequent packets");
 }
 
+
+
+void TestNativeOpusAbiGraphConfigAvError() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  const std::vector<uint8_t> packet = source.Encode(0);
+  OpusDolbyTranscoder baseline;
+  Check(baseline.Initialize(&source.config, 6, true, true),
+        "graph-config AVERROR baseline initialization failed");
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "graph-config AVERROR native initialization failed");
+  struct CleanupGraphConfigTranscoder {
+    ~CleanupGraphConfigTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "graph-config AVERROR could not enable upmix");
+  opus_eac3_transcoder_test_fail_graph_config();
+
+  std::vector<std::vector<uint8_t>> expected;
+  Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
+                           expected, false),
+        "graph-config AVERROR baseline Transcode failed");
+  constexpr int kCapacity = 8;
+  const uint8_t* outputData[kCapacity] = {};
+  int outputSizes[kCapacity] = {};
+  int outputCount = 0;
+  Check(opus_eac3_transcoder_process(packet.data(), static_cast<int>(packet.size()),
+        0, outputData, outputSizes, kCapacity, &outputCount) == 0,
+        "graph-config AVERROR should recover through original-channel bypass");
+  std::vector<std::vector<uint8_t>> actual;
+  for (int i = 0; i < outputCount; ++i)
+    actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
+  Check(actual == expected,
+        "graph-config AVERROR bypass output differs from direct baseline");
+
+  int code = 0, stage = 0, avError = 0;
+  Check(opus_eac3_transcoder_get_upmix_failure_diagnostic(
+        &code, &stage, &avError) == 0,
+        "graph-config diagnostic ABI getter failed");
+  Check(code == 6 &&
+        stage == SurroundUpmixStages::FilterGraphConfig &&
+        avError == AVERROR(EINVAL),
+        "graph-config failure did not preserve code, exact stage and AVERROR(EINVAL)");
+  std::puts("PASS: native diagnostic reports 6:FilterGraphConfig:AVERROR(EINVAL)");
+}
+
+void TestTranscodeExceptionBypassRecovery() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  const std::vector<uint8_t> packet = source.Encode(0);
+  OpusDolbyTranscoder baseline;
+  Check(baseline.Initialize(&source.config, 6, true, true),
+        "Transcode exception recovery baseline initialization failed");
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "Transcode exception recovery native initialization failed");
+  struct CleanupExceptionRecoveryTranscoder {
+    ~CleanupExceptionRecoveryTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "Transcode exception recovery could not enable upmix");
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailTranscodeExceptionAfterBypassShadow);
+
+  std::vector<std::vector<uint8_t>> expected, actual;
+  Check(baseline.Transcode(packet.data(), static_cast<int>(packet.size()),
+                           expected, false),
+        "Transcode exception baseline failed");
+  constexpr int kCapacity = 8;
+  const uint8_t* outputData[kCapacity] = {};
+  int outputSizes[kCapacity] = {};
+  int outputCount = 0;
+  Check(opus_eac3_transcoder_process(packet.data(), static_cast<int>(packet.size()),
+        0, outputData, outputSizes, kCapacity, &outputCount) == 0,
+        "exception with a complete original bypass shadow did not recover through the C ABI");
+  for (int i = 0; i < outputCount; ++i)
+    actual.emplace_back(outputData[i], outputData[i] + outputSizes[i]);
+  Check(actual == expected,
+        "exception recovery bypass was not byte-identical to direct baseline");
+  int code = 0, stage = 0, avError = 0;
+  Check(opus_eac3_transcoder_get_upmix_failure_diagnostic(
+        &code, &stage, &avError) == 0,
+        "recoverable exception diagnostic ABI getter failed");
+  Check(code == 8 &&
+        stage == SurroundUpmixStages::TranscoderExceptionBypass &&
+        avError == 0,
+        "recoverable Transcode exception diagnostic is incorrect");
+  std::puts("PASS: exception after complete bypass shadow recovers through C ABI without sample loss");
+}
+
+void TestTranscodeExceptionAfterFifoReadIsTerminal() {
+  OpusPacketEncoder source;
+  source.Initialize(6, 5760);
+  const std::vector<uint8_t> packet = source.Encode(0);
+  Check(opus_eac3_transcoder_init(&source.config, 6) == 0,
+        "terminal Transcode exception native initialization failed");
+  struct CleanupTerminalExceptionTranscoder {
+    ~CleanupTerminalExceptionTranscoder() { opus_eac3_transcoder_cleanup(); }
+  } cleanup;
+  Check(opus_eac3_transcoder_set_upmix_enabled(1) == 0,
+        "terminal Transcode exception could not enable upmix");
+  SurroundUpmixFilter::SetTestFailurePoint(
+    SurroundUpmixFilter::TestFailTranscodeExceptionAfterFifoRead);
+  constexpr int kCapacity = 8;
+  const uint8_t* outputData[kCapacity] = {};
+  int outputSizes[kCapacity] = {};
+  int outputCount = -1;
+  int result = 0;
+  try {
+    result = opus_eac3_transcoder_process(packet.data(), static_cast<int>(packet.size()),
+        0, outputData, outputSizes, kCapacity, &outputCount);
+  } catch (...) {
+    Fail("exception escaped the native Transcode C ABI");
+  }
+  Check(result == -1 && outputCount == 0,
+        "exception after FIFO consumption was not contained as a terminal ABI failure");
+  int code = 0, stage = 0, avError = 0;
+  Check(opus_eac3_transcoder_get_upmix_failure_diagnostic(
+        &code, &stage, &avError) == 0,
+        "terminal exception diagnostic ABI getter failed");
+  Check(code == 8 &&
+        stage == SurroundUpmixStages::TranscoderFifoRead &&
+        avError == 0,
+        "terminal exception diagnostic did not identify FIFO-consumption stage");
+  std::puts("PASS: exception after FIFO read is contained as terminal C ABI failure");
+}
 
 void RunNativeOpusShortPacketFailureScenario(int packetSamples, int packetCount) {
   OpusPacketEncoder source;
@@ -2216,8 +2349,8 @@ void ReportTranscoderMemoryBudget(int channels, bool useBackSurround) {
   OpusDolbyTranscoder transcoder;
   if (!transcoder.Initialize(&source.config, channels, useBackSurround, true)) {
     if (channels == 8) {
-      std::puts("UNSUPPORTED: bundled FFmpeg 9.0.2 E-AC-3 encoder does not advertise 7.1; "
-                "OpusDolbyTranscoder 8-channel route is unavailable without encoder changes");
+      std::puts("UNSUPPORTED: this memory harness requests 7.1 E-AC-3 output; "
+                "the production EMSS route downmixes 7.1 Opus input to 5.1 E-AC-3");
       return;
     }
     Check(false, "memory OpusDolbyTranscoder initialization failed");
@@ -3086,6 +3219,9 @@ int main() {
   TestNativeFailurePublicationAndCompletionGate();
   TestNativeOpusTranscoderAbiFailureRecovery();
   TestNativeOpusAbiGraphInitializationFailureRecovery();
+  TestNativeOpusAbiGraphConfigAvError();
+  TestTranscodeExceptionBypassRecovery();
+  TestTranscodeExceptionAfterFifoReadIsTerminal();
   RunNativeOpusShortPacketFailureScenario(240, 24);
   RunNativeOpusShortPacketFailureScenario(480, 12);
   TestBypassStagingLifecycle();
@@ -3102,7 +3238,7 @@ int main() {
   TestOpusBypassCopyAfterDisableAndFailed();
   TestCounterInstrumentValidityAndAlignedTransitions();
 
-  std::puts("NOT REPRODUCIBLE: 7.1 OpusDolbyTranscoder route; bundled E-AC-3 encoder does not expose 7.1 output");
+  std::puts("NOT COVERED HERE: 7.1 E-AC-3 output; production 7.1 Opus input -> 5.1 E-AC-3 is tested by emss_opus_upmix_integration_test");
   TestOpusSecondFrameAndSampleBound();
   TestTranscoderFifoCommitPrecheck();
   TestOpusFixedFifoCapacityAndToggleCycles();
@@ -3148,15 +3284,16 @@ int main() {
   std::puts("PASS: Dolby fail-safe injection, FAILED persistence, and 1000-packet stress");
   // 5.1 Back input exercises channel-layout remapping to the decoder's
   // negotiated decoder output layout. Back-to-Side is tested directly through
-  // the real class AppendPcm/SwrContext below. 7.1 is exercised directly because the
-  // vendored E-AC-3 encoder does not offer a 7.1 encode layout.
+  // the real class AppendPcm/SwrContext below. 7.1 E-AC-3 output is not available
+  // from the vendored encoder; the separate EMSS integration test covers 7.1 Opus input.
   RunLayout("5.1-EAC3-decoder-output-layout", AV_CH_LAYOUT_5POINT1_BACK, 6,
             "a2ae74196f53b5771b480fae99a1bbb10e163723845835c550752b99f522c45f");
   RunDirectSwrLayout("5.1-back-to-side", AV_CH_LAYOUT_5POINT1_BACK, 6,
       "d1cc56d56ae8147317c809463687b0bf7b6d6c10639c31d7815365367d7b9617");
-  // The vendored E-AC-3 encoder does not support 7.1 input. Exercise the real
-  // decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a fabricated
-  // or mislabeled E-AC-3 bitstream.
+  // The vendored E-AC-3 encoder cannot produce a 7.1 output bitstream. Exercise
+  // the real decoder's 7.1 SwrContext directly with 7.1 AVFrames, avoiding a
+  // fabricated or mislabeled E-AC-3 bitstream. Opus 7.1 input downmix is covered
+  // separately by the production EMSS transcoder integration test.
   DolbyPcmDecoder before, after;
   Check(before.Initialize(true, 8) && after.Initialize(true, 8),
         "7.1 decoder context initialization failed");

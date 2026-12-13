@@ -4,6 +4,7 @@ var DEBUG_MODE = false;
 var LOG_SHOW_PRIVATE_DATA = false;
 var surroundUpmixFailed = false;
 var surroundUpmixFailureReason = null;
+var surroundUpmixFailureDiagnostic = null;
 
 // Keep normal runtime logs limited to the small set of lifecycle events useful to users.
 (function installRuntimeLogPolicy() {
@@ -8500,14 +8501,22 @@ function sendKeysMenuOption(id, keysLabel, keyCodes) {
 function resetSurroundUpmixFailureState() {
   surroundUpmixFailed = false;
   surroundUpmixFailureReason = null;
+  surroundUpmixFailureDiagnostic = null;
 }
 
 // A FAILED upmix is terminal for the current native session. Keep it locally as
 // well as in the native status bit so a stale menu snapshot cannot re-enable it.
-function handleSurroundUpmixFailure(reason) {
+function handleSurroundUpmixFailure(reason, stage, avError) {
   if (surroundUpmixFailed && surroundUpmixFailureReason !== null) return;
   surroundUpmixFailed = true;
   surroundUpmixFailureReason = Number.isFinite(Number(reason)) ? Number(reason) : 0;
+  var stageValue = Number(stage);
+  var avErrorValue = Number(avError);
+  surroundUpmixFailureDiagnostic = surroundUpmixFailureReason !== 0 &&
+    Number.isInteger(stageValue) && stageValue > 0 &&
+    Number.isInteger(avErrorValue)
+      ? String(surroundUpmixFailureReason) + ':' + String(stageValue) + ':' + String(avErrorValue)
+      : String(surroundUpmixFailureReason);
 
   var button = $('#streamMenuToggleSurroundUpmix');
   if (button.length) {
@@ -8516,7 +8525,7 @@ function handleSurroundUpmixFailure(reason) {
   }
   var failureMessage = t('Surround upmix failed');
   if (surroundUpmixFailureReason !== 0) {
-    failureMessage += ' (' + String(surroundUpmixFailureReason) + ')';
+    failureMessage += ' (' + surroundUpmixFailureDiagnostic + ')';
   }
   snackbarLog(failureMessage);
 }
@@ -8555,10 +8564,15 @@ function getStreamMenuOptions(surroundStatus) {
         disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
         action: function() {
           var enable = !(surroundStatus & 4);
+          var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
-          }).catch(function(error) {
-            console.error('[index.js] Could not change surround upmix state:', error);
+          }).catch(function() {
+            // WMP reports terminal processing failures through its native failure event.
+            // EMSS has no equivalent event, so report its rejected request here.
+            if (!isWmpEngine) {
+              snackbarLog(t('Surround upmix failed'));
+            }
           });
         }
       }

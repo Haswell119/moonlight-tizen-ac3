@@ -7,7 +7,7 @@
 #include "esplus_player.h"
 #include "../engine/mlclient/esplus_stats.h"
 #include "../engine/mlclient/audio_opus.c"
-#include "../engine/mlclient/opus_multistream.h"
+#include "opus_multistream.h"
 
 esplus_stats_t esplus_stats;
 volatile int esplus_performance_stats_enabled;

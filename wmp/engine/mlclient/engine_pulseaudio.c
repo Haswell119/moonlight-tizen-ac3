@@ -222,7 +222,6 @@ static void *writer_thread(void *unused)
     prepared = 1;
 
     pthread_mutex_lock(&s_lock);
-    s_output = output;
     s_startup_result = 0;
     s_startup_complete = 1;
     pthread_cond_broadcast(&s_cond);
@@ -456,9 +455,7 @@ void pulseaudio_backend_close(void)
     free_queue_locked();
     library = s_api.library;
     memset(&s_api, 0, sizeof(s_api));
-    s_output = NULL;
     s_worker_started = 0;
-    s_prepared = 0;
     s_startup_complete = 0;
     s_startup_result = -1;
     s_stopping = 0;

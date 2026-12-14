@@ -1424,9 +1424,9 @@ static void ar_decodePlay(char *data, int len)
         __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&s_audio_codec_candidate, 4, __ATOMIC_RELEASE);
         __atomic_store_n(&s_audio_codec_active, 4, __ATOMIC_RELEASE);
-        __atomic_store_n(&esplus_stats.audio_sample_rate, (uint32_t)s_sample_rate, __ATOMIC_RELAXED);
-        ALOG("OPUS fallback active: FFmpeg -> PCM_S16LE (%d channels, %d Hz)\n",
-             s_channel_count, s_sample_rate);
+        __atomic_store_n(&esplus_stats.audio_sample_rate, 48000u, __ATOMIC_RELAXED);
+        ALOG("OPUS fallback active: FFmpeg -> PCM_S16LE (%d channels, 48 kHz)\n",
+             s_channel_count);
     }
 
     if (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) {

@@ -234,18 +234,18 @@ NvHTTP.prototype = {
     var fetchOptions = { mode: 'no-cors' };
     if (abortCtrl) fetchOptions.signal = abortCtrl.signal;
 
+    // Capture the transport decision while this still refers to the NvHTTP
+    // instance. The fetch callback below is not bound to that instance.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+      window.ESPlusPlayerTransport &&
+      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
-      // A host explicitly marked for an active ESPlusPlayer stream uses the
-      // prepared native WMP HTTP client. Unmarked hosts and ordinary UI requests
-      // retain the original WASM message bridge.
-      var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
-        (window._directSmartHubLaunch &&
-         typeof window.getSelectedStreamingEngine === 'function' &&
-         window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
-        window.ESPlusPlayerTransport &&
-        typeof window.ESPlusPlayerTransport.openUrl === 'function';
-
+      // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
         var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
         if (typeof onRequestDispatched === 'function') {

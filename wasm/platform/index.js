@@ -381,6 +381,8 @@ function cleanupWmpAfterStartupFailure() {
   if (!transport || typeof transport.abortPreparedStartup !== 'function') {
     return Promise.reject(new Error('WMP cleanup API is unavailable.'));
   }
+  var host = window.api;
+  if (host) host._useNativeWmpStreamHttp = false;
   return transport.abortPreparedStartup();
 }
 
@@ -506,18 +508,15 @@ function streamStartupTimeoutFailure(stage, customMessage) {
       finishFailure();
     }
   };
-  // Preserve EMSS's synchronous failure path; only WMP waits for verified process teardown.
-  var wmpCleanup = cleanupWmpAfterStartupFailure();
-  var remoteAppCleanup = quitRemoteAppAfterStartupFailure();
-  if (wmpCleanup) {
-    wmpCleanup.catch(function(cleanupError) {
-      console.error('[esplusplayer] Complete WMP cleanup after startup timeout failed:', cleanupError);
-      message += ' ' + t('WMP cleanup failed:') + ' ' +
-        (cleanupError && cleanupError.message ? cleanupError.message : String(cleanupError));
-    }).then(function() { return remoteAppCleanup; }).then(finishTimeoutFailure);
-  } else {
-    remoteAppCleanup.then(finishTimeoutFailure);
-  }
+  // Keep the native service alive until the best-effort remote /cancel has
+  // completed; only then may WMP be terminated.
+  quitRemoteAppAfterStartupFailure().then(function() {
+    return cleanupWmpAfterStartupFailure();
+  }).catch(function(cleanupError) {
+    console.error('[esplusplayer] Complete WMP cleanup after startup timeout failed:', cleanupError);
+    message += ' ' + t('WMP cleanup failed:') + ' ' +
+      (cleanupError && cleanupError.message ? cleanupError.message : String(cleanupError));
+  }).then(finishTimeoutFailure);
 }
 
 // Non-timeout host launch failures follow the same transition -> UI -> error-dialog
@@ -5843,6 +5842,9 @@ function showAppsMode(keepInteractionLocked, afterShown, deferPostTransitionActi
 // Complete the non-visual Apps-mode work only after the stream transition has disappeared.
 function finishAppsModeAfterStreamTransition(skipNavigationAudioRestore) {
   // Stream termination is final even when startup never reached video-ready.
+  // Return subsequent UI requests to the regular WASM HTTP path.
+  var streamHost = window.api;
+  if (streamHost) streamHost._useNativeWmpStreamHttp = false;
   // Clear both lifecycle guards before another Smart Hub deeplink is evaluated.
   normalStreamStartupInProgress = false;
   setInGameState(false);
@@ -7874,13 +7876,69 @@ function startGame(host, appID) {
     startAudioScheduler();
   }
 
-  // Refresh the server info, because the user might have quit the game. Defer
-  // invocation so a synchronous host-adapter exception follows the same failure path.
-  withOperationTimeout(
-    Promise.resolve().then(function() { return host.refreshServerInfo(); }),
-    STREAM_OPERATION_TIMEOUTS.hostRefresh,
-    'Host information refresh'
-  ).then(function(ret) {
+  // Resolve the session engine before the first host request. ESPlusPlayer must
+  // have its native service and authenticated HTTP client ready before NvHTTP
+  // performs server-info or application-list requests.
+  var streamSettings = _directSmartHubLaunch ? _directSmartHubStreamSettings : null;
+  var nativeServicePrepared = false;
+  var abortPreparedNativeService = function() {
+    host._useNativeWmpStreamHttp = false;
+    if (!nativeServicePrepared || !window.ESPlusPlayerTransport ||
+        typeof window.ESPlusPlayerTransport.abortPreparedStartup !== 'function') {
+      return Promise.resolve();
+    }
+    nativeServicePrepared = false;
+    return window.ESPlusPlayerTransport.abortPreparedStartup().catch(function(cleanupError) {
+      console.error('[esplusplayer] Could not clean up WMP after host negotiation failure:', cleanupError);
+    });
+  };
+
+  var startupPreparation = _directSmartHubLaunch
+    ? Promise.resolve(streamSettings)
+    : readStreamingSettingsSnapshot();
+
+  startupPreparation = startupPreparation.then(async function(settings) {
+    if (!settings) throw new Error('Saved streaming settings are unavailable.');
+    streamSettings = settings;
+    window._streamStartupSettingsSnapshot = streamSettings;
+
+    if (!_directSmartHubLaunch && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+      $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
+      var transport = window.ESPlusPlayerTransport;
+      if (!transport || typeof transport.prepare !== 'function') {
+        throw new Error('ESPlusPlayer native service preparation is unavailable.');
+      }
+      await withOperationTimeout(
+        transport.prepare(),
+        STREAM_OPERATION_TIMEOUTS.streamConnection,
+        'Native service preparation'
+      );
+      nativeServicePrepared = true;
+      await withOperationTimeout(
+        initializeESPlusNativeHttp(),
+        STREAM_OPERATION_TIMEOUTS.streamConnection,
+        'Native HTTP credential initialization'
+      );
+      if (!isStreamStartupCurrent(startupGeneration)) {
+        await abortPreparedNativeService();
+        return null;
+      }
+      host._useNativeWmpStreamHttp = true;
+    } else {
+      host._useNativeWmpStreamHttp = false;
+    }
+    return streamSettings;
+  });
+
+  // Refresh server info only after the selected engine's HTTP transport is ready.
+  startupPreparation.then(function() {
+    if (!isStreamStartupCurrent(startupGeneration)) return Promise.resolve();
+    return withOperationTimeout(
+      Promise.resolve().then(function() { return host.refreshServerInfo(); }),
+      STREAM_OPERATION_TIMEOUTS.hostRefresh,
+      'Host information refresh'
+    );
+  }).then(function(ret) {
     if (!isStreamStartupCurrent(startupGeneration)) return;
     if (_directSmartHubLaunch) host.online = true;
     // Smart Hub shortcuts are trusted launch requests: do not enumerate the host's
@@ -7923,6 +7981,7 @@ function startGame(host, appID) {
             closeUiDialog(quitAppDialog);
             isDialogOpen = false;
             normalStreamStartupInProgress = false;
+            abortPreparedNativeService();
             Navigation.pop();
           });
 
@@ -7956,31 +8015,8 @@ function startGame(host, appID) {
         return;
       }
 
-      // Both launch paths consume one fresh, normalized IndexedDB snapshot.
-      // The controls are presentation only and are never consulted for session configuration.
-      var streamSettings;
-      try {
-        streamSettings = _directSmartHubLaunch
-          ? _directSmartHubStreamSettings
-          : await readStreamingSettingsSnapshot();
-      } catch (settingsError) {
-        console.error('%c[index.js, startGame]', 'color: red;', 'Could not read persisted streaming settings:', settingsError);
-        if (_directSmartHubLaunch) {
-          directSmartHubLaunchFailure('Moonlight could not load its saved streaming settings.');
-        } else {
-          streamStartupTimeoutFailure('connection', t('Could not load the saved streaming settings.'));
-        }
-        return;
-      }
-      if (!streamSettings) {
-        if (_directSmartHubLaunch) directSmartHubLaunchFailure('Moonlight could not load its saved streaming settings.');
-        else streamStartupTimeoutFailure('connection', t('Could not load the saved streaming settings.'));
-        return;
-      }
-
-      // Publish the exact snapshot used to construct this session. No-argument
-      // engine checks in startup/cleanup helpers resolve against this snapshot.
-      window._streamStartupSettingsSnapshot = streamSettings;
+      // The exact settings snapshot was resolved before the first host request.
+      // Engine checks and cleanup helpers use this same startup choice.
 
       var persistedPreferences = streamSettings.preferences || {};
       var requiredPreferenceWrites = [];
@@ -8146,61 +8182,8 @@ function startGame(host, appID) {
       window._ambilightColorProfile = null;
       if (!isStreamStartupCurrent(startupGeneration)) return;
 
-      // Direct Smart Hub + WMP already prepared the native service before
-      // recovering the saved identity and host. Normal app launches still
-      // perform their own native-service preparation here.
-      var nativeServicePrepared = false;
-      var abortPreparedNativeService = function() {
-        if (!nativeServicePrepared || !window.ESPlusPlayerTransport ||
-            typeof window.ESPlusPlayerTransport.abortPreparedStartup !== 'function') {
-          return Promise.resolve();
-        }
-        nativeServicePrepared = false;
-        return window.ESPlusPlayerTransport.abortPreparedStartup().catch(function(cleanupError) {
-          console.error('[esplusplayer] Could not clean up WMP after host negotiation failure:', cleanupError);
-        });
-      };
-      if (!_directSmartHubLaunch && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
-        $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
-        try {
-          if (!window.ESPlusPlayerTransport ||
-              typeof window.ESPlusPlayerTransport.prepare !== 'function') {
-            throw new Error('ESPlusPlayer native service preparation is unavailable.');
-          }
-          await withOperationTimeout(
-            window.ESPlusPlayerTransport.prepare(),
-            STREAM_OPERATION_TIMEOUTS.streamConnection,
-            'Native service preparation'
-          );
-          nativeServicePrepared = true;
-          await withOperationTimeout(
-            initializeESPlusNativeHttp(),
-            STREAM_OPERATION_TIMEOUTS.streamConnection,
-            'Native HTTP credential initialization'
-          );
-          if (!isStreamStartupCurrent(startupGeneration)) {
-            await abortPreparedNativeService();
-            return;
-          }
-        } catch (nativePreparationError) {
-          if (window.ESPlusPlayerTransport &&
-              typeof window.ESPlusPlayerTransport.abortPreparedStartup === 'function') {
-            try { await window.ESPlusPlayerTransport.abortPreparedStartup(); }
-            catch (cleanupError) {
-              console.error('[esplusplayer] Cleanup after preparation failure was unsuccessful:', cleanupError);
-            }
-          }
-          console.error('%c[index.js, startGame]', 'color: red;', 'Could not prepare the native playback service before host negotiation:', nativePreparationError);
-          if (_directSmartHubLaunch) {
-            directSmartHubLaunchFailure(t('The local device could not prepare the native video playback service.'));
-          } else {
-            pendingStreamApiMessage = nativePreparationError && nativePreparationError.message
-              ? nativePreparationError.message : String(nativePreparationError);
-            streamStartupTimeoutFailure('connection', t('The local device could not prepare the native video playback service.'));
-          }
-          return;
-        }
-      }
+      // ESPlusPlayer's native service and HTTP identity were prepared before
+      // the initial host refresh, application lookup and stream transition.
 
       // Check if user wants to resume the already-running app
       if (host.currentGame == appID) {
@@ -8413,6 +8396,8 @@ function stopGame(host, callbackFunction) {
     }).catch(function(failedRefreshInfo) {
       console.error('%c[index.js, stopGame]', 'color: green;', 'Error: Failed to refresh server info after closing the app:', failedRefreshInfo);
     }).then(function() {
+      // The host-control stream lifecycle has ended; the Apps UI remains on WASM.
+      host._useNativeWmpStreamHttp = false;
       var appListOperation = { cancelled: false };
       return withOperationTimeout(showApps(host, {
         forceRefreshAppList: true,

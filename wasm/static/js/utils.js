@@ -239,9 +239,10 @@ NvHTTP.prototype = {
       // In the Smart Hub direct-launch + WMP path, perform the authenticated
       // request through the already-running native WMP service. All other
       // startup paths retain the original WASM message bridge unchanged.
-      var useNativeWmpHttp = window._directSmartHubLaunch &&
-        typeof window.getSelectedStreamingEngine === 'function' &&
-        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+      var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+        (window._directSmartHubLaunch &&
+         typeof window.getSelectedStreamingEngine === 'function' &&
+         window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
         window.ESPlusPlayerTransport &&
         typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
@@ -818,9 +819,11 @@ NvHTTP.prototype = {
   },
 
   getAppListWithCacheFlush: function(skipMemoryCache) {
-    return sendMessage('openUrl', [
-      this._baseUrlHttps + '/applist?' + this._buildUidStr(), this.ppkstr, false, 10000
-    ]).catch(error => {
+    var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
+    var appListRequest = this._useNativeWmpStreamHttp === true
+      ? this._openUrlWithTimeout(appListUrl, this.ppkstr)
+      : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
+    return appListRequest.catch(error => {
       throw error;
     }).then(function(ret) {
       var $xml = this._parseXML(ret);
@@ -1314,9 +1317,10 @@ NvHTTP.prototype = {
     // Direct Smart Hub launches using WMP must perform /launch through the
     // native HTTP client, whose TLS identity was initialized by WMP httpInit().
     // Keep the existing WASM bridge for every other launch path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 

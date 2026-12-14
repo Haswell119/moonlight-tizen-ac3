@@ -2057,6 +2057,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     width: 100%;
     min-height: 100px;
     margin-top: 16px;
+    margin-bottom: -8px;
     box-sizing: border-box;
 }
 #performance-stats .performance-stats-hardware-metrics-title {

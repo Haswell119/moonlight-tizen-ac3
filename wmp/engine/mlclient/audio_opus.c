@@ -1440,7 +1440,7 @@ static void ar_decodePlay(char *data, int len)
         uint64_t decode_end_ns = measure_opus_fallback ? opus_monotonic_ns() : 0;
         if (decode_result != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
-            ALOG("%s packet decode failed\\n", (s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
+            ALOG("%s packet decode failed\n", (s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
             LiReportVideoRendererError();
             goto producer_done;
         }

@@ -236,9 +236,9 @@ NvHTTP.prototype = {
 
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
-      // In the Smart Hub direct-launch + WMP path, perform the authenticated
-      // request through the already-running native WMP service. All other
-      // startup paths retain the original WASM message bridge unchanged.
+      // A host explicitly marked for an ESPlusPlayer stream uses the prepared
+      // native WMP HTTP client. Unmarked hosts and ordinary UI requests retain
+      // the original WASM message bridge.
       var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
         (window._directSmartHubLaunch &&
          typeof window.getSelectedStreamingEngine === 'function' &&
@@ -1314,9 +1314,8 @@ NvHTTP.prototype = {
       '&localAudioPlayMode=' + localAudio + '&surroundAudioInfo=' + surroundAudioInfo +
       '&remoteControllersBitmap=' + gamepadMask + '&gcmap=' + gamepadMask + (continuousAudio ? '&continuousAudio=1' : '');
 
-    // Direct Smart Hub launches using WMP must perform /launch through the
-    // native HTTP client, whose TLS identity was initialized by WMP httpInit().
-    // Keep the existing WASM bridge for every other launch path.
+    // An ESPlusPlayer stream uses the native HTTP client for /launch after its
+    // TLS identity has been initialized by WMP httpInit().
     var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
@@ -1335,9 +1334,8 @@ NvHTTP.prototype = {
       '&localAudioPlayMode=' + localAudio + '&surroundAudioInfo=' + surroundAudioInfo +
       '&remoteControllersBitmap=' + gamepadMask + '&gcmap=' + gamepadMask + (continuousAudio ? '&continuousAudio=1' : '');
 
-    // Direct Smart Hub launches using WMP must perform /resume through the
-    // native HTTP client, whose TLS identity was initialized by WMP httpInit().
-    // Keep the existing WASM bridge for every other launch path.
+    // An ESPlusPlayer stream uses the native HTTP client for /resume after its
+    // TLS identity has been initialized by WMP httpInit().
     var useNativeWmpHttp = window._directSmartHubLaunch &&
       typeof window.getSelectedStreamingEngine === 'function' &&
       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
@@ -1352,8 +1350,8 @@ NvHTTP.prototype = {
   quitApp: function(onRequestDispatched, skipServerInfoRefresh) {
     var cancelUrl = this._baseUrlHttps + '/cancel?' + this._buildUidStr();
 
-    // Direct Smart Hub launches using WMP must perform /cancel through the
-    // native HTTP client. WASM is not initialized in this startup path.
+    // An ESPlusPlayer stream uses the native HTTP client for /cancel while the
+    // prepared WMP service is still available.
     var useNativeWmpHttp = window._directSmartHubLaunch &&
       typeof window.getSelectedStreamingEngine === 'function' &&
       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&

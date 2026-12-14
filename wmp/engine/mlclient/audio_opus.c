@@ -734,7 +734,7 @@ static void opus_fallback_decoder_init(const POPUS_MULTISTREAM_CONFIGURATION con
 {
     opus_fallback_decoder_destroy();
     if (!config || dolby_pcm_decoder_init_opus(config, s_channel_count) != 0) {
-        ALOG("FFmpeg OPUS fallback decoder initialization failed\\n");
+        ALOG("FFmpeg OPUS fallback decoder initialization failed\n");
         return;
     }
     s_opus_fallback_available = 1;

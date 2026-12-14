@@ -8173,6 +8173,11 @@ function startGame(host, appID) {
             'Native service preparation'
           );
           nativeServicePrepared = true;
+          await withOperationTimeout(
+            initializeESPlusNativeHttp(),
+            STREAM_OPERATION_TIMEOUTS.streamConnection,
+            'Native HTTP credential initialization'
+          );
           if (!isStreamStartupCurrent(startupGeneration)) {
             await abortPreparedNativeService();
             return;
@@ -12802,6 +12807,49 @@ function runInitialHostDiscovery(hasConfiguredHosts) {
     });
   });
 }
+function initializeESPlusNativeHttp() {
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.makeCert !== 'function' ||
+      typeof transport.httpInit !== 'function') {
+    return Promise.reject(new Error('ESPlusPlayer native HTTP transport is unavailable.'));
+  }
+
+  var cert = pairingCert;
+  var certificateIsValid = cert && typeof cert.cert === 'string' && cert.cert &&
+    typeof cert.privateKey === 'string' && cert.privateKey;
+
+  var certificatePromise = certificateIsValid
+    ? Promise.resolve(cert)
+    : transport.makeCert().then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.certPem !== 'string' || !payload.certPem ||
+          typeof payload.keyPem !== 'string' || !payload.keyPem) {
+        throw new Error('Native WMP certificate generation returned an invalid response.');
+      }
+      return {
+        cert: payload.certPem,
+        privateKey: payload.keyPem
+      };
+    });
+
+  return certificatePromise.then(function(nativeCert) {
+    return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid).then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.code !== 'number' || payload.code !== 0) {
+        throw new Error('Native WMP HTTP initialization failed.');
+      }
+
+      if (nativeCert === cert) return nativeCert;
+      return storeData('cert', nativeCert, null).then(function() {
+        pairingCert = nativeCert;
+        return nativeCert;
+      });
+    });
+  });
+}
+
 function loadHTTPCerts() {
   console.log('%c[index.js, loadHTTPCerts]', 'color: green;', 'Loading stored HTTP certificates...');
   openIndexDB(loadHTTPCertsCb);

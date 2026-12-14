@@ -6647,9 +6647,9 @@ function showRunningAppDialog(host, appId, appTitle, appDetails) {
   $('#stopRemoteApp').off('click').on('click', function() {
     closeDialog(false);
     // Match the existing Quit Running App action, without asking for confirmation twice.
-    stopGame(api, function() {
+    stopGame(host, function() {
       setTimeout(function() { Navigation.switch(); }, 3000);
-    });
+    }, appDetails);
   });
 }
 
@@ -7911,7 +7911,9 @@ function startGame(host, appID, appDetails) {
     if (!settings) throw new Error('Saved streaming settings are unavailable.');
     streamSettings = settings;
     window._streamStartupSettingsSnapshot = streamSettings;
-    useCachedAppStartup = !!appDetails && streamSettings.streamingEngine === 'ESPLUSPLAYER';
+    // Every Apps-card launch uses the host state and app metadata maintained by background polling.
+    // This decision is independent of the streaming engine; only engine preparation differs later.
+    useCachedAppStartup = !!appDetails;
 
     if (!_directSmartHubLaunch && !useCachedAppStartup && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
       $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
@@ -8018,7 +8020,7 @@ function startGame(host, appID, appDetails) {
               }, 1500);
               // Please, don't infinite loop with recursion
               setTimeout(() => startGame(host, appID, appDetails), 3000);
-            });
+            }, cachedCurrentApp);
             fadeOutUiElement(quitAppOverlay);
             closeUiDialog(quitAppDialog);
             isDialogOpen = false;
@@ -8418,7 +8420,7 @@ function startGame(host, appID, appDetails) {
 }
 
 // Stop the running app title, report the result, and then refresh the Apps grid.
-function stopGame(host, callbackFunction) {
+function stopGame(host, callbackFunction, cachedRunningApp) {
   // Prevent a manual quit operation from racing the post-stream recovery sequence.
   if (window._streamTerminationRecoveryInProgress) return;
 
@@ -8468,9 +8470,12 @@ function stopGame(host, callbackFunction) {
     });
   }
 
-  withOperationTimeout(host.refreshServerInfo(), 15000, 'Host refresh before app shutdown').then(function() {
-    return withOperationTimeout(host.getAppById(host.currentGame), 10000, 'Running application lookup');
-  }).then(function(runningApp) {
+  var runningAppLookup = cachedRunningApp
+    ? Promise.resolve(cachedRunningApp)
+    : withOperationTimeout(host.refreshServerInfo(), 15000, 'Host refresh before app shutdown').then(function() {
+      return withOperationTimeout(host.getAppById(host.currentGame), 10000, 'Running application lookup');
+    });
+  runningAppLookup.then(function(runningApp) {
     if (!runningApp) {
       finishQuitOperation('No app is currently running.');
       return;

@@ -3063,6 +3063,7 @@ int esplus_set_audio_info(const wmp_esplus_audio_info_t *info)
         pthread_mutex_lock(&s_lock);
         s_cached_opus_pcm_info = *info;
         s_cached_opus_pcm_info.mime_type = WMP_ESPLUS_AUDIO_MIME_PCM_S16LE;
+        s_cached_opus_pcm_info.sample_rate = 48000;
         s_cached_opus_pcm_info.codec_data = NULL;
         s_cached_opus_pcm_info.codec_data_size = 0;
         s_cached_opus_pcm_info_valid = 1;

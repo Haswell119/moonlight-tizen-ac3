@@ -1,7 +1,7 @@
 /*
  * audio_opus.c - Moonlight Common C audio renderer backed by ESPlusPlayer.
  * Opus is initially submitted compressed; a Tizen decoder rejection switches
- * the stream to bundled libopus decoding and PCM_S16LE. Dolby remains passthrough.
+ * the stream to FFmpeg decoding and PCM_S16LE. Dolby remains passthrough.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -33,10 +33,8 @@ static uint32_t s_opus_head_size;
 static int s_dolby;
 static int s_dolby_passthrough_enabled;
 static wmp_esplus_audio_mime_e s_dolby_mime;
-static OpusMSDecoder *s_software_decoder;
-static opus_int16 *s_software_pcm;
 static int s_opus_fallback_available;
-static int s_opus_software_active; /* Legacy libopus fallback when ESPlus rejects compressed Opus. */
+static int s_opus_fallback_ffmpeg_active; /* FFmpeg is used only if ESPlus rejects compressed Opus. */
 static int s_opus_ffmpeg_active; /* Process in Moonlight: FFmpeg Opus -> PCM. */
 static int s_opus_fallback_failed;
 static int s_opus_eac3_transcoding;
@@ -47,8 +45,6 @@ static int s_surround_upmix_requested;
 static int s_surround_upmix_previous_enabled;
 static uint64_t s_surround_upmix_request_id;
 static int s_audio_playback_mode = ML_ENGINE_AUDIO_PLAYBACK_DIRECT;
-
-#define OPUS_MAX_FRAME_SAMPLES 5760
 
 static pthread_mutex_t s_audio_lifecycle_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_audio_lifecycle_cond = PTHREAD_COND_INITIALIZER;
@@ -728,37 +724,17 @@ static void audio_sync_diagnostic_report_final(void)
             policy_enabled, diagnostics_enabled);
 }
 
-static void opus_software_decoder_destroy(void)
+static void opus_fallback_decoder_destroy(void)
 {
-    if (s_software_decoder) opus_multistream_decoder_destroy(s_software_decoder);
-    s_software_decoder = NULL;
-    free(s_software_pcm);
-    s_software_pcm = NULL;
+    dolby_pcm_decoder_cleanup();
     s_opus_fallback_available = 0;
 }
 
-static void opus_software_decoder_init(const POPUS_MULTISTREAM_CONFIGURATION config)
+static void opus_fallback_decoder_init(const POPUS_MULTISTREAM_CONFIGURATION config)
 {
-    int error = OPUS_OK;
-    size_t capacity;
-
-    opus_software_decoder_destroy();
-    if (!config) return;
-
-    s_software_decoder = opus_multistream_decoder_create(
-        config->sampleRate, config->channelCount, config->streams,
-        config->coupledStreams, config->mapping, &error);
-    if (!s_software_decoder || error != OPUS_OK) {
-        ALOG("libopus fallback decoder initialization failed: %d\n", error);
-        opus_software_decoder_destroy();
-        return;
-    }
-
-    capacity = (size_t)OPUS_MAX_FRAME_SAMPLES * (size_t)config->channelCount;
-    s_software_pcm = malloc(capacity * sizeof(*s_software_pcm));
-    if (!s_software_pcm) {
-        ALOG("libopus fallback PCM buffer allocation failed\n");
-        opus_software_decoder_destroy();
+    opus_fallback_decoder_destroy();
+    if (!config || dolby_pcm_decoder_init_opus(config, s_channel_count) != 0) {
+        ALOG("FFmpeg OPUS fallback decoder initialization failed\\n");
         return;
     }
     s_opus_fallback_available = 1;
@@ -1066,12 +1042,12 @@ void AudEsplus_SetAudioPlaybackMode(int mode)
     __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
     dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
-    opus_software_decoder_destroy();
+    opus_fallback_decoder_destroy();
     dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
-    s_opus_software_active = 0;
+    s_opus_fallback_ffmpeg_active = 0;
     s_opus_ffmpeg_active = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
     s_opus_fallback_failed = 0;
@@ -1089,7 +1065,7 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
-    s_opus_software_active = 0;
+    s_opus_fallback_ffmpeg_active = 0;
     s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
     __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
@@ -1187,7 +1163,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
-    s_opus_software_active = 0;
+    s_opus_fallback_ffmpeg_active = 0;
     s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
     __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
@@ -1272,7 +1248,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
 
     MLT_DIAG("audio renderer esplus_create_open RETURN player_ready=1");
     memset(&info, 0, sizeof(info));
-    if (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_software_active) {
+    if (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) {
         info.mime_type = WMP_ESPLUS_AUDIO_MIME_PCM_S16LE;
         info.channels = (uint32_t)s_channel_count;
         info.sample_rate = 48000;
@@ -1318,10 +1294,10 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     }
 
     if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_ffmpeg_active && !s_opus_fallback_available)
-        opus_software_decoder_init(config);
+        opus_fallback_decoder_init(config);
 
     __atomic_store_n(&s_audio_codec_candidate,
-        (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_software_active) ? 4 :
+        (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? 4 :
             (s_dolby ? (s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3 ? 3 : 2)
                      : (s_opus_eac3_transcoding ? 5 : 1)),
         __ATOMIC_RELEASE);
@@ -1338,7 +1314,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         ALOG("registered Dolby-to-PCM output: %d channels at 48 kHz\n", s_channel_count);
     else if (s_opus_ffmpeg_active)
         ALOG("registered FFmpeg Opus-to-PCM output: %d channels at 48 kHz\n", s_channel_count);
-    else if (s_opus_software_active)
+    else if (s_opus_fallback_ffmpeg_active)
         ALOG("registered libopus-to-PCM fallback output: %d channels at %d Hz\n", s_channel_count, s_sample_rate);
     else if (s_dolby)
         ALOG("registered %s passthrough: %d channels at %u Hz\n",
@@ -1396,7 +1372,7 @@ static void ar_cleanup(void)
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
     __atomic_store_n(&s_opus_eac3_failed, 0, __ATOMIC_RELEASE);
-    s_opus_software_active = 0;
+    s_opus_fallback_ffmpeg_active = 0;
     s_opus_ffmpeg_active = 0;
     s_opus_fallback_failed = 0;
     __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
@@ -1435,11 +1411,11 @@ static void ar_decodePlay(char *data, int len)
     if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
         __atomic_fetch_add(&esplus_stats.audio_bytes_received, (uint64_t)len, __ATOMIC_RELAXED);
 
-    if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_software_active && !s_opus_ffmpeg_active && esplus_opus_fallback_ready()) {
-        if (!s_opus_fallback_available || !s_software_decoder || !s_software_pcm) {
+    if (!s_dolby && !s_opus_eac3_transcoding && !s_opus_fallback_ffmpeg_active && !s_opus_ffmpeg_active && esplus_opus_fallback_ready()) {
+        if (!s_opus_fallback_available) {
             if (!s_opus_fallback_failed) {
                 s_opus_fallback_failed = 1;
-                ALOG("OPUS rejected by ESPlus and libopus fallback is unavailable\n");
+                ALOG("OPUS rejected by ESPlus and FFmpeg fallback is unavailable\n");
                 LiReportVideoRendererError();
             }
             goto producer_done;
@@ -1450,22 +1426,22 @@ static void ar_decodePlay(char *data, int len)
          * ESPlus callback and without performing teardown on this packet path. */
         /* Discard compressed packets belonging to the rejected player before PCM takes over. */
         audio_pending_clear("opus_to_pcm_fallback", 1);
-        s_opus_software_active = 1;
+        s_opus_fallback_ffmpeg_active = 1;
         __atomic_store_n(&esplus_stats.opus_decode_window, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&s_audio_codec_candidate, 4, __ATOMIC_RELEASE);
         __atomic_store_n(&s_audio_codec_active, 4, __ATOMIC_RELEASE);
         __atomic_store_n(&esplus_stats.audio_sample_rate, (uint32_t)s_sample_rate, __ATOMIC_RELAXED);
-        ALOG("OPUS fallback active: libopus -> PCM_S16LE (%d channels, %d Hz)\n",
+        ALOG("OPUS fallback active: FFmpeg -> PCM_S16LE (%d channels, %d Hz)\n",
              s_channel_count, s_sample_rate);
     }
 
-    if (s_dolby_software_active || s_opus_ffmpeg_active) {
+    if (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) {
         const int16_t *pcm = NULL;
         int samples = 0;
         if (dolby_pcm_decoder_process((const uint8_t *)data, len,
                 __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE), &pcm, &samples) != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
-            ALOG("%s packet decode failed\n", s_opus_ffmpeg_active ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
+            ALOG("%s packet decode failed\n", (s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
             LiReportVideoRendererError();
             goto producer_done;
         }
@@ -1526,36 +1502,6 @@ static void ar_decodePlay(char *data, int len)
         goto producer_done;
     }
 
-    if (s_opus_software_active) {
-        int measure_decode = __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE);
-        uint64_t decode_start_ns = measure_decode ? opus_monotonic_ns() : 0;
-        int samples = opus_multistream_decode(
-            s_software_decoder, (const unsigned char *)data, len,
-            s_software_pcm, OPUS_MAX_FRAME_SAMPLES, 0);
-        uint64_t decode_end_ns = measure_decode ? opus_monotonic_ns() : 0;
-        if (samples <= 0) {
-            ALOG("libopus packet decode failed: %d\n", samples);
-            goto producer_done;
-        }
-        if (decode_start_ns != 0 && decode_end_ns >= decode_start_ns) {
-            uint64_t elapsed_us = (decode_end_ns - decode_start_ns + 500ull) / 1000ull;
-            if (elapsed_us > UINT32_MAX) elapsed_us = UINT32_MAX;
-            /* One 64-bit atomic keeps the interval sum and sample count coherent. */
-            __atomic_fetch_add(&esplus_stats.opus_decode_window,
-                               (elapsed_us << 32) | 1ull, __ATOMIC_RELAXED);
-        }
-
-        memset(&packet, 0, sizeof(packet));
-        packet.type = WMP_ESPLUS_STREAM_AUDIO;
-        packet.data = s_software_pcm;
-        packet.size = (uint32_t)((size_t)samples * (size_t)s_channel_count *
-                                 sizeof(*s_software_pcm));
-        packet.duration_ns = (uint64_t)samples * 1000000000ull /
-                             (uint64_t)s_sample_rate;
-        packet.pts_ns = 0; /* Assigned in FIFO order from accepted packet durations. */
-        audio_submit_or_queue(&packet, 4);
-        goto producer_done;
-    }
 
     duration_ns = s_dolby
         ? 32000000ull

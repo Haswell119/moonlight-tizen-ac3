@@ -10859,7 +10859,7 @@ function updateAudioPlaybackModeMenuAvailability() {
   var allowed = ['DISABLED'];
 
   if (engine === 'ESPLUSPLAYER') {
-    allowed.push('WMP_DIRECT', 'WMP_MOONLIGHT_PCM');
+    allowed.push('WMP_DIRECT', 'WMP_MOONLIGHT_PCM', 'WMP_PULSEAUDIO');
   } else if (audioPlaybackCapabilities.hasEmss) {
     if (dolby) {
       allowed.push('EMSS_DOLBY_HARDWARE', 'EMSS_DOLBY_SOFTWARE');

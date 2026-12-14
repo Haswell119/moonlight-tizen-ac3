@@ -664,6 +664,7 @@ static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
     g_fallback_blocked = 1;
     submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
     assert(g_submit_count == 0);
+    assert(g_dolby_decoder_process_calls == 0);
     /* The active player has registered OPUS even though no packet has been
      * accepted yet; the overlay must report the registered track immediately. */
     assert(AudEsplus_GetActiveAudioCodec() == 1);

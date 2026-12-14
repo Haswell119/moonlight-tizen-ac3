@@ -7,6 +7,7 @@
 #include "esplus_player.h"
 #include "../engine/mlclient/esplus_stats.h"
 #include "../engine/mlclient/audio_opus.c"
+#include "../engine/mlclient/opus_multistream.h"
 
 esplus_stats_t esplus_stats;
 volatile int esplus_performance_stats_enabled;
@@ -34,7 +35,7 @@ void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, i
 static int g_video_renderer_error_count;
 void LiReportVideoRendererError(void) { ++g_video_renderer_error_count; }
 
-static int g_fallback_ready, g_fallback_blocked, g_decode_samples, g_decode_channels;
+static int g_fallback_ready, g_fallback_blocked;
 
 static int g_transcoder_init_result, g_transcoder_init_calls, g_transcoder_init_channels;
 static int g_transcoder_cleanup_calls;
@@ -138,25 +139,6 @@ int dolby_pcm_decoder_get_upmix_failure(int *failure_code, uint32_t *failure_cou
 
 int esplus_opus_fallback_ready(void) { return g_fallback_ready; }
 
-OpusMSDecoder *opus_multistream_decoder_create(
-    opus_int32 rate, int channels, int streams, int coupled,
-    const unsigned char *mapping, int *error)
-{
-    (void)rate; (void)streams; (void)coupled; (void)mapping;
-    g_decode_channels = channels;
-    if (error) *error = OPUS_OK;
-    return (OpusMSDecoder *)(uintptr_t)1;
-}
-void opus_multistream_decoder_destroy(OpusMSDecoder *decoder) { (void)decoder; }
-int opus_multistream_decode(OpusMSDecoder *decoder, const unsigned char *data,
-    opus_int32 length, opus_int16 *pcm, int frame_size, int decode_fec)
-{
-    size_t i, samples = (size_t)g_decode_samples;
-    (void)decoder; (void)data; (void)length; (void)decode_fec;
-    if (samples > (size_t)frame_size) return OPUS_BUFFER_TOO_SMALL;
-    for (i = 0; i < samples * (size_t)g_decode_channels; ++i) pcm[i] = (opus_int16)i;
-    return g_decode_samples;
-}
 
 static int g_ac3, g_eac3, g_submit_count, g_registration_result, g_audio_registered;
 static int g_next_submit_status = -1;
@@ -254,8 +236,6 @@ static void reset_capture(void)
     g_clock_pts_ns = 0;
     g_fallback_ready = 0;
     g_fallback_blocked = 0;
-    g_decode_samples = 480;
-    g_decode_channels = 2;
     g_transcoder_init_result = 0;
     g_transcoder_init_calls = 0;
     g_transcoder_init_channels = 0;
@@ -659,7 +639,7 @@ static void test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(
     callbacks.cleanup();
 }
 
-static void test_opus_software_fallback(const audio_test_layout_t *layout)
+static void test_opus_ffmpeg_fallback(const audio_test_layout_t *layout)
 {
     AUDIO_RENDERER_CALLBACKS callbacks;
     OPUS_MULTISTREAM_CONFIGURATION opus;
@@ -672,6 +652,10 @@ static void test_opus_software_fallback(const audio_test_layout_t *layout)
     AudEsplus_SetDolbyPassthroughEnabled(0);
     AudEsplus_FillCallbacks(&callbacks);
     assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    /* Keep the FFmpeg Opus decoder ready, but do not use it unless ESPlus rejects OPUS. */
+    assert(g_opus_ffmpeg_init_calls == 1);
+    assert(g_decoder_is_opus == 1);
+    assert(g_dolby_decoder_channels == layout->channels);
 
     g_clock_pts_ns = 20000000ull;
 
@@ -708,8 +692,10 @@ static void test_opus_software_fallback(const audio_test_layout_t *layout)
     assert(__atomic_load_n(&esplus_stats.audio_codec, __ATOMIC_RELAXED) == 4u);
     assert(__atomic_load_n(&esplus_stats.audio_channels, __ATOMIC_RELAXED) == (uint32_t)layout->channels);
     assert(g_last_packet.type == WMP_ESPLUS_STREAM_AUDIO);
+    assert(g_last_packet.data == g_fake_dolby_pcm);
     assert(g_last_packet.data != frame);
-    assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(opus_int16));
+    assert(g_dolby_decoder_process_calls == 1);
+    assert(g_last_packet.size == 480u * (uint32_t)layout->channels * sizeof(int16_t));
     assert(g_last_packet.duration_ns == 10000000ull);
     assert(g_last_packet.pts_ns == 20000000ull);
     assert(AudEsplus_GetActiveAudioCodec() == 4);
@@ -898,7 +884,7 @@ int main(void)
         test_audio_pts_follow_packet_duration_not_callback_time(layout);
         test_opus_to_eac3_is_not_selected_when_dd_is_off(layout);
         test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(layout);
-        test_opus_software_fallback(layout);
+        test_opus_ffmpeg_fallback(layout);
         if (layout->channels == 2 || layout->channels == 6)
             test_opus_to_eac3_when_dd_is_requested(layout);
     }

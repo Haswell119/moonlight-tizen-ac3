@@ -6181,9 +6181,9 @@ function showApps(host, options) {
               // A click on the currently running app offers Resume or Stop instead of
               // immediately reconnecting to the existing stream.
               if (host.currentGame == app.id) {
-                showRunningAppDialog(host, app.id, app.title);
+                showRunningAppDialog(host, app.id, app.title, app);
               } else {
-                startGame(host, app.id);
+                startGame(host, app.id, app);
               }
               // Reset the click flag after 2 second delay
               setTimeout(() => isClickPrevented = false, 2000);
@@ -6609,7 +6609,7 @@ function reconcileVisibleAppGrid(host, freshAppList, keepInteractionLockedOnComp
 window.reconcileVisibleAppGrid = reconcileVisibleAppGrid;
 
 // Offer a direct choice when the selected app is already running on this host.
-function showRunningAppDialog(host, appId, appTitle) {
+function showRunningAppDialog(host, appId, appTitle, appDetails) {
   if (window._streamTerminationRecoveryInProgress || isDialogOpen) return;
 
   var overlay = document.getElementById('runningAppDialogOverlay');
@@ -6641,7 +6641,7 @@ function showRunningAppDialog(host, appId, appTitle) {
 
   $('#resumeRunningApp').off('click').on('click', function() {
     closeDialog(false);
-    startGame(host, appId);
+    startGame(host, appId, appDetails);
   });
 
   $('#stopRemoteApp').off('click').on('click', function() {
@@ -7831,7 +7831,7 @@ function handleOnScreenOverlays() {
 }
 
 // Start the given appID. If another app is running, offer to quit it. Otherwise, if the given app is already running, just resume it.
-function startGame(host, appID) {
+function startGame(host, appID, appDetails) {
   // A new launch must not inherit the previous attempt's settings snapshot.
   window._streamStartupSettingsSnapshot = null;
   streamStartupGeneration++;
@@ -7844,8 +7844,13 @@ function startGame(host, appID) {
     if (_directSmartHubLaunch) directSmartHubLaunchFailure(t('The selected host is no longer available on Moonlight.'));
     return;
   }
-  // Cover the complete normal startup lifecycle, including host refresh and the
-  // visible transition before isInGame becomes true.
+  // Keep the Apps-grid running-state snapshot stable while the transition begins.
+  // Background polling is stopped as the stream UI takes ownership.
+  var startupCurrentGame = host.currentGame;
+  var currentGameForStartup = function() {
+    return appDetails ? startupCurrentGame : host.currentGame;
+  };
+  // Cover the complete normal startup lifecycle, including the visible transition before isInGame becomes true.
   if (!_directSmartHubLaunch) normalStreamStartupInProgress = true;
   localStorage.setItem('lastOpenedApp_' + host.serverUid, appID);
 
@@ -7906,7 +7911,7 @@ function startGame(host, appID) {
     streamSettings = settings;
     window._streamStartupSettingsSnapshot = streamSettings;
 
-    if (!_directSmartHubLaunch && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+    if (!_directSmartHubLaunch && !appDetails && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
       $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
       var transport = window.ESPlusPlayerTransport;
       if (!transport || typeof transport.prepare !== 'function') {
@@ -7934,9 +7939,10 @@ function startGame(host, appID) {
     return streamSettings;
   });
 
-  // Refresh server info only after the selected engine's HTTP transport is ready.
+  // App-card launches use the host state already maintained by background polling.
+  // Other entry points retain their existing explicit refresh behavior.
   startupPreparation.then(function() {
-    if (!isStreamStartupCurrent(startupGeneration)) return Promise.resolve();
+    if (!isStreamStartupCurrent(startupGeneration) || appDetails) return Promise.resolve();
     return withOperationTimeout(
       Promise.resolve().then(function() { return host.refreshServerInfo(); }),
       STREAM_OPERATION_TIMEOUTS.hostRefresh,
@@ -7947,9 +7953,11 @@ function startGame(host, appID) {
     if (_directSmartHubLaunch) host.online = true;
     // Smart Hub shortcuts are trusted launch requests: do not enumerate the host's
     // app list or perform an app lookup. Supply the title from the tile payload.
-    var requestedAppLookup = _directSmartHubLaunch
-      ? Promise.resolve({ id: appID, title: _directSmartHubLaunch.appName || String(appID) })
-      : host.getAppById(appID);
+    var requestedAppLookup = appDetails
+      ? Promise.resolve(appDetails)
+      : (_directSmartHubLaunch
+        ? Promise.resolve({ id: appID, title: _directSmartHubLaunch.appName || String(appID) })
+        : host.getAppById(appID));
     withOperationTimeout(requestedAppLookup, STREAM_OPERATION_TIMEOUTS.appLookup, 'Application lookup').then(async function(appToStart) {
       if (!isStreamStartupCurrent(startupGeneration)) return;
       if (!appToStart) {
@@ -7961,8 +7969,11 @@ function startGame(host, appID) {
         streamStartupTimeoutFailure('connection', t('The host did not return the requested application.'));
         return;
       }
-      if (!_directSmartHubLaunch && host.currentGame != 0 && host.currentGame != appID) {
-        withOperationTimeout(host.getAppById(host.currentGame), STREAM_OPERATION_TIMEOUTS.appLookup, 'Currently running application lookup').then(function(currentApp) {
+      if (!_directSmartHubLaunch && currentGameForStartup() != 0 && currentGameForStartup() != appID) {
+        var cachedCurrentApp = Array.isArray(host._memCachedApplist)
+          ? host._memCachedApplist.find(function(app) { return Number(app.id) === Number(currentGameForStartup()); })
+          : null;
+        Promise.resolve(cachedCurrentApp || { title: String(currentGameForStartup()) }).then(function(currentApp) {
           if (!isStreamStartupCurrent(startupGeneration)) return;
           // Find the existing overlay and dialog elements
           var quitAppOverlay = document.querySelector('#quitAppDialogOverlay');
@@ -8001,7 +8012,7 @@ function startGame(host, appID) {
                 Navigation.change(Views.Apps);
               }, 1500);
               // Please, don't infinite loop with recursion
-              setTimeout(() => startGame(host, appID), 3000);
+              setTimeout(() => startGame(host, appID, appDetails), 3000);
             });
             fadeOutUiElement(quitAppOverlay);
             closeUiDialog(quitAppDialog);
@@ -8141,7 +8152,7 @@ function startGame(host, appID) {
 
       // Show the transition first. Only after it is fully visible may the local UI
       // audio engine be closed; host launch/resume requests must wait for that shutdown.
-      var streamTitleMessage = host.currentGame == appID ? 'Resuming %1$s...' : 'Starting %1$s...';
+      var streamTitleMessage = currentGameForStartup() == appID ? 'Resuming %1$s...' : 'Starting %1$s...';
       $('#loadingSpinnerTitle').text(t(streamTitleMessage, appToStart.title));
       $('#loadingSpinnerMessage').text(t('Switching to streaming mode...'));
       try {
@@ -8187,11 +8198,42 @@ function startGame(host, appID) {
       window._ambilightColorProfile = null;
       if (!isStreamStartupCurrent(startupGeneration)) return;
 
-      // ESPlusPlayer's native service and HTTP identity were prepared before
-      // the initial host refresh, application lookup and stream transition.
+      // For an app selected from the Apps grid, defer all native WMP work until
+      // showStreamMode() has completed and the transition is actually visible.
+      if (!_directSmartHubLaunch && appDetails && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+        $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
+        var nativeTransport = window.ESPlusPlayerTransport;
+        try {
+          if (!nativeTransport || typeof nativeTransport.prepare !== 'function') {
+            throw new Error('ESPlusPlayer native service preparation is unavailable.');
+          }
+          await withOperationTimeout(
+            nativeTransport.prepare(),
+            STREAM_OPERATION_TIMEOUTS.streamConnection,
+            'Native service preparation'
+          );
+          nativeServicePrepared = true;
+          await withOperationTimeout(
+            initializeESPlusNativeHttp(),
+            STREAM_OPERATION_TIMEOUTS.streamConnection,
+            'Native HTTP credential initialization'
+          );
+          if (!isStreamStartupCurrent(startupGeneration)) {
+            await abortPreparedNativeService();
+            return;
+          }
+          host._useNativeWmpStreamHttp = true;
+        } catch (nativePreparationError) {
+          await abortPreparedNativeService();
+          if (!isStreamStartupCurrent(startupGeneration)) return;
+          console.error('%c[index.js, startGame]', 'color: red;', 'Could not prepare the native WMP service after showing the stream transition:', nativePreparationError);
+          streamStartupTimeoutFailure('connection', t('Could not connect to %1$s. Make sure the GameStream server is running on the remote host.', host.hostname || t('the host')));
+          return;
+        }
+      }
 
       // Check if user wants to resume the already-running app
-      if (host.currentGame == appID) {
+      if (currentGameForStartup() == appID) {
         // If the app is already running, we can just resume it
         $('#loadingSpinnerMessage').text(t('Requesting stream from host...'));
         return withOperationTimeout(host.resumeApp(

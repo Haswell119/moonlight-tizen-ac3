@@ -48,19 +48,16 @@ enum {
 #define PULSE_QUEUE_MAX_DURATION_NS 500000000ull
 
 static pulseaudio_api_t s_api;
-static audio_out_h s_output;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_cond = PTHREAD_COND_INITIALIZER;
 static pthread_t s_worker;
 static int s_worker_started;
-static int s_prepared;
 static int s_startup_complete;
 static int s_startup_result;
 static int s_stopping;
 static int s_failed;
 static int s_sample_rate;
 static int s_channels;
-static int s_buffer_size;
 static uint64_t s_queued_duration_ns;
 static pcm_node_t *s_head;
 static pcm_node_t *s_tail;
@@ -226,8 +223,6 @@ static void *writer_thread(void *unused)
 
     pthread_mutex_lock(&s_lock);
     s_output = output;
-    s_prepared = prepared;
-    s_buffer_size = buffer_size;
     s_startup_result = 0;
     s_startup_complete = 1;
     pthread_cond_broadcast(&s_cond);
@@ -295,8 +290,6 @@ static void *writer_thread(void *unused)
         log_error("audio_out_destroy", result);
 
     pthread_mutex_lock(&s_lock);
-    s_output = NULL;
-    s_prepared = 0;
     pthread_cond_broadcast(&s_cond);
     pthread_mutex_unlock(&s_lock);
     return NULL;
@@ -472,7 +465,6 @@ void pulseaudio_backend_close(void)
     s_failed = 0;
     s_sample_rate = 0;
     s_channels = 0;
-    s_buffer_size = 0;
     s_error_cb = NULL;
     s_error_userdata = NULL;
     pthread_mutex_unlock(&s_lock);

@@ -7869,10 +7869,13 @@ function startGame(host, appID) {
   // Start the audio scheduler of the Web Audio backend while we are still running inside the
   // handler of the key press that started the stream, because the audio context of a device
   // with an autoplay policy can only be created from a user gesture
-  // AudioContext creation must remain in the initiating user gesture. This is
-  // only an activation warm-up; the fresh IndexedDB snapshot below remains the
-  // sole authority for the backend and all stream parameters.
-  if (!_directSmartHubLaunch) {
+  // EMSS needs its Web Audio scheduler primed in the initiating user gesture.
+  // ESPlusPlayer owns its audio path natively and must not initialize the WASM
+  // stream scheduler, even transiently, during its startup lifecycle.
+  var selectedEngineForAudioWarmup = typeof getSelectedStreamingEngine === 'function'
+    ? getSelectedStreamingEngine()
+    : 'EMSS';
+  if (!_directSmartHubLaunch && selectedEngineForAudioWarmup !== 'ESPLUSPLAYER') {
     startAudioScheduler();
   }
 

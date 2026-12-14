@@ -55,10 +55,9 @@ namespace MoonlightWmpHost
             }
         }
 
-        // Direct Smart Hub launches keep WMP alive after stream termination so
-        // Moonlight can still use its native HTTP client to send /cancel and
-        // complete the follow-up host refresh. Other launch paths retain the
-        // original automatic shutdown behavior.
+        // Every WMP stream keeps the service alive after stream termination so
+        // Moonlight can send /cancel through native HTTP before releasing the
+        // session. Ordinary UI refreshes resume on WASM after WMP has exited.
         internal static void SetExitDeferred(bool deferred)
         {
             lock (ExitGate)

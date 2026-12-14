@@ -19,6 +19,7 @@ const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/ml
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
+const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
 const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/audio_opus.c'), 'utf8');
 const settingsJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
@@ -1467,6 +1468,32 @@ vm.runInNewContext(source, transportContext);
     hostProtocol.includes('case "transition_hidden":') &&
     hostProtocol.includes('_activeSessionId != sessionId'),
     'session termination, degraded/recovered synchronization notifications and transition acknowledgements must remain session-correlated');
+
+  const resumeStart = utilsJs.indexOf('resumeApp: function(');
+  const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);
+  const quitEnd = utilsJs.indexOf('updateExternalAddressIP4: function(', resumeEnd);
+  const resumeAndQuit = utilsJs.slice(resumeStart, quitEnd);
+  assert.ok(resumeAndQuit.includes('this._useNativeWmpStreamHttp === true') &&
+    resumeAndQuit.includes('return this._openUrlWithTimeout(resumeUrl, this.ppkstr)') &&
+    resumeAndQuit.includes('return this._openUrlWithTimeout(cancelUrl, this.ppkstr, onRequestDispatched)'),
+    'normal ESPlusPlayer resume and cancel requests must use native WMP HTTP during the stream lifecycle');
+
+  assert.ok(wmpTransport.includes('requestParameters.deferExitUntilReleased = true;') &&
+    wmpTransport.includes('if (!sessionAcceptedForRelease) return Promise.resolve({'),
+    'every ESPlusPlayer session must defer WMP exit, while failed pre-acceptance startup must not relaunch WMP during release');
+  const closingStart = messagesJs.indexOf('var runClosingSequence = function()');
+  const closingEnd = messagesJs.indexOf("      sequence.then(function() {\n        $('#loadingSpinnerMessage').text(t('Loading Apps...'));", closingStart);
+  const closingSequence = messagesJs.slice(closingStart, closingEnd);
+  const cancelPosition = closingSequence.indexOf('api.quitApp(null, true)');
+  const releasePosition = closingSequence.indexOf('window.ESPlusPlayerTransport.releaseSession()');
+  const terminationPosition = closingSequence.indexOf('window.ESPlusPlayerTransport.waitForTermination(5000)');
+  assert.ok(cancelPosition >= 0 && releasePosition > cancelPosition &&
+    terminationPosition > releasePosition &&
+    closingSequence.includes('api._useNativeWmpStreamHttp = false'),
+    'normal WMP shutdown must send native /cancel, release the session, wait for service termination, then return host UI traffic to WASM');
+  assert.ok(settingsJs.includes("selectedEngineForAudioWarmup !== 'ESPLUSPLAYER'") &&
+    settingsJs.includes('startAudioScheduler();'),
+    'the WASM stream audio scheduler must not be initialized for native ESPlusPlayer sessions');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

@@ -3141,16 +3141,11 @@ function handleMessage(msg) {
     var runClosingSequence = function() {
       var sequence = Promise.resolve();
 
-      // streamTerminated is the stream's terminal event. For ESPlusPlayer, wait
-      // separately for the native WMP ServiceApplication process to disappear.
-      if (window._activeStreamingEngine === 'ESPLUSPLAYER' && window.ESPlusPlayerTransport &&
-          typeof window.ESPlusPlayerTransport.waitForTermination === 'function') {
-        sequence = sequence.then(function() {
-          return runClosingStep('WMP service shutdown', t('Stopping WMP service...'), function() {
-            return window.ESPlusPlayerTransport.waitForTermination(5000);
-          }, 5000);
-        });
-      }
+      // WMP stays alive after stream termination until the web client has sent
+      // any required host /cancel request and explicitly released the session.
+      // Its release barrier drains the session worker and all native HTTP work.
+      var isWmpStream = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+        window.ESPlusPlayerTransport;
 
       if (window.moonlightAmbilight && typeof window.moonlightAmbilight.shutdown === 'function') {
         sequence = sequence.then(function() {
@@ -3166,16 +3161,6 @@ function handleMessage(msg) {
         });
       }
 
-      if (!window._directSmartHubLaunch) {
-        sequence = sequence.then(function() {
-          return runClosingStep('Local audio restoration', t('Restoring local audio engine...'), function() {
-            return typeof setNavigationSoundEnabled === 'function'
-              ? setNavigationSoundEnabled(navigationSoundPreferenceEnabled)
-              : Promise.resolve();
-          }, 10000);
-        });
-      }
-
       if (shouldQuitHostAppDuringTransition) {
         sequence = sequence.then(function() {
           $('#loadingSpinnerMessage').text(
@@ -3184,9 +3169,8 @@ function handleMessage(msg) {
             appName: activeStreamAppName
           });
 
-          // Dispatch /cancel without holding the closing transition open. Skip
-          // quitApp()'s automatic server-info refresh; recovery performs that refresh
-          // once, after this request has settled and the transition has completed.
+          // Send /cancel while WMP and its authenticated native HTTP client are
+          // still alive. The Apps recovery refresh remains a separate UI operation.
           try {
             hostAppShutdownPromise = withOperationTimeout(
               api.quitApp(null, true),
@@ -3200,13 +3184,43 @@ function handleMessage(msg) {
               });
               return null;
             });
+            return runClosingStep('Host app shutdown request', t('Requesting to close application %1$s...', activeStreamAppName), function() {
+              return hostAppShutdownPromise;
+            }, 15000);
           } catch (error) {
             console.warn('%c[messages.js, handleMessage]', 'color: gray;',
               'Could not send host app shutdown request during stream termination:', error);
             if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'host app shutdown request could not be started', {
               message: error && error.message ? error.message : String(error)
             });
+            hostAppShutdownPromise = Promise.resolve(null);
           }
+        });
+      }
+
+      if (isWmpStream && typeof window.ESPlusPlayerTransport.releaseSession === 'function') {
+        sequence = sequence.then(function() {
+          return runClosingStep('WMP session release', t('Stopping WMP service...'), function() {
+            return window.ESPlusPlayerTransport.releaseSession();
+          }, 60000);
+        }).then(function() {
+          return runClosingStep('WMP service shutdown', t('Stopping WMP service...'), function() {
+            return window.ESPlusPlayerTransport.waitForTermination(5000);
+          }, 6000);
+        }).then(function() {
+          // Native WMP is now gone. All subsequent host refresh and Apps-grid
+          // work belongs to the Web UI and must use its existing WASM transport.
+          if (api) api._useNativeWmpStreamHttp = false;
+        });
+      }
+
+      if (!window._directSmartHubLaunch) {
+        sequence = sequence.then(function() {
+          return runClosingStep('Local audio restoration', t('Restoring local audio engine...'), function() {
+            return typeof setNavigationSoundEnabled === 'function'
+              ? setNavigationSoundEnabled(navigationSoundPreferenceEnabled)
+              : Promise.resolve();
+          }, 10000);
         });
       }
 

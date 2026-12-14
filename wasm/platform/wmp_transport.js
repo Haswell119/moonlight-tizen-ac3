@@ -38,6 +38,9 @@
   var serviceStatusWasActive = false;
   var startSessionPending = false;
   var startSessionAccepted = false;
+  // Tracks whether this process accepted a session that still needs its
+  // deferred-exit release, independently of the input gate closed by stopStream().
+  var sessionAcceptedForRelease = false;
   var serviceExitObservedDuringStart = false;
   var unexpectedServiceExitReported = false;
   var supervisorTerminationObserved = false;
@@ -299,6 +302,7 @@
     serviceStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
+    sessionAcceptedForRelease = false;
     serviceExitObservedDuringStart = false;
     unexpectedServiceExitReported = false;
     nativeTerminationEventSeen = false;
@@ -1149,6 +1153,7 @@
       if (command === 'start_session') {
         startSessionPending = true;
         startSessionAccepted = false;
+        sessionAcceptedForRelease = false;
         serviceExitObservedDuringStart = supervisorTerminationObserved;
       }
       // The service publishes its control port before loading libmlengine.so
@@ -1176,6 +1181,7 @@
           response.payload && response.payload.accepted === true) {
         startSessionPending = false;
         startSessionAccepted = true;
+        sessionAcceptedForRelease = true;
         if (serviceExitObservedDuringStart) {
           reportUnexpectedServiceExit();
         } else {
@@ -1186,6 +1192,7 @@
     }).catch(function(error) {
       if (command === 'start_session') {
         startSessionPending = false;
+        sessionAcceptedForRelease = false;
         if (serviceExitObservedDuringStart || supervisorTerminationObserved) {
           error = makeError('native service exited unexpectedly while starting the stream: ' +
             (supervisorTerminationDetail || 'Tizen process termination notification received'));
@@ -1321,6 +1328,7 @@
     serviceStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
+    sessionAcceptedForRelease = false;
     serviceExitObservedDuringStart = false;
     Object.keys(gamepadSendTimers).forEach(function(index) {
       global.clearTimeout(gamepadSendTimers[index]);
@@ -2139,7 +2147,9 @@
       }
       requestParameters.debugMode = global.DEBUG_MODE === true;
       requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
-      requestParameters.deferExitUntilReleased = !!global._directSmartHubLaunch;
+      // Every WMP stream must remain alive after its worker terminates so the
+      // web client can send /cancel and release the native session explicitly.
+      requestParameters.deferExitUntilReleased = true;
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;
       return request('start_session', requestParameters);
@@ -2151,9 +2161,17 @@
       return request('stop_session');
     },
     releaseSession: function() {
-      // A released session must never accept further control input.
+      // A released session must never accept further control input. Do not
+      // reconnect or launch WMP when startup failed before a session was accepted.
       startSessionAccepted = false;
-      return request('release_session');
+      if (!sessionAcceptedForRelease) return Promise.resolve({
+        status: 'ok',
+        payload: {released: false}
+      });
+      return request('release_session').then(function(response) {
+        if (response && response.status === 'ok') sessionAcceptedForRelease = false;
+        return response;
+      });
     },
     waitForTermination: function(timeoutMs) {
       var timeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;

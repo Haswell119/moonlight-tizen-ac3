@@ -6180,10 +6180,11 @@ function showApps(host, options) {
               isClickPrevented = true;
               // A click on the currently running app offers Resume or Stop instead of
               // immediately reconnecting to the existing stream.
-              if (host.currentGame == app.id) {
-                showRunningAppDialog(host, app.id, app.title, app);
+              var cardStartupContext = { currentGame: host.currentGame };
+              if (cardStartupContext.currentGame == app.id) {
+                showRunningAppDialog(host, app.id, app.title, app, cardStartupContext);
               } else {
-                startGame(host, app.id, app);
+                startGame(host, app.id, app, cardStartupContext);
               }
               // Reset the click flag after 2 second delay
               setTimeout(() => isClickPrevented = false, 2000);
@@ -6609,7 +6610,7 @@ function reconcileVisibleAppGrid(host, freshAppList, keepInteractionLockedOnComp
 window.reconcileVisibleAppGrid = reconcileVisibleAppGrid;
 
 // Offer a direct choice when the selected app is already running on this host.
-function showRunningAppDialog(host, appId, appTitle, appDetails) {
+function showRunningAppDialog(host, appId, appTitle, appDetails, startupContext) {
   if (window._streamTerminationRecoveryInProgress || isDialogOpen) return;
 
   var overlay = document.getElementById('runningAppDialogOverlay');
@@ -6641,7 +6642,7 @@ function showRunningAppDialog(host, appId, appTitle, appDetails) {
 
   $('#resumeRunningApp').off('click').on('click', function() {
     closeDialog(false);
-    startGame(host, appId, appDetails);
+    startGame(host, appId, appDetails, startupContext);
   });
 
   $('#stopRemoteApp').off('click').on('click', function() {
@@ -7831,7 +7832,7 @@ function handleOnScreenOverlays() {
 }
 
 // Start the given appID. If another app is running, offer to quit it. Otherwise, if the given app is already running, just resume it.
-function startGame(host, appID, appDetails) {
+function startGame(host, appID, appDetails, startupContext) {
   // A new launch must not inherit the previous attempt's settings snapshot.
   window._streamStartupSettingsSnapshot = null;
   streamStartupGeneration++;
@@ -7846,7 +7847,9 @@ function startGame(host, appID, appDetails) {
   }
   // Keep the Apps-grid running-state snapshot stable while the transition begins.
   // Background polling is stopped as the stream UI takes ownership.
-  var startupCurrentGame = host.currentGame;
+  var startupCurrentGame = startupContext && Object.prototype.hasOwnProperty.call(startupContext, 'currentGame')
+    ? startupContext.currentGame
+    : host.currentGame;
   var useCachedAppStartup = false;
   var currentGameForStartup = function() {
     return useCachedAppStartup ? startupCurrentGame : host.currentGame;
@@ -8019,7 +8022,7 @@ function startGame(host, appID, appDetails) {
                 Navigation.change(Views.Apps);
               }, 1500);
               // Please, don't infinite loop with recursion
-              setTimeout(() => startGame(host, appID, appDetails), 3000);
+              setTimeout(() => startGame(host, appID, appDetails, startupContext), 3000);
             }, currentApp);
             fadeOutUiElement(quitAppOverlay);
             closeUiDialog(quitAppDialog);

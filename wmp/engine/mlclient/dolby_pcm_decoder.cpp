@@ -40,7 +40,7 @@ public:
                       int outputSampleRate, bool prepareUpmix) {
     Cleanup();
     if (!config || channels != config->channelCount ||
-        (channels != 2 && channels != 6 && channels != 8) ||
+        (channels != 1 && channels != 2 && channels != 6 && channels != 8) ||
         outputSampleRate < 8000 || outputSampleRate > 192000 ||
         config->streams <= 0 || config->coupledStreams < 0 ||
         config->coupledStreams > config->streams ||
@@ -50,7 +50,7 @@ public:
     m_Context = avcodec_alloc_context3(decoder);
     m_Frame = av_frame_alloc();
     if (!m_Context || !m_Frame) { Cleanup(); return false; }
-    const int extraSize = channels == 2 ? 19 : 21 + channels;
+    const int extraSize = channels <= 2 ? 19 : 21 + channels;
     m_Context->extradata = static_cast<uint8_t*>(
       av_mallocz(static_cast<size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
     if (!m_Context->extradata) { Cleanup(); return false; }
@@ -61,7 +61,7 @@ public:
     head[10] = head[11] = 0;
     head[12] = 0x80; head[13] = 0xBB; head[14] = head[15] = 0;
     head[16] = head[17] = 0;
-    head[18] = channels == 2 ? 0 : 255;
+    head[18] = channels <= 2 ? 0 : 255;
     if (channels > 2) {
       head[19] = static_cast<uint8_t>(config->streams);
       head[20] = static_cast<uint8_t>(config->coupledStreams);
@@ -71,10 +71,12 @@ public:
     m_Context->sample_rate = 48000;
     m_Channels = channels;
     m_OutputSampleRate = outputSampleRate;
-    m_OutputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
-      (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1);
-    m_OpusInputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
-      (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
+    m_OutputLayout = channels == 1 ? AV_CH_LAYOUT_MONO :
+      (channels == 2 ? AV_CH_LAYOUT_STEREO :
+       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1));
+    m_OpusInputLayout = channels == 1 ? AV_CH_LAYOUT_MONO :
+      (channels == 2 ? AV_CH_LAYOUT_STEREO :
+       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK));
     if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
     m_IsOpus = true;
     if (prepareUpmix) PrepareUpmix();
@@ -87,7 +89,7 @@ public:
 
   bool Initialize(bool eac3, int channels, int outputSampleRate, bool prepareUpmix) {
     Cleanup();
-    if ((channels != 2 && channels != 6 && channels != 8) ||
+    if ((channels != 1 && channels != 2 && channels != 6 && channels != 8) ||
         outputSampleRate < 8000 || outputSampleRate > 192000) return false;
     const AVCodec* decoder = avcodec_find_decoder(eac3 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3);
     if (!decoder) return false;
@@ -98,8 +100,9 @@ public:
     m_Context->sample_rate = 48000;
     m_Channels = channels;
     m_OutputSampleRate = outputSampleRate;
-    m_OutputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
-      (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1);
+    m_OutputLayout = channels == 1 ? AV_CH_LAYOUT_MONO :
+      (channels == 2 ? AV_CH_LAYOUT_STEREO :
+       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1));
     if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
     if (prepareUpmix) PrepareUpmix();
     return true;

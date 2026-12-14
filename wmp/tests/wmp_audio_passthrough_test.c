@@ -122,7 +122,8 @@ int dolby_pcm_decoder_init_pulseaudio(int eac3, int channels, int sample_rate)
 int dolby_pcm_decoder_init_pulseaudio_opus(
     const void *configuration, int channels, int sample_rate)
 {
-    assert(sample_rate == 48000);
+    assert(configuration != NULL);
+    assert(sample_rate == ((const OPUS_MULTISTREAM_CONFIGURATION *)configuration)->sampleRate);
     return dolby_pcm_decoder_init_opus(configuration, channels);
 }
 int pulseaudio_backend_open(int sample_rate, int channels,
@@ -429,6 +430,33 @@ static void test_pulseaudio_native_pcm_route(int dd_enabled, int host_codec,
     assert(g_pulseaudio_write_calls == 1);
     assert(g_submit_count == 0);
 
+    callbacks.cleanup();
+    assert(g_pulseaudio_close_calls == 1);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+}
+
+
+static void test_pulseaudio_preserves_mono_and_opus_sample_rate(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    audio_test_layout_t mono_layout = { 1, AUDIO_CONFIGURATION_STEREO };
+    unsigned char frame[] = { 0x11, 0x22, 0x33, 0x44 };
+
+    reset_capture();
+    make_opus_config(&opus, 1);
+    opus.sampleRate = 44100;
+    g_ac3 = 0;
+    g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(mono_layout.audio_configuration, &opus, NULL, 0) == 0);
+    assert(g_pulseaudio_open_calls == 1);
+    assert(g_pulseaudio_channels == 1);
+    assert(g_pulseaudio_sample_rate == 44100);
+    submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
+    assert(g_pulseaudio_write_calls == 1);
+    assert(g_submit_count == 0);
     callbacks.cleanup();
     assert(g_pulseaudio_close_calls == 1);
     AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
@@ -986,6 +1014,7 @@ int main(void)
             test_opus_to_eac3_when_dd_is_requested(layout);
     }
     test_opus_to_eac3_unsupported_layout_rejects_audio();
+    test_pulseaudio_preserves_mono_and_opus_sample_rate();
     test_pulseaudio_initialization_failure_aborts();
     puts("WMP audio passthrough tests passed (stereo, 5.1, 7.1).");
     return 0;

@@ -36,6 +36,7 @@ typedef struct pcm_node {
 
 /* Tizen audio_channel_e uses the channel count as its enum value. */
 enum {
+    TIZEN_AUDIO_CHANNEL_MONO = 1,
     TIZEN_AUDIO_CHANNEL_STEREO = 2,
     TIZEN_AUDIO_CHANNEL_MULTI_6 = 6,
     TIZEN_AUDIO_CHANNEL_MULTI_8 = 8,
@@ -186,11 +187,14 @@ static void *writer_thread(void *unused)
             else
                 s_queued_duration_ns = 0;
         } else {
+            int closing = s_stopping;
             s_failed = 1;
             s_stopping = 1;
             free_queue_locked();
-            callback = s_error_cb;
-            callback_userdata = s_error_userdata;
+            if (!closing) {
+                callback = s_error_cb;
+                callback_userdata = s_error_userdata;
+            }
             pthread_cond_broadcast(&s_cond);
         }
         pthread_mutex_unlock(&s_lock);
@@ -210,6 +214,7 @@ static void *writer_thread(void *unused)
 static int channel_enum_for_count(int channels)
 {
     switch (channels) {
+    case 1: return TIZEN_AUDIO_CHANNEL_MONO;
     case 2: return TIZEN_AUDIO_CHANNEL_STEREO;
     case 6: return TIZEN_AUDIO_CHANNEL_MULTI_6;
     case 8: return TIZEN_AUDIO_CHANNEL_MULTI_8;
@@ -226,8 +231,8 @@ static void reorder_pcm(int16_t *destination, const int16_t *source,
     int sample;
     int channel;
 
-    if (channels == 2) {
-        memcpy(destination, source, (size_t)samples * 2u * sizeof(int16_t));
+    if (channels <= 2) {
+        memcpy(destination, source, (size_t)samples * (size_t)channels * sizeof(int16_t));
         return;
     }
     for (sample = 0; sample < samples; ++sample) {

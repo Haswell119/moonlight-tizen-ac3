@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef void *audio_out_h;
 typedef int (*audio_out_create_new_fn)(unsigned int, int, int, audio_out_h *);
@@ -53,6 +54,8 @@ static pthread_cond_t s_cond = PTHREAD_COND_INITIALIZER;
 static pthread_t s_worker;
 static int s_worker_started;
 static int s_prepared;
+static int s_startup_complete;
+static int s_startup_result;
 static int s_stopping;
 static int s_failed;
 static int s_sample_rate;
@@ -138,32 +141,104 @@ static void free_queue_locked(void)
     s_queued_duration_ns = 0;
 }
 
-static int write_all(const pcm_node_t *node)
+static int write_all(audio_out_h output, const pcm_node_t *node)
 {
     size_t offset = 0;
+    int no_progress_attempts = 0;
     const size_t frame_bytes = (size_t)s_channels * sizeof(int16_t);
+    const struct timespec retry_delay = { 0, 1000000L };
 
     while (offset < node->size) {
         const size_t remaining = node->size - offset;
         int written;
         if (remaining > UINT_MAX)
             return -1;
-        written = s_api.write(s_output, node->data + offset,
+        written = s_api.write(output, node->data + offset,
                               (unsigned int)remaining);
-        if (written <= 0 || (size_t)written > remaining ||
+        if (written < 0)
+            return written;
+        if (written == 0) {
+            if (++no_progress_attempts > 100)
+                return -1;
+            (void)nanosleep(&retry_delay, NULL);
+            continue;
+        }
+        no_progress_attempts = 0;
+        if ((size_t)written > remaining ||
             ((size_t)written % frame_bytes) != 0)
-            return written < 0 ? written : -1;
+            return -1;
         offset += (size_t)written;
     }
     return 0;
 }
 
+static void publish_startup_result(int result)
+{
+    pthread_mutex_lock(&s_lock);
+    s_startup_result = result;
+    s_startup_complete = 1;
+    pthread_cond_broadcast(&s_cond);
+    pthread_mutex_unlock(&s_lock);
+}
+
 static void *writer_thread(void *unused)
 {
+    audio_out_h output = NULL;
+    int prepared = 0;
+    int buffer_size = 0;
+    int result;
+
     (void)unused;
+
+    /* All native output-handle operations run on this one thread. The Tizen
+     * synchronous playback API can block, so create/prepare/write/unprepare/
+     * destroy are deliberately kept together here. */
+    result = s_api.create_new((unsigned int)s_sample_rate,
+                              s_channels == 1 ? TIZEN_AUDIO_CHANNEL_MONO :
+                              (s_channels == 2 ? TIZEN_AUDIO_CHANNEL_STEREO :
+                               (s_channels == 6 ? TIZEN_AUDIO_CHANNEL_MULTI_6 :
+                                                  TIZEN_AUDIO_CHANNEL_MULTI_8)),
+                              TIZEN_AUDIO_SAMPLE_TYPE_S16_LE, &output);
+    if (result != 0 || output == NULL) {
+        log_error("audio_out_create_new", result);
+        if (output != NULL)
+            (void)s_api.destroy(output);
+        publish_startup_result(result != 0 ? result : -1);
+        return NULL;
+    }
+
+    result = s_api.get_buffer_size(output, &buffer_size);
+    if (result != 0 || buffer_size <= 0) {
+        log_error("audio_out_get_buffer_size", result);
+        (void)s_api.destroy(output);
+        publish_startup_result(result != 0 ? result : -1);
+        return NULL;
+    }
+
+    result = s_api.prepare(output);
+    if (result != 0) {
+        log_error("audio_out_prepare", result);
+        (void)s_api.destroy(output);
+        publish_startup_result(result);
+        return NULL;
+    }
+    prepared = 1;
+
+    pthread_mutex_lock(&s_lock);
+    s_output = output;
+    s_prepared = prepared;
+    s_buffer_size = buffer_size;
+    s_startup_result = 0;
+    s_startup_complete = 1;
+    pthread_cond_broadcast(&s_cond);
+    pthread_mutex_unlock(&s_lock);
+
+    fprintf(stderr,
+            "[pulseaudio] output prepared: %d Hz, %d channels, S16LE, buffer=%d bytes\n",
+            s_sample_rate, s_channels, buffer_size);
+
     for (;;) {
         pcm_node_t *node;
-        int result;
         pulseaudio_backend_error_cb callback = NULL;
         void *callback_userdata = NULL;
 
@@ -180,7 +255,7 @@ static void *writer_thread(void *unused)
             s_tail = NULL;
         pthread_mutex_unlock(&s_lock);
 
-        result = write_all(node);
+        result = write_all(output, node);
         pthread_mutex_lock(&s_lock);
         if (result == 0) {
             if (s_queued_duration_ns >= node->duration_ns)
@@ -209,6 +284,21 @@ static void *writer_thread(void *unused)
             break;
         }
     }
+
+    if (prepared) {
+        result = s_api.unprepare(output);
+        if (result != 0)
+            log_error("audio_out_unprepare", result);
+    }
+    result = s_api.destroy(output);
+    if (result != 0)
+        log_error("audio_out_destroy", result);
+
+    pthread_mutex_lock(&s_lock);
+    s_output = NULL;
+    s_prepared = 0;
+    pthread_cond_broadcast(&s_cond);
+    pthread_mutex_unlock(&s_lock);
     return NULL;
 }
 
@@ -226,6 +316,8 @@ static int channel_enum_for_count(int channels)
 static void reorder_pcm(int16_t *destination, const int16_t *source,
                         int samples, int channels)
 {
+    /* FFmpeg 5.1: FL FR FC LFE SL SR -> ALSA: FL FR RL RR FC LFE.
+     * FFmpeg 7.1: FL FR FC LFE BL BR SL SR -> ALSA: FL FR RL RR FC LFE SL SR. */
     static const unsigned char map_6[6] = { 0, 1, 4, 5, 2, 3 };
     static const unsigned char map_8[8] = { 0, 1, 4, 5, 2, 3, 6, 7 };
     const unsigned char *map = channels == 6 ? map_6 : map_8;
@@ -233,7 +325,8 @@ static void reorder_pcm(int16_t *destination, const int16_t *source,
     int channel;
 
     if (channels <= 2) {
-        memcpy(destination, source, (size_t)samples * (size_t)channels * sizeof(int16_t));
+        memcpy(destination, source,
+               (size_t)samples * (size_t)channels * sizeof(int16_t));
         return;
     }
     for (sample = 0; sample < samples; ++sample) {
@@ -247,12 +340,11 @@ static void reorder_pcm(int16_t *destination, const int16_t *source,
 int pulseaudio_backend_open(int sample_rate, int channels,
                             pulseaudio_backend_error_cb error_cb, void *userdata)
 {
-    int channel_enum;
     int result;
 
     pulseaudio_backend_close();
-    channel_enum = channel_enum_for_count(channels);
-    if (sample_rate < 8000 || sample_rate > 192000 || channel_enum < 0) {
+    if (sample_rate < 8000 || sample_rate > 192000 ||
+        channel_enum_for_count(channels) < 0) {
         fprintf(stderr, "[pulseaudio] unsupported PCM format: %d Hz, %d channels\n",
                 sample_rate, channels);
         return -1;
@@ -262,27 +354,17 @@ int pulseaudio_backend_open(int sample_rate, int channels,
         return -1;
     }
 
-    result = s_api.create_new((unsigned int)sample_rate, channel_enum,
-                              TIZEN_AUDIO_SAMPLE_TYPE_S16_LE, &s_output);
-    if (result != 0 || s_output == NULL) {
-        log_error("audio_out_create_new", result);
-        pulseaudio_backend_close();
-        return -1;
-    }
-    result = s_api.get_buffer_size(s_output, &s_buffer_size);
-    if (result != 0 || s_buffer_size <= 0) {
-        log_error("audio_out_get_buffer_size", result);
-        pulseaudio_backend_close();
-        return -1;
-    }
-
+    pthread_mutex_lock(&s_lock);
     s_sample_rate = sample_rate;
     s_channels = channels;
     s_error_cb = error_cb;
     s_error_userdata = userdata;
     s_stopping = 0;
     s_failed = 0;
+    s_startup_complete = 0;
+    s_startup_result = -1;
     s_queued_duration_ns = 0;
+    pthread_mutex_unlock(&s_lock);
 
     result = pthread_create(&s_worker, NULL, writer_thread, NULL);
     if (result != 0) {
@@ -290,18 +372,18 @@ int pulseaudio_backend_open(int sample_rate, int channels,
         pulseaudio_backend_close();
         return -1;
     }
-    s_worker_started = 1;
 
-    result = s_api.prepare(s_output);
+    pthread_mutex_lock(&s_lock);
+    s_worker_started = 1;
+    while (!s_startup_complete)
+        pthread_cond_wait(&s_cond, &s_lock);
+    result = s_startup_result;
+    pthread_mutex_unlock(&s_lock);
+
     if (result != 0) {
-        log_error("audio_out_prepare", result);
         pulseaudio_backend_close();
         return -1;
     }
-    s_prepared = 1;
-    fprintf(stderr,
-            "[pulseaudio] output prepared: %d Hz, %d channels, S16LE, buffer=%d bytes\n",
-            s_sample_rate, s_channels, s_buffer_size);
     return 0;
 }
 
@@ -338,7 +420,8 @@ int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
     node->duration_ns = duration_ns;
 
     pthread_mutex_lock(&s_lock);
-    if (s_stopping || s_failed || !s_worker_started ||
+    if (s_stopping || s_failed || !s_worker_started || !s_startup_complete ||
+        s_startup_result != 0 ||
         duration_ns > PULSE_QUEUE_MAX_DURATION_NS - s_queued_duration_ns) {
         pthread_mutex_unlock(&s_lock);
         free(node->data);
@@ -358,13 +441,9 @@ int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
 
 void pulseaudio_backend_close(void)
 {
-    audio_out_h output;
     void *library;
-    int prepared;
     int worker_started;
     pthread_t worker;
-    audio_out_unprepare_fn unprepare_fn;
-    audio_out_destroy_fn destroy_fn;
 
     pthread_mutex_lock(&s_lock);
     s_stopping = 1;
@@ -373,20 +452,22 @@ void pulseaudio_backend_close(void)
     worker = s_worker;
     pthread_mutex_unlock(&s_lock);
 
-    if (worker_started && !pthread_equal(pthread_self(), worker))
+    if (worker_started && pthread_equal(pthread_self(), worker)) {
+        fprintf(stderr, "[pulseaudio] close requested from output worker; deferring teardown\n");
+        return;
+    }
+    if (worker_started)
         (void)pthread_join(worker, NULL);
 
     pthread_mutex_lock(&s_lock);
     free_queue_locked();
-    output = s_output;
     library = s_api.library;
-    prepared = s_prepared;
-    unprepare_fn = s_api.unprepare;
-    destroy_fn = s_api.destroy;
     memset(&s_api, 0, sizeof(s_api));
     s_output = NULL;
     s_worker_started = 0;
     s_prepared = 0;
+    s_startup_complete = 0;
+    s_startup_result = -1;
     s_stopping = 0;
     s_failed = 0;
     s_sample_rate = 0;
@@ -396,14 +477,6 @@ void pulseaudio_backend_close(void)
     s_error_userdata = NULL;
     pthread_mutex_unlock(&s_lock);
 
-    if (output != NULL && prepared && unprepare_fn != NULL) {
-        int rc = unprepare_fn(output);
-        if (rc != 0) log_error("audio_out_unprepare", rc);
-    }
-    if (output != NULL && destroy_fn != NULL) {
-        int rc = destroy_fn(output);
-        if (rc != 0) log_error("audio_out_destroy", rc);
-    }
     if (library != NULL)
         (void)dlclose(library);
 }

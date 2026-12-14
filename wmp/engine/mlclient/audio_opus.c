@@ -1057,7 +1057,6 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     s_dolby = 0;
     s_opus_head_size = 0;
     opus_fallback_decoder_destroy();
-    dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
@@ -1155,7 +1154,6 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     MLT_DIAG("audio renderer init ENTER audio_config=0x%x", audioConfig);
     s_opus_head_size = 0;
     opus_fallback_decoder_destroy();
-    dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
@@ -1364,7 +1362,6 @@ static void ar_cleanup(void)
     s_dolby = 0;
     s_opus_head_size = 0;
     opus_fallback_decoder_destroy();
-    dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;

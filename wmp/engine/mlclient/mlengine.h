@@ -185,7 +185,7 @@ int ml_engine_set_surround_upmix_enabled(int enabled, uint64_t request_id);
 /* Requested quality: 0=normal, 1=HQ. Host-reported quality: 0=normal, 1=HQ, -1=unknown. */
 int ml_engine_get_requested_audio_quality(void);
 int ml_engine_get_host_reported_audio_quality(void);
-/* Atomically take the mean libopus decode execution time (microseconds) since the previous stats snapshot; 0 outside the ESPlus libopus fallback. */
+/* Atomically take the mean software OPUS fallback decode execution time (microseconds) since the previous stats snapshot; 0 outside the ESPlus OPUS fallback. */
 uint32_t ml_engine_take_opus_software_decode_average_us(void);
 /* Returns the Common C negotiated media-encryption bitmask, or -1 while unknown. */
 int ml_engine_get_encryption_status(void);

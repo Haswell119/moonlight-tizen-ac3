@@ -34,13 +34,14 @@ typedef struct pcm_node {
     uint64_t duration_ns;
 } pcm_node_t;
 
-/* Tizen audio_channel_e uses the channel count as its enum value. */
+/* Values match the public Tizen audio_io.h enum ABI used by the target
+ * libcapi-media-audio-io.so.0 (channel family 0x80+, sample family 0x70+). */
 enum {
-    TIZEN_AUDIO_CHANNEL_MONO = 1,
-    TIZEN_AUDIO_CHANNEL_STEREO = 2,
-    TIZEN_AUDIO_CHANNEL_MULTI_6 = 6,
-    TIZEN_AUDIO_CHANNEL_MULTI_8 = 8,
-    TIZEN_AUDIO_SAMPLE_TYPE_S16_LE = 1
+    TIZEN_AUDIO_CHANNEL_MONO = 0x80,
+    TIZEN_AUDIO_CHANNEL_STEREO = 0x81,
+    TIZEN_AUDIO_CHANNEL_MULTI_6 = 0x85,
+    TIZEN_AUDIO_CHANNEL_MULTI_8 = 0x87,
+    TIZEN_AUDIO_SAMPLE_TYPE_S16_LE = 0x71
 };
 
 #define PULSE_QUEUE_MAX_DURATION_NS 500000000ull

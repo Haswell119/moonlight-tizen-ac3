@@ -817,7 +817,7 @@ int AudEsplus_GetSurroundUpmixStatus(void)
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     requested_channels = s_requested_channel_count;
     audio_accepting = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing;
-    route_available = audio_accepting && (s_dolby_software_active || s_opus_ffmpeg_active ||
+    route_available = audio_accepting && (s_pulseaudio_active || s_dolby_software_active || s_opus_ffmpeg_active ||
         (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
     failure_code = audio_surround_upmix_failure_code();
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
@@ -853,7 +853,7 @@ static void audio_surround_upmix_complete(uint64_t request_id, int success)
         __atomic_store_n(&s_surround_upmix_enabled, enabled, __ATOMIC_RELEASE);
     } else {
         int previous = __atomic_load_n(&s_surround_upmix_previous_enabled, __ATOMIC_ACQUIRE);
-        if (s_dolby_software_active || s_opus_ffmpeg_active) dolby_pcm_decoder_set_upmix_enabled(previous);
+        if (s_pulseaudio_active || s_dolby_software_active || s_opus_ffmpeg_active) dolby_pcm_decoder_set_upmix_enabled(previous);
         if (s_opus_eac3_transcoding) opus_eac3_transcoder_set_upmix_enabled(previous);
     }
     ml_engine_notify_surround_upmix_applied(request_id, enabled, success);
@@ -869,7 +869,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     route_available = s_audio_accepting && !s_audio_rebuilding && !s_audio_closing &&
         s_requested_channel_count > 2 && audio_surround_upmix_failure_code() == 0 &&
-        (s_dolby_software_active || s_opus_ffmpeg_active || (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
+        (s_pulseaudio_active || s_dolby_software_active || s_opus_ffmpeg_active || (s_opus_eac3_transcoding && !__atomic_load_n(&s_opus_eac3_failed, __ATOMIC_ACQUIRE)));
     if (!route_available ||
         !__atomic_compare_exchange_n(&s_surround_upmix_request_id, &expected,
             UINT64_MAX, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -881,7 +881,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     __atomic_store_n(&s_surround_upmix_previous_enabled, previous, __ATOMIC_RELEASE);
     __atomic_store_n(&s_surround_upmix_requested, enabled != 0, __ATOMIC_RELEASE);
 
-    if ((s_dolby_software_active || s_opus_ffmpeg_active) &&
+    if ((s_pulseaudio_active || s_dolby_software_active || s_opus_ffmpeg_active) &&
         dolby_pcm_decoder_set_upmix_enabled(enabled != 0) != 0) {
         __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
@@ -889,7 +889,7 @@ int AudEsplus_SetSurroundUpmixEnabled(int enabled, uint64_t request_id)
     }
     if (s_opus_eac3_transcoding &&
         opus_eac3_transcoder_set_upmix_enabled(enabled != 0) != 0) {
-        if (s_dolby_software_active || s_opus_ffmpeg_active) dolby_pcm_decoder_set_upmix_enabled(previous);
+        if (s_pulseaudio_active || s_dolby_software_active || s_opus_ffmpeg_active) dolby_pcm_decoder_set_upmix_enabled(previous);
         __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
         return 0;
@@ -1497,11 +1497,13 @@ static void ar_decodePlay(char *data, int len)
             __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE),
             &pcm, &samples);
         if (decode_result != 0) {
+            audio_surround_upmix_complete(upmix_request_id, 0);
             __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
             ALOG("FFmpeg native PCM decode failed; terminating stream without fallback\n");
             LiReportVideoRendererError();
             goto producer_done;
         }
+        audio_surround_upmix_complete(upmix_request_id, 1);
         if (samples > 0 && pcm != NULL &&
             pulseaudio_backend_write(pcm, samples) != 0) {
             __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);

@@ -38,6 +38,9 @@ void LiReportVideoRendererError(void) { ++g_video_renderer_error_count; }
 static int g_fallback_ready, g_fallback_blocked;
 static int g_pulseaudio_open_calls, g_pulseaudio_write_calls, g_pulseaudio_close_calls;
 static int g_pulseaudio_open_result, g_pulseaudio_sample_rate, g_pulseaudio_channels;
+static int g_pulseaudio_write_result;
+static pulseaudio_backend_error_cb g_pulseaudio_error_callback;
+static void *g_pulseaudio_error_userdata;
 
 static int g_transcoder_init_result, g_transcoder_init_calls, g_transcoder_init_channels;
 static int g_transcoder_cleanup_calls;
@@ -129,7 +132,8 @@ int dolby_pcm_decoder_init_pulseaudio_opus(
 int pulseaudio_backend_open(int sample_rate, int channels,
                             pulseaudio_backend_error_cb error_cb, void *userdata)
 {
-    (void)error_cb; (void)userdata;
+    g_pulseaudio_error_callback = error_cb;
+    g_pulseaudio_error_userdata = userdata;
     ++g_pulseaudio_open_calls;
     g_pulseaudio_sample_rate = sample_rate;
     g_pulseaudio_channels = channels;
@@ -139,7 +143,7 @@ int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
 {
     assert(pcm != NULL && samples_per_channel > 0);
     ++g_pulseaudio_write_calls;
-    return 0;
+    return g_pulseaudio_write_result;
 }
 void pulseaudio_backend_close(void) { ++g_pulseaudio_close_calls; }
 int dolby_pcm_decoder_process(const uint8_t *data, int size, int collect_stats,
@@ -275,6 +279,9 @@ static void reset_capture(void)
     g_pulseaudio_write_calls = 0;
     g_pulseaudio_close_calls = 0;
     g_pulseaudio_open_result = 0;
+    g_pulseaudio_write_result = 0;
+    g_pulseaudio_error_callback = NULL;
+    g_pulseaudio_error_userdata = NULL;
     g_pulseaudio_sample_rate = 0;
     g_pulseaudio_channels = 0;
     g_dolby_decoder_init_calls = 0;
@@ -457,6 +464,52 @@ static void test_pulseaudio_preserves_mono_and_opus_sample_rate(void)
     submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
     assert(g_pulseaudio_write_calls == 1);
     assert(g_submit_count == 0);
+    callbacks.cleanup();
+    assert(g_pulseaudio_close_calls == 1);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+}
+
+
+static void test_pulseaudio_write_failure_aborts(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    const audio_test_layout_t *layout = &g_audio_layouts[0];
+    unsigned char frame[] = { 0x11, 0x22, 0x33, 0x44 };
+
+    reset_capture();
+    make_opus_config(&opus, layout->channels);
+    g_ac3 = 0;
+    g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    g_pulseaudio_write_result = -1;
+    submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
+    assert(g_pulseaudio_write_calls == 1);
+    assert(g_video_renderer_error_count == 1);
+    assert(g_submit_count == 0);
+    callbacks.cleanup();
+    assert(g_pulseaudio_close_calls == 1);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+}
+
+static void test_pulseaudio_async_error_aborts(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    const audio_test_layout_t *layout = &g_audio_layouts[0];
+
+    reset_capture();
+    make_opus_config(&opus, layout->channels);
+    g_ac3 = 0;
+    g_eac3 = 0;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+    assert(g_pulseaudio_error_callback != NULL);
+    g_pulseaudio_error_callback(-5, g_pulseaudio_error_userdata);
+    assert(g_video_renderer_error_count == 1);
     callbacks.cleanup();
     assert(g_pulseaudio_close_calls == 1);
     AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
@@ -1015,6 +1068,8 @@ int main(void)
     }
     test_opus_to_eac3_unsupported_layout_rejects_audio();
     test_pulseaudio_preserves_mono_and_opus_sample_rate();
+    test_pulseaudio_write_failure_aborts();
+    test_pulseaudio_async_error_aborts();
     test_pulseaudio_initialization_failure_aborts();
     puts("WMP audio passthrough tests passed (stereo, 5.1, 7.1).");
     return 0;

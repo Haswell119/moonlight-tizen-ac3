@@ -7847,8 +7847,9 @@ function startGame(host, appID, appDetails) {
   // Keep the Apps-grid running-state snapshot stable while the transition begins.
   // Background polling is stopped as the stream UI takes ownership.
   var startupCurrentGame = host.currentGame;
+  var useCachedAppStartup = false;
   var currentGameForStartup = function() {
-    return appDetails ? startupCurrentGame : host.currentGame;
+    return useCachedAppStartup ? startupCurrentGame : host.currentGame;
   };
   // Cover the complete normal startup lifecycle, including the visible transition before isInGame becomes true.
   if (!_directSmartHubLaunch) normalStreamStartupInProgress = true;
@@ -7910,8 +7911,9 @@ function startGame(host, appID, appDetails) {
     if (!settings) throw new Error('Saved streaming settings are unavailable.');
     streamSettings = settings;
     window._streamStartupSettingsSnapshot = streamSettings;
+    useCachedAppStartup = !!appDetails && streamSettings.streamingEngine === 'ESPLUSPLAYER';
 
-    if (!_directSmartHubLaunch && !appDetails && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+    if (!_directSmartHubLaunch && !useCachedAppStartup && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
       $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
       var transport = window.ESPlusPlayerTransport;
       if (!transport || typeof transport.prepare !== 'function') {
@@ -7942,7 +7944,7 @@ function startGame(host, appID, appDetails) {
   // App-card launches use the host state already maintained by background polling.
   // Other entry points retain their existing explicit refresh behavior.
   startupPreparation.then(function() {
-    if (!isStreamStartupCurrent(startupGeneration) || appDetails) return Promise.resolve();
+    if (!isStreamStartupCurrent(startupGeneration) || useCachedAppStartup) return Promise.resolve();
     return withOperationTimeout(
       Promise.resolve().then(function() { return host.refreshServerInfo(); }),
       STREAM_OPERATION_TIMEOUTS.hostRefresh,
@@ -7953,7 +7955,7 @@ function startGame(host, appID, appDetails) {
     if (_directSmartHubLaunch) host.online = true;
     // Smart Hub shortcuts are trusted launch requests: do not enumerate the host's
     // app list or perform an app lookup. Supply the title from the tile payload.
-    var requestedAppLookup = appDetails
+    var requestedAppLookup = useCachedAppStartup
       ? Promise.resolve(appDetails)
       : (_directSmartHubLaunch
         ? Promise.resolve({ id: appID, title: _directSmartHubLaunch.appName || String(appID) })
@@ -7970,10 +7972,13 @@ function startGame(host, appID, appDetails) {
         return;
       }
       if (!_directSmartHubLaunch && currentGameForStartup() != 0 && currentGameForStartup() != appID) {
-        var cachedCurrentApp = Array.isArray(host._memCachedApplist)
+        var cachedCurrentApp = useCachedAppStartup && Array.isArray(host._memCachedApplist)
           ? host._memCachedApplist.find(function(app) { return Number(app.id) === Number(currentGameForStartup()); })
           : null;
-        Promise.resolve(cachedCurrentApp || { title: String(currentGameForStartup()) }).then(function(currentApp) {
+        var currentAppLookup = useCachedAppStartup
+          ? Promise.resolve(cachedCurrentApp || { title: String(currentGameForStartup()) })
+          : withOperationTimeout(host.getAppById(currentGameForStartup()), STREAM_OPERATION_TIMEOUTS.appLookup, 'Currently running application lookup');
+        currentAppLookup.then(function(currentApp) {
           if (!isStreamStartupCurrent(startupGeneration)) return;
           // Find the existing overlay and dialog elements
           var quitAppOverlay = document.querySelector('#quitAppDialogOverlay');
@@ -8200,7 +8205,7 @@ function startGame(host, appID, appDetails) {
 
       // For an app selected from the Apps grid, defer all native WMP work until
       // showStreamMode() has completed and the transition is actually visible.
-      if (!_directSmartHubLaunch && appDetails && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+      if (!_directSmartHubLaunch && useCachedAppStartup && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
         $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
         var nativeTransport = window.ESPlusPlayerTransport;
         try {

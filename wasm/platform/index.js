@@ -8020,7 +8020,7 @@ function startGame(host, appID, appDetails) {
               }, 1500);
               // Please, don't infinite loop with recursion
               setTimeout(() => startGame(host, appID, appDetails), 3000);
-            }, cachedCurrentApp);
+            }, currentApp);
             fadeOutUiElement(quitAppOverlay);
             closeUiDialog(quitAppDialog);
             isDialogOpen = false;

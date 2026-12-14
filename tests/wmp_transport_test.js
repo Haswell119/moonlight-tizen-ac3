@@ -1469,14 +1469,26 @@ vm.runInNewContext(source, transportContext);
     hostProtocol.includes('_activeSessionId != sessionId'),
     'session termination, degraded/recovered synchronization notifications and transition acknowledgements must remain session-correlated');
 
+  const nativeHttpStart = utilsJs.indexOf('_openUrlWithTimeout: function(');
+  const nativeHttpEnd = utilsJs.indexOf('// Refreshes the server info', nativeHttpStart);
+  const nativeHttpMethod = utilsJs.slice(nativeHttpStart, nativeHttpEnd);
+  const nativeSelectionIndex = nativeHttpMethod.indexOf('var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true');
+  const fetchCallbackIndex = nativeHttpMethod.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {');
+  assert.ok(nativeSelectionIndex >= 0 && fetchCallbackIndex > nativeSelectionIndex &&
+    nativeHttpMethod.slice(fetchCallbackIndex).includes('if (useNativeWmpHttp) {') &&
+    !nativeHttpMethod.slice(fetchCallbackIndex).includes('this._useNativeWmpStreamHttp'),
+    'native WMP transport selection must capture the NvHTTP instance flag before entering the unbound fetch callback');
+
   const resumeStart = utilsJs.indexOf('resumeApp: function(');
   const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);
   const quitEnd = utilsJs.indexOf('updateExternalAddressIP4: function(', resumeEnd);
   const resumeAndQuit = utilsJs.slice(resumeStart, quitEnd);
   assert.ok(resumeAndQuit.includes('this._useNativeWmpStreamHttp === true') &&
-    resumeAndQuit.includes('return this._openUrlWithTimeout(resumeUrl, this.ppkstr)') &&
-    resumeAndQuit.includes('return this._openUrlWithTimeout(cancelUrl, this.ppkstr, onRequestDispatched)'),
-    'normal ESPlusPlayer resume and cancel requests must use native WMP HTTP during the stream lifecycle');
+    resumeAndQuit.includes('return useNativeWmpHttp') &&
+    resumeAndQuit.includes('this._openUrlWithTimeout(resumeUrl, this.ppkstr)') &&
+    resumeAndQuit.includes('if (useNativeWmpHttp)') &&
+    resumeAndQuit.includes('this._openUrlWithTimeout(cancelUrl, this.ppkstr, onRequestDispatched)'),
+    'normal ESPlusPlayer resume and cancel requests must select the native WMP HTTP path during the stream lifecycle');
 
   assert.ok(wmpTransport.includes('requestParameters.deferExitUntilReleased = true;') &&
     wmpTransport.includes('if (!sessionAcceptedForRelease) return Promise.resolve({'),

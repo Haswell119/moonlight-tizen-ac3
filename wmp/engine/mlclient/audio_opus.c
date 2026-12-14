@@ -1432,15 +1432,26 @@ static void ar_decodePlay(char *data, int len)
     if (s_dolby_software_active || s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) {
         const int16_t *pcm = NULL;
         int samples = 0;
-        if (dolby_pcm_decoder_process((const uint8_t *)data, len,
-                __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE), &pcm, &samples) != 0) {
+        int measure_opus_fallback = s_opus_fallback_ffmpeg_active &&
+            __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE);
+        uint64_t decode_start_ns = measure_opus_fallback ? opus_monotonic_ns() : 0;
+        int decode_result = dolby_pcm_decoder_process((const uint8_t *)data, len,
+            __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE), &pcm, &samples);
+        uint64_t decode_end_ns = measure_opus_fallback ? opus_monotonic_ns() : 0;
+        if (decode_result != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
-            ALOG("%s packet decode failed\n", (s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
+            ALOG("%s packet decode failed\\n", (s_opus_ffmpeg_active || s_opus_fallback_ffmpeg_active) ? "FFmpeg Opus-to-PCM" : "FFmpeg Dolby-to-PCM");
             LiReportVideoRendererError();
             goto producer_done;
         }
         audio_surround_upmix_complete(upmix_request_id, 1);
         if (samples <= 0 || pcm == NULL) goto producer_done;
+        if (decode_start_ns != 0 && decode_end_ns >= decode_start_ns) {
+            uint64_t elapsed_us = (decode_end_ns - decode_start_ns + 500ull) / 1000ull;
+            if (elapsed_us > UINT32_MAX) elapsed_us = UINT32_MAX;
+            __atomic_fetch_add(&esplus_stats.opus_decode_window,
+                               (elapsed_us << 32) | 1ull, __ATOMIC_RELAXED);
+        }
         memset(&packet, 0, sizeof(packet));
         packet.type = WMP_ESPLUS_STREAM_AUDIO;
         packet.data = pcm;

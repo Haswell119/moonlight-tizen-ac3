@@ -36,6 +36,8 @@ static int g_video_renderer_error_count;
 void LiReportVideoRendererError(void) { ++g_video_renderer_error_count; }
 
 static int g_fallback_ready, g_fallback_blocked;
+static int g_pulseaudio_open_calls, g_pulseaudio_write_calls, g_pulseaudio_close_calls;
+static int g_pulseaudio_open_result, g_pulseaudio_sample_rate, g_pulseaudio_channels;
 
 static int g_transcoder_init_result, g_transcoder_init_calls, g_transcoder_init_channels;
 static int g_transcoder_cleanup_calls;
@@ -112,6 +114,33 @@ int dolby_pcm_decoder_init(int eac3, int channels)
     g_dolby_decoder_channels = channels;
     return 0;
 }
+int dolby_pcm_decoder_init_pulseaudio(int eac3, int channels, int sample_rate)
+{
+    assert(sample_rate == 48000);
+    return dolby_pcm_decoder_init(eac3, channels);
+}
+int dolby_pcm_decoder_init_pulseaudio_opus(
+    const void *configuration, int channels, int sample_rate)
+{
+    assert(sample_rate == 48000);
+    return dolby_pcm_decoder_init_opus(configuration, channels);
+}
+int pulseaudio_backend_open(int sample_rate, int channels,
+                            pulseaudio_backend_error_cb error_cb, void *userdata)
+{
+    (void)error_cb; (void)userdata;
+    ++g_pulseaudio_open_calls;
+    g_pulseaudio_sample_rate = sample_rate;
+    g_pulseaudio_channels = channels;
+    return g_pulseaudio_open_result;
+}
+int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
+{
+    assert(pcm != NULL && samples_per_channel > 0);
+    ++g_pulseaudio_write_calls;
+    return 0;
+}
+void pulseaudio_backend_close(void) { ++g_pulseaudio_close_calls; }
 int dolby_pcm_decoder_process(const uint8_t *data, int size, int collect_stats,
     const int16_t **pcm, int *samples_per_channel)
 {
@@ -184,7 +213,7 @@ int esplus_set_audio_info(const wmp_esplus_audio_info_t *info)
     return g_registration_result;
 }
 void esplus_audio_registration_complete(int success)
-{ if (success) assert(g_audio_registered); }
+{ if (success) assert(g_audio_registered || g_pulseaudio_open_calls > 0); }
 uint64_t esplus_stream_clock_pts_ns(void) { return g_clock_pts_ns; }
 /* This isolated audio-routing harness controls the shared clock explicitly.
  * The lifecycle harness links esplus_player.c and tests the real clock start. */
@@ -241,6 +270,12 @@ static void reset_capture(void)
     g_transcoder_init_channels = 0;
     g_transcoder_cleanup_calls = 0;
     g_video_renderer_error_count = 0;
+    g_pulseaudio_open_calls = 0;
+    g_pulseaudio_write_calls = 0;
+    g_pulseaudio_close_calls = 0;
+    g_pulseaudio_open_result = 0;
+    g_pulseaudio_sample_rate = 0;
+    g_pulseaudio_channels = 0;
     g_dolby_decoder_init_calls = 0;
     g_dolby_decoder_process_calls = 0;
     g_dolby_decoder_eac3 = 0;
@@ -359,6 +394,63 @@ static void test_dolby_to_pcm_when_moonlight_processing_is_selected(int eac3,
     assert(g_last_packet.pts_ns == 0);
     assert(AudEsplus_GetActiveAudioCodec() == 4);
     callbacks.cleanup();
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+}
+
+
+static void test_pulseaudio_native_pcm_route(int dd_enabled, int host_codec,
+    const audio_test_layout_t *layout)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    unsigned char frame[] = { 0x0b, 0x77, 0x11, 0x22, 0x33, 0x44 };
+    int eac3 = host_codec == 2;
+
+    reset_capture();
+    make_opus_config(&opus, layout->channels);
+    g_ac3 = host_codec == 1;
+    g_eac3 = host_codec == 2;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO);
+    AudEsplus_SetDolbyPassthroughEnabled(dd_enabled);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) == 0);
+
+    assert(AudEsplus_UsesPulseAudio());
+    assert(g_pulseaudio_open_calls == 1);
+    assert(g_pulseaudio_sample_rate == 48000);
+    assert(g_pulseaudio_channels == layout->channels);
+    assert(g_audio_registered == 0);
+    assert(g_dolby_decoder_init_calls == 1);
+    assert(g_decoder_is_opus == (host_codec == 0));
+    assert(g_dolby_decoder_eac3 == eac3);
+
+    submit_audio_sample(&callbacks, (char *)frame, sizeof(frame));
+    assert(g_dolby_decoder_process_calls == 1);
+    assert(g_pulseaudio_write_calls == 1);
+    assert(g_submit_count == 0);
+
+    callbacks.cleanup();
+    assert(g_pulseaudio_close_calls == 1);
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
+}
+
+static void test_pulseaudio_initialization_failure_aborts(void)
+{
+    AUDIO_RENDERER_CALLBACKS callbacks;
+    OPUS_MULTISTREAM_CONFIGURATION opus;
+    const audio_test_layout_t *layout = &g_audio_layouts[0];
+
+    reset_capture();
+    make_opus_config(&opus, layout->channels);
+    g_ac3 = 0;
+    g_eac3 = 0;
+    g_pulseaudio_open_result = -1;
+    AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO);
+    AudEsplus_FillCallbacks(&callbacks);
+    assert(callbacks.init(layout->audio_configuration, &opus, NULL, 0) != 0);
+    assert(g_pulseaudio_open_calls == 1);
+    assert(g_audio_registered == 0);
+    assert(g_submit_count == 0);
     AudEsplus_SetAudioPlaybackMode(ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
 }
 
@@ -882,6 +974,10 @@ int main(void)
         test_transient_audio_submit_retry_queue(layout);
         test_sustained_audio_backpressure_recovers(layout);
         test_opus_passthrough(layout);
+        test_pulseaudio_native_pcm_route(0, 0, layout);
+        test_pulseaudio_native_pcm_route(1, 0, layout);
+        test_pulseaudio_native_pcm_route(1, 1, layout);
+        test_pulseaudio_native_pcm_route(1, 2, layout);
         test_audio_pts_follow_packet_duration_not_callback_time(layout);
         test_opus_to_eac3_is_not_selected_when_dd_is_off(layout);
         test_opus_to_ffmpeg_pcm_when_moonlight_processing_is_selected(layout);
@@ -890,6 +986,7 @@ int main(void)
             test_opus_to_eac3_when_dd_is_requested(layout);
     }
     test_opus_to_eac3_unsupported_layout_rejects_audio();
+    test_pulseaudio_initialization_failure_aborts();
     puts("WMP audio passthrough tests passed (stereo, 5.1, 7.1).");
     return 0;
 }

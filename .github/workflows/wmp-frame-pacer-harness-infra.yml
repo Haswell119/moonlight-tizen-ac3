@@ -69,6 +69,17 @@ jobs:
           set -eu
           bash wmp/tests/audio_lifecycle_barrier_test.sh
 
+      - name: Compile the optional PulseAudio backend with strict warnings
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -eu
+          "${CC}" --version
+          "${CC}" -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pthread \
+            -Iwmp/engine/mlclient \
+            -c wmp/engine/mlclient/engine_pulseaudio.c \
+            -o "${RUNNER_TEMP}/engine_pulseaudio.o"
+
       - name: Run WMP audio routing and sustained-backpressure recovery tests
         env:
           CC: ${{ matrix.compiler }}

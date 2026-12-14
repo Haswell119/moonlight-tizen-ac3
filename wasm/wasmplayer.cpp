@@ -1161,6 +1161,12 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     emssVersionInfo.has_decoding_mode ? "available" : "unavailable",
     supportsAsyncAddTrack ? "selected" : "unavailable; using synchronous AddTrack");
 
+  if (g_Instance->m_AudioBackend == AudioBackend::Emss &&
+      g_Instance->m_AudioPlaybackMode == "WMP_PULSEAUDIO") {
+    ClLogMessage("PulseAudio output mode is available only with the WMP streaming engine\n");
+    return -1;
+  }
+
   if (g_Instance->m_AudioBackend == AudioBackend::Emss) {
     if (g_Instance->m_AudioPlaybackMode == "WMP_DIRECT") {
       g_Instance->m_AudioPlaybackMode = g_Instance->m_OpticalOutputEnabled

@@ -506,6 +506,7 @@
   "Prioritize most-used apps": "Приоритет часто используемым приложениям",
   "Process in Moonlight": "Обработка в Moonlight",
   "Process on the TV": "Обработка на телевизоре",
+  "PulseAudio output": "Вывод звука через PulseAudio",
   "Protected (DRM) content on %1$s ended the session.": "Защищённый контент (DRM) на %1$s завершил сеанс.",
   "Protected content interrupted the streaming session.": "Защищённый контент прервал сеанс трансляции.",
   "Protected content stopped the stream.": "Защищённый контент остановил трансляцию.",

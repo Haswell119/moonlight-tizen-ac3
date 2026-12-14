@@ -33,9 +33,15 @@ public:
   }
 
   bool InitializeOpus(const OPUS_MULTISTREAM_CONFIGURATION* config, int channels) {
+    return InitializeOpus(config, channels, 48000, true);
+  }
+
+  bool InitializeOpus(const OPUS_MULTISTREAM_CONFIGURATION* config, int channels,
+                      int outputSampleRate, bool prepareUpmix) {
     Cleanup();
     if (!config || channels != config->channelCount ||
         (channels != 2 && channels != 6 && channels != 8) ||
+        outputSampleRate < 8000 || outputSampleRate > 192000 ||
         config->streams <= 0 || config->coupledStreams < 0 ||
         config->coupledStreams > config->streams ||
         config->streams + config->coupledStreams > 255) return false;
@@ -64,19 +70,25 @@ public:
     m_Context->thread_count = 1;
     m_Context->sample_rate = 48000;
     m_Channels = channels;
+    m_OutputSampleRate = outputSampleRate;
     m_OutputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1);
     m_OpusInputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
     if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
     m_IsOpus = true;
-    PrepareUpmix();
+    if (prepareUpmix) PrepareUpmix();
     return true;
   }
 
   bool Initialize(bool eac3, int channels) {
+    return Initialize(eac3, channels, 48000, true);
+  }
+
+  bool Initialize(bool eac3, int channels, int outputSampleRate, bool prepareUpmix) {
     Cleanup();
-    if (channels != 2 && channels != 6 && channels != 8) return false;
+    if ((channels != 2 && channels != 6 && channels != 8) ||
+        outputSampleRate < 8000 || outputSampleRate > 192000) return false;
     const AVCodec* decoder = avcodec_find_decoder(eac3 ? AV_CODEC_ID_EAC3 : AV_CODEC_ID_AC3);
     if (!decoder) return false;
     m_Context = avcodec_alloc_context3(decoder);
@@ -85,10 +97,11 @@ public:
     m_Context->thread_count = 1;
     m_Context->sample_rate = 48000;
     m_Channels = channels;
+    m_OutputSampleRate = outputSampleRate;
     m_OutputLayout = channels == 2 ? AV_CH_LAYOUT_STEREO :
       (channels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1);
     if (avcodec_open2(m_Context, decoder, nullptr) < 0) { Cleanup(); return false; }
-    PrepareUpmix();
+    if (prepareUpmix) PrepareUpmix();
     return true;
   }
 
@@ -295,6 +308,7 @@ public:
     m_UpmixFailureCount.store(0, std::memory_order_relaxed);
     m_UpmixFailed.store(false, std::memory_order_release);
     m_Channels = 0;
+    m_OutputSampleRate = 48000;
     m_InputFormat = m_BypassInputFormat = AV_SAMPLE_FMT_NONE;
     m_InputRate = m_BypassInputRate = 0;
     m_IsOpus = false;
@@ -378,7 +392,7 @@ private:
     }
     AVChannelLayout output = {};
     if (av_channel_layout_from_mask(&output, m_OutputLayout) < 0) return false;
-    const int result = swr_alloc_set_opts2(&resampler, &output, AV_SAMPLE_FMT_S16, 48000,
+    const int result = swr_alloc_set_opts2(&resampler, &output, AV_SAMPLE_FMT_S16, m_OutputSampleRate,
       &input, format, rate, 0, nullptr);
     av_channel_layout_uninit(&output);
     if (result < 0 || !resampler || swr_init(resampler) < 0) {
@@ -515,6 +529,7 @@ private:
   AVSampleFormat m_InputFormat = AV_SAMPLE_FMT_NONE;
   AVSampleFormat m_BypassInputFormat = AV_SAMPLE_FMT_NONE;
   int m_InputRate = 0, m_BypassInputRate = 0, m_Channels = 0;
+  int m_OutputSampleRate = 48000;
   uint64_t m_OutputLayout = 0;
   uint64_t m_OpusInputLayout = 0;
   bool m_IsOpus = false;
@@ -544,6 +559,30 @@ extern "C" int dolby_pcm_decoder_init(int eac3, int channels) {
   s_decoder = new (std::nothrow) DolbyPcmDecoder();
   s_pcm = new (std::nothrow) std::vector<int16_t>();
   if (!s_decoder || !s_pcm || !s_decoder->Initialize(eac3 != 0, channels)) {
+    dolby_pcm_decoder_cleanup(); return -1;
+  }
+  return 0;
+}
+extern "C" int dolby_pcm_decoder_init_pulseaudio_opus(
+    const void* opusConfiguration, int channels, int outputSampleRate) {
+  dolby_pcm_decoder_cleanup();
+  s_decoder = new (std::nothrow) DolbyPcmDecoder();
+  s_pcm = new (std::nothrow) std::vector<int16_t>();
+  if (!s_decoder || !s_pcm ||
+      !s_decoder->InitializeOpus(
+        static_cast<const OPUS_MULTISTREAM_CONFIGURATION*>(opusConfiguration),
+        channels, outputSampleRate, false)) {
+    dolby_pcm_decoder_cleanup(); return -1;
+  }
+  return 0;
+}
+extern "C" int dolby_pcm_decoder_init_pulseaudio(
+    int eac3, int channels, int outputSampleRate) {
+  dolby_pcm_decoder_cleanup();
+  s_decoder = new (std::nothrow) DolbyPcmDecoder();
+  s_pcm = new (std::nothrow) std::vector<int16_t>();
+  if (!s_decoder || !s_pcm ||
+      !s_decoder->Initialize(eac3 != 0, channels, outputSampleRate, false)) {
     dolby_pcm_decoder_cleanup(); return -1;
   }
   return 0;

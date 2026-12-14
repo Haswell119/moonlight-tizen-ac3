@@ -239,10 +239,23 @@ int esplus_opus_fallback_ready(void) { return 0; }
 void LiReportVideoRendererError(void) {}
 
 #include "../engine/mlclient/dolby_pcm_decoder.h"
+#include "../engine/mlclient/engine_pulseaudio.h"
 #include "../engine/mlclient/opus_eac3_transcoder.h"
 #include "../engine/mlclient/mlengine.h"
 
 int dolby_pcm_decoder_set_upmix_enabled(int enabled) { (void)enabled; return 0; }
+int dolby_pcm_decoder_init_opus(const void *config, int channels)
+{ (void)config; (void)channels; return -1; }
+int dolby_pcm_decoder_init_pulseaudio(int eac3, int channels, int rate)
+{ (void)eac3; (void)channels; (void)rate; return -1; }
+int dolby_pcm_decoder_init_pulseaudio_opus(const void *config, int channels, int rate)
+{ (void)config; (void)channels; (void)rate; return -1; }
+int pulseaudio_backend_open(int rate, int channels,
+                            pulseaudio_backend_error_cb cb, void *userdata)
+{ (void)rate; (void)channels; (void)cb; (void)userdata; return -1; }
+int pulseaudio_backend_write(const int16_t *pcm, int samples)
+{ (void)pcm; (void)samples; return -1; }
+void pulseaudio_backend_close(void) { }
 int opus_eac3_transcoder_set_upmix_enabled(int enabled) { (void)enabled; return 0; }
 void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success)
 {

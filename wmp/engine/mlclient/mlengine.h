@@ -13,7 +13,8 @@ extern "C" {
 typedef enum ml_engine_audio_playback_mode {
   ML_ENGINE_AUDIO_PLAYBACK_DIRECT = 0,
   ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM = 1,
-  ML_ENGINE_AUDIO_PLAYBACK_DISABLED = 2
+  ML_ENGINE_AUDIO_PLAYBACK_DISABLED = 2,
+  ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO = 3
 } ml_engine_audio_playback_mode;
 
 /* 1 while a session is active, 0 once it has ended (host drop / error / stop). */

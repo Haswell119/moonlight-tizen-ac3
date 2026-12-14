@@ -29,6 +29,7 @@ extern void AudEsplus_SetAudioMetadataObserver(
     void (*observer)(char *, int, const AUDIO_SAMPLE_METADATA *));  /* audio_opus.c */
 extern void AudEsplus_SetDolbyPassthroughEnabled(int enabled);      /* audio_opus.c */
 extern void AudEsplus_SetAudioPlaybackMode(int mode);                 /* audio_opus.c */
+extern int AudEsplus_UsesPulseAudio(void);                              /* audio_opus.c */
 extern int AudEsplus_GetActiveAudioCodec(void);
 extern int AudEsplus_GetAudioProcessingRoute(void);
 extern int AudEsplus_GetSurroundUpmixStatus(void);
@@ -292,7 +293,7 @@ static int start_connection(int game_mode) {
   __atomic_store_n(&esplus_stats.capture_timing_window_min_us, UINT64_MAX, __ATOMIC_RELAXED);
   __atomic_store_n(&esplus_stats.capture_timing_window_max_us, 0, __ATOMIC_RELAXED);
   AudEsplus_SetDolbyPassthroughEnabled(g_audio_enabled && g_dolby_passthrough_enabled);
-  esplus_set_audio_enabled(g_audio_enabled);
+  esplus_set_audio_enabled(g_audio_enabled && !AudEsplus_UsesPulseAudio());
   DECODER_RENDERER_CALLBACKS dr; VidEsplus_FillCallbacks(&dr);
   AUDIO_RENDERER_CALLBACKS ar;
   PAUDIO_RENDERER_CALLBACKS arCallbacks = NULL;

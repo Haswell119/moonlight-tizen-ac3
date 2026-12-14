@@ -579,6 +579,8 @@ namespace MoonlightWmpHost
                     value.AudioPlaybackMode = 0;
                 else if (playbackMode == "WMP_MOONLIGHT_PCM")
                     value.AudioPlaybackMode = 1;
+                else if (playbackMode == "WMP_PULSEAUDIO")
+                    value.AudioPlaybackMode = 3;
                 else if (playbackMode == "DISABLED")
                 {
                     value.AudioPlaybackMode = 2;

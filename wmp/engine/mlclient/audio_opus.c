@@ -1040,10 +1040,7 @@ void AudEsplus_SetAudioPlaybackMode(int mode)
         mode = ML_ENGINE_AUDIO_PLAYBACK_DIRECT;
     s_audio_playback_mode = mode;
     __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
-    dolby_pcm_decoder_cleanup();
-    s_dolby_software_active = 0;
     opus_fallback_decoder_destroy();
-    dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
     s_opus_eac3_transcoding = 0;
@@ -1059,7 +1056,7 @@ void AudEsplus_SetDolbyPassthroughEnabled(int enabled)
     s_dolby_passthrough_enabled = enabled != 0;
     s_dolby = 0;
     s_opus_head_size = 0;
-    opus_software_decoder_destroy();
+    opus_fallback_decoder_destroy();
     dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
@@ -1157,7 +1154,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     MLT_DIAG("audio renderer init ENTER audio_config=0x%x", audioConfig);
     s_opus_head_size = 0;
-    opus_software_decoder_destroy();
+    opus_fallback_decoder_destroy();
     dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();
@@ -1315,7 +1312,7 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     else if (s_opus_ffmpeg_active)
         ALOG("registered FFmpeg Opus-to-PCM output: %d channels at 48 kHz\n", s_channel_count);
     else if (s_opus_fallback_ffmpeg_active)
-        ALOG("registered libopus-to-PCM fallback output: %d channels at %d Hz\n", s_channel_count, s_sample_rate);
+        ALOG("registered FFmpeg OPUS-to-PCM fallback output: %d channels at %d Hz\n", s_channel_count, s_sample_rate);
     else if (s_dolby)
         ALOG("registered %s passthrough: %d channels at %u Hz\n",
              s_dolby_mime == WMP_ESPLUS_AUDIO_MIME_EAC3 ? "E-AC-3" : "AC-3",
@@ -1366,7 +1363,7 @@ static void ar_cleanup(void)
 
     s_dolby = 0;
     s_opus_head_size = 0;
-    opus_software_decoder_destroy();
+    opus_fallback_decoder_destroy();
     dolby_pcm_decoder_cleanup();
     s_dolby_software_active = 0;
     opus_eac3_transcoder_cleanup();

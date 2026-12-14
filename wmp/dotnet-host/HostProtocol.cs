@@ -203,6 +203,7 @@ namespace MoonlightWmpHost
             internal string AudioConfig;
             internal int AudioEnabled;
             internal int AudioSyncEnabled;
+            internal int NudgeEnabled;
             internal int Width;
             internal int Height;
             internal int Fps;
@@ -595,6 +596,10 @@ namespace MoonlightWmpHost
             // Optional for clients predating native audio-sync diagnostics.
             if (!TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled))
                 value.AudioSyncEnabled = 0;
+
+            // NUDGE remains enabled for clients that predate this optional preference.
+            if (!TryBool(Arg(bundle, "nudgeEnabled"), out value.NudgeEnabled))
+                value.NudgeEnabled = 1;
 
             // Optional for older Web clients; default off when no saved preference is supplied.
             if (!TryBool(Arg(bundle, "framePacing"), out value.FramePacing))
@@ -2558,6 +2563,7 @@ namespace MoonlightWmpHost
                 nativeConfig.GameMode = request.GameMode;
                 nativeConfig.DebugMode = request.DebugMode;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
+                nativeConfig.NudgeEnabled = request.NudgeEnabled;
                 nativeConfig.FramePacingEnabled = request.FramePacing;
                 nativeConfig.DolbyPassthroughEnabled = request.OpticalOutputEnabled;
                 nativeConfig.PerformanceStatsEnabled = 0;

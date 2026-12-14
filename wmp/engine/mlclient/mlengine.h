@@ -216,6 +216,8 @@ typedef struct ml_engine_session_config {
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
+  /* Optional final field: callers predating it retain the default NUDGE policy. */
+  int32_t nudge_enabled;
 } ml_engine_session_config;
 int ml_engine_start_session_config(const ml_engine_session_config *config);
 

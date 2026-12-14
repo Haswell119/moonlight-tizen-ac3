@@ -94,6 +94,7 @@ function startESPlusPlayerSession(args, sessionId) {
     hdr: args[26],
     fullRange: args[27],
     gameMode: !!args[28],
+    nudgeEnabled: args[37] == null ? true : (args[37] === true || args[37] === 1 || args[37] === 'true'),
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
     hardwareMetricsUrl: hardwareMetricsSupported

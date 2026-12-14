@@ -1323,6 +1323,7 @@ function attachListeners() {
   $('#hdrModeSwitch').on('click', saveHdrMode);
   $('#fullRangeSwitch').on('click', saveFullRange);
   $('#gameModeSwitch').on('click', saveGameMode);
+  $('#nudgeEnabledSwitch').on('click', saveNudgeEnabled);
   $('#unlockAllFpsSwitch').on('click', saveUnlockAllFps);
   $('#optimizeBitrateSwitch').on('click', saveOptimizeBitrate);
   $('#disableWarningsSwitch').on('click', saveDisableWarnings);
@@ -8086,6 +8087,7 @@ function startGame(host, appID) {
       var hdrMode = streamSettings.hdrMode;
       var fullRange = streamSettings.fullRange;
       var gameMode = streamSettings.gameMode;
+      var nudgeEnabled = streamSettings.nudgeEnabled;
       var disableWarnings = streamSettings.disableWarnings;
       var performanceStats = streamSettings.performanceStats;
       var hostUsageStats = streamSettings.hostUsageStats;
@@ -8241,7 +8243,7 @@ function startGame(host, appID) {
             mouseEmulationStick,
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
-            hostUsageStats
+            hostUsageStats, nudgeEnabled
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8323,7 +8325,7 @@ function startGame(host, appID) {
           mouseEmulationStick,
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
-          hostUsageStats
+          hostUsageStats, nudgeEnabled
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -11092,6 +11094,16 @@ function saveGameMode() {
   }, 100);
 }
 
+function saveNudgeEnabled() {
+  setTimeout(() => {
+    const enabled = document.getElementById('nudgeEnabledSwitch').checked;
+    console.log('%c[index.js, saveNudgeEnabled]', 'color: green;', 'Saving NUDGE state: ' + enabled);
+    storeData('nudgeEnabled', enabled, null).catch(function(error) {
+      console.error('[index.js, saveNudgeEnabled] Could not save NUDGE preference:', error);
+    });
+  }, 100);
+}
+
 function saveUnlockAllFps() {
   setTimeout(() => {
     const chosenUnlockAllFps = $('#unlockAllFpsSwitch').prop('checked');
@@ -12115,7 +12127,7 @@ function readStreamingSettingsSnapshot() {
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
-      hdrMode: false, fullRange: false, gameMode: gameModeDefault,
+      hdrMode: false, fullRange: false, gameMode: gameModeDefault, nudgeEnabled: true,
       disableWarnings: false, performanceStats: false, hostUsageStats: false,
       dolbyChannelLayout: 'Back',
       streamingEngine: 'EMSS', optimizeBitrate: true,
@@ -12209,6 +12221,7 @@ function readStreamingSettingsSnapshot() {
       hdrMode: boolValue(values.hdrMode, false) ? 1 : 0,
       fullRange: boolValue(values.fullRange, false) ? 1 : 0,
       gameMode: boolValue(values.gameMode, gameModeDefault) ? 1 : 0,
+      nudgeEnabled: boolValue(values.nudgeEnabled, true) ? 1 : 0,
       disableWarnings: boolValue(values.disableWarnings, false) ? 1 : 0,
       performanceStats: boolValue(values.performanceStats, false) ? 1 : 0,
       hostUsageStats: boolValue(values.hostUsageStats, false) ? 1 : 0,
@@ -12720,6 +12733,16 @@ function loadUserDataCb() {
       document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
     } else {
       document.querySelector('#hostUsageStatsBtn').MaterialSwitch.on();
+    }
+  });
+
+  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored NUDGE preferences.');
+  getData('nudgeEnabled', function(previousValue) {
+    var enabled = previousValue.nudgeEnabled;
+    if (enabled == null || enabled === true || enabled === 'true' || enabled === 1) {
+      document.querySelector('#nudgeEnabledBtn').MaterialSwitch.on();
+    } else {
+      document.querySelector('#nudgeEnabledBtn').MaterialSwitch.off();
     }
   });
 

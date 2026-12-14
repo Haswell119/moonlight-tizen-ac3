@@ -914,7 +914,12 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
     return GS_INVALID;
 
   /* Apply startup preferences in the native process before renderer callbacks.
-   * This also makes the AudioSync flag visible to libc getenv() in audio_opus.c. */
+   * These values are read by the native engine before its worker threads start. */
+  int nudge_enabled = 1;
+  if (config->struct_size >= (int32_t)(offsetof(ml_engine_session_config, nudge_enabled) +
+                                       sizeof(config->nudge_enabled)))
+    nudge_enabled = config->nudge_enabled != 0;
+  setenv("MLENGINE_LATENCY_MODE", nudge_enabled ? "nudge" : "off", 1);
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC",
          config->audio_enabled && config->audio_sync_enabled ? "1" : "0", 1);

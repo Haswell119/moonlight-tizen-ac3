@@ -494,6 +494,13 @@ assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
   wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
   'the WMP transport must forward named startup properties while keeping mouseEmulationStick WebApp-local');
 assert.ok(hostProtocol.includes('internal int AudioSyncEnabled;') &&
+  hostProtocol.includes('internal int NudgeEnabled;') &&
+  hostProtocol.includes('TryBool(Arg(bundle, "nudgeEnabled"), out value.NudgeEnabled)') &&
+  hostProtocol.includes('nativeConfig.NudgeEnabled = request.NudgeEnabled;') &&
+  engineApiCs.includes('public int NudgeEnabled;') &&
+  engineApiHeader.includes('int32_t nudge_enabled;') &&
+  engineApi.includes('setenv("MLENGINE_LATENCY_MODE",') &&
+  engineApi.includes('nudge_enabled ? "nudge" : "off"') &&
   hostProtocol.includes('Arg(bundle, "audioSyncEnabled")') &&
   hostProtocol.includes('TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled)') &&
   hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
@@ -508,7 +515,10 @@ assert.ok(hostProtocol.includes('internal int AudioSyncEnabled;') &&
   !hostProtocol.includes('enabled (observe-only)'),
   'WMP must parse the named audio-sync preference and apply native policy with diagnostics separately gated');
 
-assert.ok(settingsJs.includes("$('#audioSyncOption').show();") &&
+assert.ok(settingsJs.includes("storeData('nudgeEnabled', enabled, null)") &&
+  settingsJs.includes('nudgeEnabled: boolValue(values.nudgeEnabled, true) ? 1 : 0') &&
+  messagesJs.includes('nudgeEnabled: args[37] == null ? true') &&
+  settingsJs.includes("$('#audioSyncOption').show();") &&
   settingsJs.includes("$('#audioSyncNativeNote').show();") &&
   settingsJs.includes("backend === 'EMSS' || backend === 'ESPLUSPLAYER'"),
   'audio sync must remain visible and enabled for native WMP while staying hidden for Web Audio');
@@ -871,6 +881,7 @@ vm.runInNewContext(source, transportContext);
     codecMode: 1,
     framePacing: true,
     audioSyncEnabled: true,
+    nudgeEnabled: false,
     audioEnabled: false,
     disableWarnings: true,
     mouseEmulation: true,
@@ -897,6 +908,8 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(startMessage.arg_audioEnabled, 'false');
   assert.strictEqual(startMessage.arg_audioSyncEnabled, 'true',
     'the saved audio-sync preference must reach the native WMP service by name');
+  assert.strictEqual(startMessage.arg_nudgeEnabled, 'false',
+    'the saved NUDGE preference must reach the native WMP service by name');
   assert.strictEqual(startMessage.arg_disableWarnings, 'true',
     'the native service must receive the saved connection-warning preference');
   assert.strictEqual(startMessage.arg_debugMode, 'true',

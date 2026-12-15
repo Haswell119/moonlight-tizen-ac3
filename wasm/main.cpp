@@ -247,8 +247,14 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   g_Instance->CloseMediaSource();
 
   // Both the connection pipeline and EMSS source are now fully torn down.
-  PostToJs(std::string(MSG_STREAM_TERMINATED) +
-    std::to_string(g_Instance->m_TerminationError));
+  // Carry the native observation in the terminal message as well: the separate
+  // callback notification can race with stream termination on the JS thread.
+  std::string terminationMessage = std::string(MSG_STREAM_TERMINATED) +
+    std::to_string(g_Instance->m_TerminationError);
+  if (g_Instance->m_UnexpectedSourceCloseReported.load(std::memory_order_acquire)) {
+    terminationMessage += "|emss-source-closed";
+  }
+  PostToJs(terminationMessage);
   return NULL;
 }
 

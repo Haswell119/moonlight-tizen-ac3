@@ -89,11 +89,16 @@ private:
   }
 
   bool Initialize(const AVFrame* input) {
-    if (input->ch_layout.nb_channels <= 2 ||
+    if ((input->ch_layout.nb_channels != 2 &&
+         input->ch_layout.nb_channels != 6) ||
+        input->ch_layout.order != AV_CHANNEL_ORDER_NATIVE ||
+        (input->ch_layout.u.mask != AV_CH_LAYOUT_STEREO &&
+         input->ch_layout.u.mask != AV_CH_LAYOUT_5POINT1 &&
+         input->ch_layout.u.mask != AV_CH_LAYOUT_5POINT1_BACK) ||
         av_channel_layout_index_from_channel(&input->ch_layout, AV_CHAN_FRONT_LEFT) < 0 ||
         av_channel_layout_index_from_channel(&input->ch_layout, AV_CHAN_FRONT_RIGHT) < 0 ||
-        input->sample_rate <= 0 || av_get_sample_fmt_name(
-          static_cast<AVSampleFormat>(input->format)) == nullptr) {
+        input->sample_rate <= 0 ||
+        input->format != AV_SAMPLE_FMT_FLTP) {
       return false;
     }
 
@@ -104,7 +109,7 @@ private:
     AVChannelLayout target = {};
     if (m_OutputLayout != 0) {
       if (av_channel_layout_from_mask(&target, m_OutputLayout) < 0) return false;
-    } else if (input->ch_layout.nb_channels == 8) {
+    } else if (input->ch_layout.nb_channels == 6) {
       if (av_channel_layout_from_mask(&target, AV_CH_LAYOUT_7POINT1) < 0) return false;
     } else {
       if (av_channel_layout_from_mask(&target, AV_CH_LAYOUT_5POINT1) < 0) return false;
@@ -122,16 +127,14 @@ private:
 
     char surroundArgs[256];
     std::snprintf(surroundArgs, sizeof(surroundArgs),
-      "chl_in=stereo:chl_out=%s:lfe=1:win_size=1024:overlap=0.5", outputLayout);
+      "chl_in=%s:chl_out=%s:lfe=1:win_size=1024:overlap=0.5",
+      layout, outputLayout);
 
     AVFilterGraph* graph = avfilter_graph_alloc();
-    AVFilterContext *source = nullptr, *pan = nullptr, *surround = nullptr, *sink = nullptr;
+    AVFilterContext *source = nullptr, *surround = nullptr, *sink = nullptr;
     int result = graph == nullptr ? AVERROR(ENOMEM) :
       avfilter_graph_create_filter(&source, avfilter_get_by_name("abuffer"),
         "upmix_input", sourceArgs, nullptr, graph);
-    if (result >= 0)
-      result = avfilter_graph_create_filter(&pan, avfilter_get_by_name("pan"),
-        "upmix_extract_lr", "stereo|c0=FL|c1=FR", nullptr, graph);
     if (result >= 0)
       result = avfilter_graph_create_filter(&surround, avfilter_get_by_name("surround"),
         "upmix_surround", surroundArgs, nullptr, graph);
@@ -148,8 +151,7 @@ private:
         0, 1, AV_OPT_TYPE_SAMPLE_FMT, &format);
     }
     if (result >= 0) result = avfilter_init_str(sink, nullptr);
-    if (result >= 0) result = avfilter_link(source, 0, pan, 0);
-    if (result >= 0) result = avfilter_link(pan, 0, surround, 0);
+    if (result >= 0) result = avfilter_link(source, 0, surround, 0);
     if (result >= 0) result = avfilter_link(surround, 0, sink, 0);
     if (result >= 0) result = avfilter_graph_config(graph, nullptr);
 

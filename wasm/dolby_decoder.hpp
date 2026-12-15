@@ -55,6 +55,7 @@ private:
   int m_InputSampleRate = 0;
   int m_InputSampleFormat = -1;
   uint64_t m_InputChannelLayout = 0;
+  bool m_ResamplerUpmixMatrixEnabled = false;
   uint64_t m_OutputChannelLayout = 0;
   uint64_t m_OpusInputChannelLayout = 0;
   bool m_IsOpus = false;

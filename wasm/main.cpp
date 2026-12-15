@@ -140,11 +140,13 @@ void MoonlightInstance::StopPerformanceStatsThread() {
 }
 
 void MoonlightInstance::SetDolbyChannelLayout(const std::string& channelLayout) {
-  const bool validLayout = channelLayout == "Normal" ||
+  const bool validLayout = channelLayout == "Stereo" ||
+    channelLayout == "Surround" ||
+    channelLayout == "3_1" ||
+    channelLayout == "Normal" ||
     channelLayout == "Back" ||
-    channelLayout == "None" ||
     channelLayout == "Discrete";
-  m_DolbyChannelLayout = validLayout ? channelLayout : "Back";
+  m_DolbyChannelLayout = validLayout ? channelLayout : "Discrete";
   PostToJs("Setting EMSS Dolby channel layout to: " + m_DolbyChannelLayout);
 }
 

@@ -414,6 +414,7 @@ function getESPlusPlayerDiagnosticStage(message) {
 }
 
 function isESPlusPlayerStartupDiagnostic(message) {
+  if (typeof message === 'string' && /\bpulse_op=/.test(message)) return false;
   var stage = getESPlusPlayerDiagnosticStage(message);
   // Keep this list aligned with Connection.c's STAGE_NONE .. STAGE_INPUT_STREAM_START.
   // Runtime callback labels such as "stream runtime" are deliberately excluded.
@@ -436,6 +437,14 @@ function isESPlusPlayerStartupDiagnostic(message) {
 
 function formatESPlusPlayerStartupDiagnostic(message) {
   if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return message;
+
+  var pulseMatch = message.match(/\bpulse_op=([^\s]+)\s+pulse_rc=(-?\d+)(?:\s+pulse_channels=(\d+)\s+pulse_rate=(\d+))?/);
+  if (pulseMatch) {
+    var pulseDetails = pulseMatch[3]
+      ? ', ' + pulseMatch[3] + ' channels at ' + pulseMatch[4] + ' Hz'
+      : '';
+    return 'PulseAudio::' + pulseMatch[1] + ' (code ' + pulseMatch[2] + pulseDetails + ')';
+  }
 
   // ML-ERROR is a debug record containing internal state. Expose only its
   // stage in the dialog, prefixed with its originating engine.

@@ -8581,8 +8581,13 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
 }
 
 // Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
-function getStreamMenuOptions(surroundStatus) {
+function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
   if (surroundUpmixFailed) surroundStatus |= 16;
+  var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
+  var requestedMultichannelAudio = requestedAudioConfig === '51Surround' ||
+    requestedAudioConfig === '71Surround';
+  var showSurroundUpmix = isWmpEngine && requestedMultichannelAudio &&
+    !!(surroundStatus & 1);
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8604,7 +8609,7 @@ function getStreamMenuOptions(surroundStatus) {
         }
       }
     },
-    (surroundStatus & 1) ? {
+    showSurroundUpmix ? {
       group: 'upmix',
       icon: 'spatial_tracking',
       option: {
@@ -8743,7 +8748,8 @@ function streamMenuDialog() {
   streamMenuDialogOpening = true;
   getSurroundUpmixStatus().then(function(status) {
     streamMenuDialogOpening = false;
-    if (isInGame && !isDialogOpen) createStreamMenuDialog(status);
+    var requestedAudioConfig = configSummarySnapshot && configSummarySnapshot.audioConfig;
+    if (isInGame && !isDialogOpen) createStreamMenuDialog(status, requestedAudioConfig);
   }).catch(function(error) {
     streamMenuDialogOpening = false;
     console.error('[index.js] Could not query surround upmix capability:', error);
@@ -8751,7 +8757,7 @@ function streamMenuDialog() {
   });
 }
 
-function createStreamMenuDialog(surroundStatus) {
+function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
   var streamMenuDialogOverlay = $('<div>', {
     id: 'streamMenuDialogOverlay',
     class: 'dialog-overlay'
@@ -8771,7 +8777,7 @@ function createStreamMenuDialog(surroundStatus) {
   }).appendTo(streamMenuDialog);
 
   var streamMenuGroups = {};
-  getStreamMenuOptions(surroundStatus || 0).forEach(function(groupedOption) {
+  getStreamMenuOptions(surroundStatus || 0, requestedAudioConfig).forEach(function(groupedOption) {
     var group = streamMenuGroups[groupedOption.group];
     if (!group) {
       group = $('<div>', {

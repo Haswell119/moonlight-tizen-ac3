@@ -347,7 +347,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     s_frameDuration = FrameDuration(opusConfig->samplesPerFrame, opusConfig->sampleRate);
     if (!s_OpusDolbyTranscoder.Initialize(
           opusConfig, outputChannels,
-          true, kOpusDolbyTranscodeEac3)) {
+          g_Instance->m_DolbyChannelLayout != "Normal", kOpusDolbyTranscodeEac3)) {
       ClLogMessage("Failed to initialize FFmpeg Opus-to-%s transcoder (%d channels)\n",
         kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", outputChannels);
       return -1;
@@ -581,51 +581,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       return;
     }
 
-    if (g_Instance->m_DolbySoftwareDecode.load()) {
-      if (!InitializeDolbySoftwareDecoder(g_Instance->m_AudioConfig,
-            g_Instance->m_AudioSyncEnabled)) {
-        return;
-      }
-
-      int decodedSamples = 0;
-      if (!s_DolbyDecoder.Decode(
-            reinterpret_cast<const uint8_t*>(sampleData), sampleLength,
-            s_DolbyPcm, decodedSamples)) {
-        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
-        if (++s_DolbyDecodeErrors % 100 == 1) {
-          ClLogMessage("FFmpeg rejected %s audio packet (%d consecutive decode errors)\n",
-            codecName, s_DolbyDecodeErrors);
-        }
-        return;
-      }
-
-      AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
-
-      const TimeStamp decodedDuration = FrameDuration(decodedSamples, s_sampleRate);
-      samsung::wasm::ElementaryMediaPacket pcmPacket {
-        packetPts,
-        packetPts,
-        decodedDuration,
-        true,
-        s_DolbyPcm.size() * sizeof(int16_t),
-        reinterpret_cast<unsigned char*>(s_DolbyPcm.data()),
-        0, 0, 0, 1,
-        g_Instance->m_AudioSessionId.load()
-      };
-      if (decodedSamples <= 0 || s_DolbyPcm.empty()) {
-        return; // The surround filter may still be filling its DSP window.
-      }
-      if (!AppendMeasuredAudioPacket(&g_Instance->m_AudioTrack, pcmPacket)) {
-        AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, false);
-        ClLogMessage("Append FFmpeg-decoded %s PCM packet failed\n", codecName);
-        return;
-      }
-      s_DolbyDecodeErrors = 0;
-      s_pktPts = packetPts + decodedDuration;
-      s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + decodedDuration;
-      return;
-    }
-
+    // Native Dolby packets remain compressed until EMSS applies the selected DecodingMode.
     samsung::wasm::ElementaryMediaPacket compressedPacket {
       packetPts,
       packetPts,

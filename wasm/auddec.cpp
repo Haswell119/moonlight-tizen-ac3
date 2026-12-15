@@ -51,19 +51,9 @@ static int s_DolbyDecodeErrors = 0;
 static AudioBackend s_AudioBackend = AudioBackend::Emss;
 
 void AudDecSetSurroundUpmixEnabled(bool enabled) {
-  if (g_Instance == nullptr || s_AudioBackend != AudioBackend::Emss) {
-    return;
-  }
-
-  if (g_Instance->IsOpusToDolbyTranscodeEnabled()) {
-    s_OpusDolbyTranscoder.SetUpmixEnabled(enabled);
-    return;
-  }
-
-  if (s_OpusPcmDecoderInitialized) {
-    // The Opus PCM route applies the requested surround upmix in libswresample.
-    s_DolbyDecoder.SetUpmixEnabled(enabled);
-  }
+  // Manual surround upmix is supported only by the native audio engine.
+  // EMSS always relies on FFmpeg's standard channel-layout conversion.
+  (void)enabled;
 }
 
 static TimeStamp s_frameDuration;

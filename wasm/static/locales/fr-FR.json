@@ -515,7 +515,7 @@
   "Prioritize most-used apps": "Prioriser les applications les plus utilisées",
   "Process in Moonlight": "Traitement par Moonlight",
   "Process on the TV": "Traitement par le téléviseur",
-  "PulseAudio output": "Sortie audio PulseAudio",
+  "Direct TV output mode": "Mode de sortie directe vers le téléviseur",
   "Protected (DRM) content on %1$s ended the session.": "Le contenu protégé (DRM) sur %1$s a mis fin à la session.",
   "Protected content interrupted the streaming session.": "Le contenu protégé a interrompu la session de streaming.",
   "Protected content stopped the stream.": "Le contenu protégé a interrompu le flux.",

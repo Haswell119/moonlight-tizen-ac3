@@ -251,6 +251,7 @@
   "Stereo 3.1": "Стерео 3.1",
   "5.1": "5.1",
   "5.1 (back)": "5.1 (тыловые)",
+  "7.1": "7.1",
   "Select the speaker layout that matches the equipment used for playback. If you use an external decoder, Discrete channels is recommended.": "Выберите расположение динамиков, соответствующее устройству воспроизведения. При использовании внешнего декодера рекомендуется выбрать «Дискретные каналы».",
   "Speaker layout": "Расположение колонок",
   "Discrete channels": "Дискретные каналы",

@@ -146,6 +146,22 @@ int pulseaudio_backend_write(const int16_t *pcm, int samples_per_channel)
     return g_pulseaudio_write_result;
 }
 void pulseaudio_backend_close(void) { ++g_pulseaudio_close_calls; }
+void pulseaudio_backend_get_last_error(char *operation, size_t operation_size,
+                                       int *error_code)
+{
+    if (operation != NULL && operation_size > 0)
+        operation[0] = '\0';
+    if (error_code != NULL)
+        *error_code = 0;
+}
+void mldiag_pulseaudio_error(const char *operation, int error_code,
+                             int channels, int sample_rate)
+{
+    (void)operation;
+    (void)error_code;
+    (void)channels;
+    (void)sample_rate;
+}
 int dolby_pcm_decoder_process(const uint8_t *data, int size, int collect_stats,
     const int16_t **pcm, int *samples_per_channel)
 {

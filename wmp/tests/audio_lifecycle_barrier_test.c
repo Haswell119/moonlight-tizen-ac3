@@ -430,6 +430,8 @@ wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
     (void)adapter; (void)packet; return r;
 }
 void mldiag_player(const char *what, int rc) { (void)what; (void)rc; }
+void mldiag_pulseaudio_error(const char *operation, int error_code, int channels, int sample_rate)
+{ (void)operation; (void)error_code; (void)channels; (void)sample_rate; }
 void mldiag_submit(int is_video, int ok, int status)
 { (void)is_video; (void)ok; (void)status; }
 void opus_eac3_transcoder_cleanup(void) {}

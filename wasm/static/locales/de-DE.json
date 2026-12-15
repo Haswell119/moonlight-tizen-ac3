@@ -777,5 +777,8 @@
   "Your app is already up to date! You're on the latest version.": "Ihre App ist auf dem neuesten Stand! Sie verwenden die aktuellste Version.",
   "Your list is currently empty. Please add your favorite apps to the list.": "Ihre Liste ist leer. Fügen Sie Ihre bevorzugten Apps hinzu.",
   "Your network connection does not seem stable enough.": "Ihre Netzwerkverbindung scheint nicht stabil genug zu sein.",
-  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Ihre Netzwerkverbindung ist nicht leistungsfähig genug. Reduzieren Sie die Video-Bitrate oder verwenden Sie eine schnellere Verbindung."
+  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Ihre Netzwerkverbindung ist nicht leistungsfähig genug. Reduzieren Sie die Video-Bitrate oder verwenden Sie eine schnellere Verbindung.",
+  "Request 2 channels": "2 Kanäle anfordern",
+  "Request 6 channels": "6 Kanäle anfordern",
+  "Request 8 channels": "8 Kanäle anfordern"
 }

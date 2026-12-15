@@ -63,6 +63,37 @@ static pcm_node_t *s_head;
 static pcm_node_t *s_tail;
 static pulseaudio_backend_error_cb s_error_cb;
 static void *s_error_userdata;
+static pthread_mutex_t s_error_lock = PTHREAD_MUTEX_INITIALIZER;
+static char s_last_error_operation[64];
+static int s_last_error_code;
+
+static void record_error(const char *operation, int error)
+{
+    pthread_mutex_lock(&s_error_lock);
+    snprintf(s_last_error_operation, sizeof(s_last_error_operation), "%s",
+             operation != NULL ? operation : "unknown");
+    s_last_error_code = error;
+    pthread_mutex_unlock(&s_error_lock);
+}
+
+static void clear_last_error(void)
+{
+    pthread_mutex_lock(&s_error_lock);
+    s_last_error_operation[0] = '\0';
+    s_last_error_code = 0;
+    pthread_mutex_unlock(&s_error_lock);
+}
+
+void pulseaudio_backend_get_last_error(char *operation, size_t operation_size,
+                                       int *error_code)
+{
+    pthread_mutex_lock(&s_error_lock);
+    if (operation != NULL && operation_size > 0)
+        snprintf(operation, operation_size, "%s", s_last_error_operation);
+    if (error_code != NULL)
+        *error_code = s_last_error_code;
+    pthread_mutex_unlock(&s_error_lock);
+}
 
 static void log_error(const char *operation, int error)
 {
@@ -103,6 +134,7 @@ static int load_api(void)
         const char *error = dlerror();
         fprintf(stderr, "[pulseaudio] library unavailable: %s\n",
                 error != NULL ? error : "dlopen failed");
+        record_error("dlopen", -1);
         return -1;
     }
 
@@ -110,6 +142,7 @@ static int load_api(void)
     do { \
         if (bind_symbol(s_api.library, symbol, &s_api.field, sizeof(s_api.field)) != 0) { \
             fprintf(stderr, "[pulseaudio] required symbol missing: %s\n", symbol); \
+            record_error("dlsym_" symbol, -1); \
             return -1; \
         } \
     } while (0)
@@ -197,6 +230,7 @@ static void *writer_thread(void *unused)
                                                   TIZEN_AUDIO_CHANNEL_MULTI_8)),
                               TIZEN_AUDIO_SAMPLE_TYPE_S16_LE, &output);
     if (result != 0 || output == NULL) {
+        record_error("audio_out_create_new", result != 0 ? result : -1);
         log_error("audio_out_create_new", result);
         if (output != NULL)
             (void)s_api.destroy(output);
@@ -206,6 +240,7 @@ static void *writer_thread(void *unused)
 
     result = s_api.get_buffer_size(output, &buffer_size);
     if (result != 0 || buffer_size <= 0) {
+        record_error("audio_out_get_buffer_size", result != 0 ? result : -1);
         log_error("audio_out_get_buffer_size", result);
         (void)s_api.destroy(output);
         publish_startup_result(result != 0 ? result : -1);
@@ -214,6 +249,7 @@ static void *writer_thread(void *unused)
 
     result = s_api.prepare(output);
     if (result != 0) {
+        record_error("audio_out_prepare", result);
         log_error("audio_out_prepare", result);
         (void)s_api.destroy(output);
         publish_startup_result(result);
@@ -272,6 +308,7 @@ static void *writer_thread(void *unused)
         free(node);
 
         if (result != 0) {
+            record_error("audio_out_write", result);
             log_error("audio_out_write", result);
             if (callback != NULL)
                 callback(result, callback_userdata);
@@ -335,10 +372,12 @@ int pulseaudio_backend_open(int sample_rate, int channels,
     int result;
 
     pulseaudio_backend_close();
+    clear_last_error();
     if (sample_rate < 8000 || sample_rate > 192000 ||
         channel_enum_for_count(channels) < 0) {
         fprintf(stderr, "[pulseaudio] unsupported PCM format: %d Hz, %d channels\n",
                 sample_rate, channels);
+        record_error("validate_pcm_format", -1);
         return -1;
     }
     if (load_api() != 0) {
@@ -360,6 +399,7 @@ int pulseaudio_backend_open(int sample_rate, int channels,
 
     result = pthread_create(&s_worker, NULL, writer_thread, NULL);
     if (result != 0) {
+        record_error("pthread_create", result);
         log_error("pthread_create", result);
         pulseaudio_backend_close();
         return -1;

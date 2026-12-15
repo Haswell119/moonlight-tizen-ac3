@@ -251,6 +251,7 @@
   "Stereo 3.1": "Stéréo 3.1",
   "5.1": "5.1",
   "5.1 (back)": "5.1 (arrière)",
+  "7.1": "7.1",
   "Select the speaker layout that matches the equipment used for playback. If you use an external decoder, Discrete channels is recommended.": "Sélectionnez la disposition des haut-parleurs correspondant à l’équipement utilisé pour la lecture. Si vous utilisez un décodeur externe, il est recommandé de choisir « Canaux discrets ».",
   "Speaker layout": "Disposition des haut-parleurs",
   "Discrete channels": "Canaux discrets",

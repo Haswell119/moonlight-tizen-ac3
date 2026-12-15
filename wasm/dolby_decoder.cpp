@@ -8,6 +8,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/mem.h>
+#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 }
@@ -259,8 +260,18 @@ bool DolbySoftwareDecoder::ConfigureResampler(const AVFrame* frame) {
     return false;
   }
 
-  // libswresample's default matrix performs the required upmix, downmix,
-  // and channel-layout remapping to the layout registered with EMSS.
+  // Explicit downmix policy for layouts with fewer output channels:
+  // center and surround contributions are mixed at -3 dB; LFE is not
+  // folded into the main channels; FFmpeg does not apply row normalization.
+  // The same matrix builder also performs side/back layout remapping.
+  constexpr double kMinus3Db = 0.70710678118654752440;
+  if (av_opt_set_double(m_Resampler, "center_mix_level", kMinus3Db, 0) < 0 ||
+      av_opt_set_double(m_Resampler, "surround_mix_level", kMinus3Db, 0) < 0 ||
+      av_opt_set_double(m_Resampler, "lfe_mix_level", 0.0, 0) < 0 ||
+      av_opt_set_double(m_Resampler, "rematrix_maxval", 0.0, 0) < 0) {
+    swr_free(&m_Resampler);
+    return false;
+  }
 
   if (swr_init(m_Resampler) < 0) {
     swr_free(&m_Resampler);
@@ -317,8 +328,10 @@ bool DolbySoftwareDecoder::Decode(
       }
     }
 
-    if (!m_IsOpus && m_UpmixEnabled.load(std::memory_order_acquire) &&
-        (m_OutputChannels == 6 || m_OutputChannels == 8)) {
+    // Every conversion to a larger speaker layout uses FFmpeg's surround
+    // upmixer. It supports stereo -> 3.1/5.1/7.1 and 5.1 -> 7.1 while
+    // retaining the original multichannel content in the latter case.
+    if (m_OutputChannels > m_Frame->ch_layout.nb_channels) {
 #if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
       if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
         surround_matrix_init(&m_MatrixState, 48000);

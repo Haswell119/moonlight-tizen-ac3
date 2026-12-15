@@ -1226,8 +1226,8 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     auto registeredChannelCount = [](samsung::wasm::ChannelLayout, int actualChannelCount) {
       return actualChannelCount;
     };
-    // This preference is EMSS track metadata only. FFmpeg decoding and encoding
-    // retain their fixed channel mapping, independently of this declaration.
+    // The preference selects the EMSS layout when it matches the actual channel
+    // count. The Opus-to-Dolby encoder also honors the compatible 5.1 side/back order.
     auto selectedDolbyChannelLayout = [](const std::string& value, int actualChannelCount) {
       // A stereo source is always registered as stereo. Never claim that it
       // contains additional channels because a different speaker layout is saved.
@@ -1456,8 +1456,8 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           const auto targetSampleFormat = kOpusDolbyTranscodeEac3
             ? samsung::wasm::SampleFormat::kEac3
             : samsung::wasm::SampleFormat::kAc3;
-          ClLogMessage("Adapting Opus to %s for the selected Dolby playback route (%d channels)\n",
-            targetCodecName, outputChannels);
+          ClLogMessage("Adapting Opus to %s for the selected Dolby playback route (%d output channels)\n",
+            targetCodecName, trackChannelCount);
           const int addResult = addAudioTrack(
             samsung::wasm::ElementaryAudioTrackConfig {
               targetMimeType,

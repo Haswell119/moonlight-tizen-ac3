@@ -375,29 +375,56 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   // Calculate the frame duration based on the samples per frame (240) and sample rate (48000)
   s_frameDuration = FrameDuration(opusConfig->samplesPerFrame, opusConfig->sampleRate);
 
-  // Process in Moonlight with Opus input now uses FFmpeg directly, so the
-  // same decoder can host the surround filter without an intermediate libopus stage.
+  // Decode the host's Opus channel count unchanged, then resample/remap to
+  // the channel layout registered with EMSS.
   s_OpusPcmDecoderInitialized = false;
   if (s_AudioBackend == AudioBackend::Emss &&
       (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
        (g_Instance->m_AudioPlaybackMode == "WMP_MOONLIGHT_PCM" &&
         !g_Instance->m_OpticalOutputEnabled))) {
-    // Preserve Moonlight's fixed Opus channel mapping independently of EMSS metadata.
-    const bool useBackSurround = true;
+    const int inputChannels = opusConfig->channelCount;
+    const std::string& selectedLayout = g_Instance->m_DolbyChannelLayout;
+    DolbyOpusOutputLayout outputLayout = DolbyOpusOutputLayout::Discrete;
+    int outputChannels = inputChannels;
+    if (selectedLayout == "Stereo") {
+      outputLayout = DolbyOpusOutputLayout::Stereo;
+      outputChannels = 2;
+    } else if (selectedLayout == "Surround") {
+      outputLayout = DolbyOpusOutputLayout::Surround;
+      outputChannels = 3;
+    } else if (selectedLayout == "3_1") {
+      outputLayout = DolbyOpusOutputLayout::ThreeOne;
+      outputChannels = 4;
+    } else if (selectedLayout == "Normal") {
+      outputLayout = DolbyOpusOutputLayout::FiveOne;
+      outputChannels = 6;
+    } else if (selectedLayout == "Back") {
+      outputLayout = DolbyOpusOutputLayout::FiveOneBack;
+      outputChannels = 6;
+    } else if (selectedLayout == "7_1") {
+      outputLayout = DolbyOpusOutputLayout::SevenOne;
+      outputChannels = 8;
+    }
+
+    // EMSS receives PCM in the selected speaker layout. kDiscrete instead
+    // preserves the actual 2/6/8-channel layout negotiated with the host.
+    s_channelCount = static_cast<size_t>(outputChannels);
+    s_sampleRate = 48000;
     if (!s_DolbyDecoder.InitializeOpus(
-          opusConfig->sampleRate, static_cast<int>(s_channelCount),
+          opusConfig->sampleRate, inputChannels, outputChannels,
           opusConfig->streams, opusConfig->coupledStreams,
-          opusConfig->mapping, useBackSurround)) {
-      ClLogMessage("Failed to initialize FFmpeg Opus software decoder (%d channels)\n",
-        static_cast<int>(s_channelCount));
+          opusConfig->mapping, outputLayout)) {
+      ClLogMessage("Failed to initialize FFmpeg Opus software decoder "
+        "(%d input, %d output channels)\\n", inputChannels, outputChannels);
       return -1;
     }
     s_OpusPcmDecoderInitialized = true;
     g_Instance->m_OpusSoftwareDecode.store(true, std::memory_order_release);
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
-    ClLogMessage("Initialized FFmpeg Opus software decoder (%d channels, 48 kHz PCM)\n",
-      static_cast<int>(s_channelCount));
+    ClLogMessage("Initialized FFmpeg Opus software decoder "
+      "(%d input -> %d output channels, 48 kHz PCM)\\n",
+      inputChannels, outputChannels);
   } else {
     g_Instance->m_OpusDecoder = opus_multistream_decoder_create(
       opusConfig->sampleRate, opusConfig->channelCount,

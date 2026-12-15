@@ -771,5 +771,7 @@
   "Your network connection does not seem stable enough.": "Ihre Netzwerkverbindung scheint nicht stabil genug zu sein.",
   "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Ihre Netzwerkverbindung ist nicht leistungsfähig genug. Reduzieren Sie die Video-Bitrate oder verwenden Sie eine schnellere Verbindung.",
   "Surround upmix failed": "Surround-Upmix fehlgeschlagen",
-  "Surround upmix unavailable": "Surround-Upmix nicht verfügbar"
+  "Surround upmix unavailable": "Surround-Upmix nicht verfügbar",
+  "Angeforderte Audiokanäle": "Angeforderte Audiokanäle",
+  "Lege fest, wie viele Audiokanäle beim GameStream-Host angefordert werden. Dies bestimmt weder die Lautsprecheranordnung noch die Anzahl der Kanäle, die dein Fernseher letztendlich wiedergibt.": "Lege fest, wie viele Audiokanäle beim GameStream-Host angefordert werden. Dies bestimmt weder die Lautsprecheranordnung noch die Anzahl der Kanäle, die dein Fernseher letztendlich wiedergibt."
 }

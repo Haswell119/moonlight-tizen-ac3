@@ -777,5 +777,8 @@
   "Your app is already up to date! You're on the latest version.": "Your app is already up to date! You're on the latest version.",
   "Your list is currently empty. Please add your favorite apps to the list.": "Your list is currently empty. Please add your favorite apps to the list.",
   "Your network connection does not seem stable enough.": "Your network connection does not seem stable enough.",
-  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection."
+  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.",
+  "Request 2 channels": "Request 2 channels",
+  "Request 6 channels": "Request 6 channels",
+  "Request 8 channels": "Request 8 channels"
 }

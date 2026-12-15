@@ -105,8 +105,6 @@ bool DolbySoftwareDecoder::InitializeOpus(
 
   m_OutputChannels = outputChannels;
   m_IsOpus = true;
-  surround_matrix_init(&m_MatrixState, 48000);
-  m_MatrixResetRequested.store(false, std::memory_order_relaxed);
   // The Opus input layout is only known from the decoded packet configuration.
   // Configure the resampler on the first decoded frame, not with an output-layout
   // scratch frame.
@@ -420,8 +418,7 @@ bool DolbySoftwareDecoder::Decode(
     samplesPerChannel += convertedSamples;
   }
 
-  // A valid Opus packet may produce no output yet while the surround filter
-  // accumulates its first 512-sample processing hop. The caller handles empty PCM.
+  // A valid packet may produce no decoded samples yet. The caller handles empty PCM.
   return true;
 }
 

@@ -553,8 +553,8 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     return;
   }
 
-  // Negotiated AC-3/E-AC-3 frames are either submitted as compressed passthrough
-  // or decoded by FFmpeg when the user explicitly selects Software.
+  // Native AC-3/E-AC-3 frames remain compressed and are submitted to EMSS.
+  // The selected EMSS DecodingMode controls how the TV processes the track.
   if (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated()) {
     if (s_AudioBackend != AudioBackend::Emss || !g_Instance->m_AudioStarted) {
       return;

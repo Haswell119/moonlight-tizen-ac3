@@ -145,6 +145,7 @@ void MoonlightInstance::SetDolbyChannelLayout(const std::string& channelLayout) 
     channelLayout == "3_1" ||
     channelLayout == "Normal" ||
     channelLayout == "Back" ||
+    channelLayout == "7_1" ||
     channelLayout == "Discrete";
   m_DolbyChannelLayout = validLayout ? channelLayout : "Discrete";
   PostToJs("Setting EMSS Dolby channel layout to: " + m_DolbyChannelLayout);

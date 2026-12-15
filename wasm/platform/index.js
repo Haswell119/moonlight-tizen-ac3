@@ -10956,7 +10956,10 @@ function updateAudioPlaybackModeMenuAvailability() {
         allowed.push('EMSS_DOLBY_HARDWARE_FALLBACK', 'EMSS_DOLBY_TV');
       }
     } else {
-      allowed.push('EMSS_OPUS_SOFTWARE');
+      allowed.push('EMSS_OPUS_HARDWARE', 'EMSS_OPUS_SOFTWARE');
+      if (audioPlaybackCapabilities.hasDecodingMode) {
+        allowed.push('EMSS_OPUS_HARDWARE_FALLBACK', 'EMSS_OPUS_TV');
+      }
       if (stereo) allowed.push('WEBAUDIO');
     }
   }

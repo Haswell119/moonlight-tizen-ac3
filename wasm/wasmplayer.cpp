@@ -1221,10 +1221,18 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     const char* compressedDecodingModeName = useHardwareFallback
       ? "HardwareWithFallback" : (useSoftwareDecoding ? "Software" : "Hardware");
     const auto pcmDecodingMode = samsung::wasm::DecodingMode::kHardware;
-    // The track's channel count describes the actual encoded payload, not the
-    // selected channel-layout metadata.
-    auto registeredChannelCount = [](samsung::wasm::ChannelLayout, int actualChannelCount) {
-      return actualChannelCount;
+    // The overlay reports the channel layout registered with EMSS. Discrete
+    // layouts retain the actual payload channel count.
+    auto registeredChannelCount = [](samsung::wasm::ChannelLayout channelLayout, int actualChannelCount) {
+      switch (channelLayout) {
+        case samsung::wasm::ChannelLayout::kStereo: return 2;
+        case samsung::wasm::ChannelLayout::kSurround: return 3;
+        case samsung::wasm::ChannelLayout::k3_1: return 4;
+        case samsung::wasm::ChannelLayout::k5_1:
+        case samsung::wasm::ChannelLayout::k5_1Back: return 6;
+        case samsung::wasm::ChannelLayout::k7_1: return 8;
+        default: return actualChannelCount;
+      }
     };
     // The selected speaker layout is independent of the number of channels
     // negotiated with the host or present in the encoded audio payload.

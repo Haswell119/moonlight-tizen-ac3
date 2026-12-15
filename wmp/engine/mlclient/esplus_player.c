@@ -455,7 +455,11 @@ static void load_cfg(void)
      * above 150 ms before requesting a seek. The environment variable can
      * override the threshold; zero explicitly disables catch-up. */
     esplus_cfg.catchup_ms = mlc_env_int("MLENGINE_CATCHUP_MS", 150);
-    if (!s_api.get_playing_time || !s_api.seek) esplus_cfg.catchup_ms = 0;
+    /* The NUDGE preference is the master switch for all three latency
+     * correction mechanisms: PTS NUDGE, catch-up seeks and startup seeks. */
+    if (esplus_cfg.latency_mode == ESPLUS_LAT_OFF ||
+        !s_api.get_playing_time || !s_api.seek)
+        esplus_cfg.catchup_ms = 0;
     /* Arrival timestamps need no player query; nudge requires the optional playback clock. */
     if (esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE && !s_api.get_playing_time)
         esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
@@ -3671,7 +3675,15 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
 #ifdef WMP_NUDGE_OBSERVER_ENABLE
                 __atomic_store_n(&s_startup_sync_observer_recovered, 0, __ATOMIC_RELEASE);
 #endif
-                __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_IN_PROGRESS, __ATOMIC_RELEASE);
+                if (esplus_cfg.latency_mode == ESPLUS_LAT_OFF) {
+                    /* Without NUDGE, do not run the initial seek/synchronization
+                     * phase. Publish readiness immediately; esplus_video_ready()
+                     * will still perform the normal session/audio activation. */
+                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNCED, __ATOMIC_RELEASE);
+                    MLT("startup sync: disabled with NUDGE; no initial seek will be issued");
+                } else {
+                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_IN_PROGRESS, __ATOMIC_RELEASE);
+                }
                 __atomic_store_n(&s_started, 1, __ATOMIC_RELEASE);
                 pthread_cond_broadcast(&s_state_cv);
             } else {

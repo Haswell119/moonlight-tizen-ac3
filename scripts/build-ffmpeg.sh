@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EMSDK_ROOT="${EMSDK:-/opt/emscripten-release-bundle/emsdk}"
-FFMPEG_VERSION="9.0.2-surround-upmix"
+FFMPEG_VERSION="9.0.2-surround-upmix-v2"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_WORK_DIR:-$ROOT/ffmpeg-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"

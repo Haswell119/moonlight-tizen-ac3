@@ -1066,9 +1066,14 @@ int AudEsplus_UsesPulseAudio(void)
 
 static void pulseaudio_renderer_error(int error_code, void *userdata)
 {
+    char operation[64] = "audio_out_write";
+    int native_error = error_code;
     (void)userdata;
+    pulseaudio_backend_get_last_error(operation, sizeof(operation), &native_error);
+    mldiag_pulseaudio_error(operation, native_error, s_channel_count, s_sample_rate);
     __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
-    ALOG("PulseAudio output failed asynchronously: %d; terminating stream\n", error_code);
+    ALOG("PulseAudio output failed asynchronously: %s returned %d; terminating stream\n",
+         operation, native_error);
     LiReportVideoRendererError();
 }
 
@@ -1214,7 +1219,8 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         if (channel_count <= 0 ||
             channel_count > AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT) {
             MLT("Dolby audio init failed: invalid channel count %d", channel_count);
-            esplus_audio_registration_complete(0);
+            if (s_audio_playback_mode != ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO)
+                esplus_audio_registration_complete(0);
             return -1;
         }
         s_sample_rate = DOLBY_SAMPLE_RATE;
@@ -1223,7 +1229,8 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     } else if (opus_head_build(config) != 0) {
         ALOG("invalid Opus multistream configuration\n");
         MLT("native Opus configuration rejected");
-        esplus_audio_registration_complete(0);
+        if (s_audio_playback_mode != ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO)
+            esplus_audio_registration_complete(0);
         return -1;
     }
 
@@ -1507,6 +1514,8 @@ static void ar_decodePlay(char *data, int len)
         if (decode_result != 0) {
             audio_surround_upmix_complete(upmix_request_id, 0);
             __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
+            mldiag_pulseaudio_error("ffmpeg_decode", decode_result,
+                                    s_channel_count, s_sample_rate);
             ALOG("FFmpeg native PCM decode failed; terminating stream without fallback\n");
             LiReportVideoRendererError();
             goto producer_done;
@@ -1515,6 +1524,8 @@ static void ar_decodePlay(char *data, int len)
         if (samples > 0 && pcm != NULL &&
             pulseaudio_backend_write(pcm, samples) != 0) {
             __atomic_store_n(&s_pulseaudio_failed, 1, __ATOMIC_RELEASE);
+            mldiag_pulseaudio_error("audio_queue_write", -1,
+                                    s_channel_count, s_sample_rate);
             ALOG("PulseAudio PCM queue rejected data; terminating stream without fallback\n");
             LiReportVideoRendererError();
             goto producer_done;

@@ -2343,6 +2343,8 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
     : activeDecodingMode == 2 ? "Software"
     : "Unknown";
   const char* layout = channels == 2 ? "Stereo" :
+    channels == 3 ? "3.0" :
+    channels == 4 ? "3.1" :
     channels == 6 ? "5.1" : channels == 8 ? "7.1" : "-";
   const bool highQualityRequested = LiGetRequestedAudioQuality() == 1;
   const int hostReportedQuality = LiGetHostReportedAudioQuality();

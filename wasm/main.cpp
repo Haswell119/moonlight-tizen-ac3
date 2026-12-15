@@ -609,11 +609,6 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     m_StatsLayoutAudioReady.store(true, std::memory_order_release);
   }
 
-  // Dolby negotiation in EMSS always requests a six-channel host stream.
-  if (opticalOutputEnabled && m_AudioBackend == AudioBackend::Emss) {
-    audioConfig = "51Surround";
-  }
-
   // Initialize the audio configuration with default value
   m_StreamConfig.audioConfiguration = 0;
   // Handle setting of audio configuration values ​​based on the selected audio

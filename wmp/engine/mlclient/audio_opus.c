@@ -20,6 +20,7 @@
 #include "esplus_player.h"
 #include "esplus_stats.h"
 #include "mltrace.h"
+#include "mldiag.h"
 
 
 #define ALOG(...) fprintf(stderr, "[audio] " __VA_ARGS__)
@@ -1240,24 +1241,31 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
         if (decoder_result != 0) {
             ALOG("FFmpeg native PCM decoder initialization failed (channels=%d rate=%d)\n",
                  s_channel_count, s_sample_rate);
+            mldiag_pulseaudio_error("ffmpeg_decoder_init", decoder_result,
+                                    s_channel_count, s_sample_rate);
             pthread_mutex_lock(&s_audio_lifecycle_lock);
             s_audio_accepting = 0;
             s_audio_closing = 1;
             pthread_cond_broadcast(&s_audio_lifecycle_cond);
             pthread_mutex_unlock(&s_audio_lifecycle_lock);
-            esplus_audio_registration_complete(0);
             return -1;
         }
         if (pulseaudio_backend_open(s_sample_rate, s_channel_count,
                                     pulseaudio_renderer_error, NULL) != 0) {
-            ALOG("PulseAudio output initialization failed; no fallback is permitted\n");
+            char pulse_operation[64] = "unknown";
+            int pulse_error = -1;
+            pulseaudio_backend_get_last_error(pulse_operation, sizeof(pulse_operation),
+                                              &pulse_error);
+            ALOG("PulseAudio output initialization failed: %s returned %d (%d channels at %d Hz); no fallback is permitted\n",
+                 pulse_operation, pulse_error, s_channel_count, s_sample_rate);
+            mldiag_pulseaudio_error(pulse_operation, pulse_error,
+                                    s_channel_count, s_sample_rate);
             dolby_pcm_decoder_cleanup();
             pthread_mutex_lock(&s_audio_lifecycle_lock);
             s_audio_accepting = 0;
             s_audio_closing = 1;
             pthread_cond_broadcast(&s_audio_lifecycle_cond);
             pthread_mutex_unlock(&s_audio_lifecycle_lock);
-            esplus_audio_registration_complete(0);
             return -1;
         }
         s_pulseaudio_active = 1;

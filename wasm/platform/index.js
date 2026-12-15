@@ -10842,9 +10842,6 @@ function updateDolbyAudioAdvancedSettings() {
   const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   const engineValue = preferences && preferences.streamingEngine;
   const engine = engineValue === 'WMP' ? 'ESPLUSPLAYER' : (engineValue || 'EMSS');
-  const dolbyValue = preferences && preferences.ac3AudioMode;
-  const dolbyPreferenceEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  const dolbyEnabled = audioEnabled && dolbyPreferenceEnabled;
   // The speaker layout is EMSS track metadata shared by Opus and Dolby.
   // ESPlusPlayer does not consume it, and PulseAudio has a fixed stereo route.
   const emssLayoutAvailable = engine === 'EMSS' && audioEnabled &&

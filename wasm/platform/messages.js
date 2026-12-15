@@ -2518,7 +2518,7 @@ function handleMessage(msg) {
   // Native callbacks may already be queued when the stream stops. They must not
   // overwrite the new closing title/status once termination has begun.
   if (streamTerminationTransitionActive &&
-      /^(?:ProgressMsg: |TransientMsg: |DialogMsg: |MediaPipelineErrorMsg: |VideoTrackCloseErrorMsg: |H264TrackRejectedMsg: |VideoTrackNotSupportedMsg: |VideoTrackConfigInvalidMsg: |AudioTrackNotSupportedMsg: |AudioTrackAddFailedMsg: |VideoTrackAddFailedMsg: )/.test(String(msg))) {
+      /^(?:ProgressMsg: |TransientMsg: |DialogMsg: |MediaPipelineErrorMsg: |VideoTrackCloseErrorMsg: |H264TrackRejectedMsg: |VideoTrackNotSupportedMsg: |VideoTrackConfigInvalidMsg: |AudioTrackNotSupportedMsg: |AudioTrackAddFailedMsg: |VideoTrackAddFailedMsg: |EmssUnexpectedSourceClosedMsg: )/.test(String(msg))) {
     return;
   }
 
@@ -2686,7 +2686,7 @@ function handleMessage(msg) {
       if (directStreamHasError) {
         // Smart Hub has no diagnostic dialog: keep every failure status concise.
         directClosingMessage = streamMediaPipelineErrorMessage
-          ? t('The TV media player reported an error.')
+          ? streamMediaPipelineErrorMessage
           : (streamVideoTrackNotSupportedMessage || streamAudioTrackNotSupportedMessage || (streamH264TrackRejectionMessage
             ? t('The TV rejected the H.264 video configuration.')
             : ((streamDialogMessage || streamVideoTrackCloseErrorMessage)
@@ -2879,7 +2879,7 @@ function handleMessage(msg) {
 
     if (hasStreamError && errorCode === 0) {
       transitionStatusMessage = streamMediaPipelineErrorMessage
-        ? t('The TV media player reported an error.')
+        ? streamMediaPipelineErrorMessage
         : (streamVideoTrackNotSupportedMessage || streamAudioTrackNotSupportedMessage ||
           streamDialogMessage || streamH264TrackRejectionMessage || streamVideoTrackCloseErrorMessage ||
           t('Connection to %1$s lost.', activeStreamHostName));
@@ -3312,6 +3312,17 @@ function handleMessage(msg) {
       $('#wasm_module').css('display', '');
       $('#wasm_module').focus();
     }
+  } else if (msg.indexOf('EmssUnexpectedSourceClosedMsg: ') === 0) {
+    // The native callback has already established that no intentional teardown was underway.
+    if (window._manualStreamStopRequested || window._streamTerminationRecoveryInProgress ||
+        window._streamStartupFailureHandled) {
+      console.log('%c[messages.js, handleMessage]', 'color: gray;', 'Ignoring unexpected EMSS source-close notification after another termination path has started.');
+      return;
+    }
+    pendingMediaPipelineErrorMessage = t('The TV media player closed unexpectedly.');
+    pendingMediaPipelineApiMessage = msg.replace('EmssUnexpectedSourceClosedMsg: ', '');
+    stopStreamAfterMediaPipelineError();
+    $('#loadingSpinnerMessage').text(pendingMediaPipelineErrorMessage);
   } else if (msg.indexOf('MediaPipelineErrorMsg: ') === 0) {
     // MediaSource may report a format error while it is being closed. Such a
     // callback is a teardown side effect, not a failure of the active stream.

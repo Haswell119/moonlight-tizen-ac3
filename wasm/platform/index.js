@@ -10783,7 +10783,9 @@ function updateAudioBackendSettings() {
   var engineValue = preferences && preferences.streamingEngine;
   var dolbyForces51 = dolbyEnabled && engineValue !== 'WMP' && engineValue !== 'ESPLUSPLAYER' &&
     (!configSummarySnapshot || configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO');
-  setAudioButtonEnabled('#selectAudio', audioEnabled && !dolbyForces51);
+  var pulseAudioSelected = configSummarySnapshot &&
+    configSummarySnapshot.audioPlaybackMode === 'WMP_PULSEAUDIO';
+  setAudioButtonEnabled('#selectAudio', audioEnabled && !pulseAudioSelected && !dolbyForces51);
   setAudioSwitchEnabled('#ac3AudioModeBtn', '#ac3AudioModeSwitch', audioEnabled);
   setAudioSwitchEnabled('#audioSyncBtn', '#audioSyncSwitch',
     audioEnabled && (backend === 'EMSS' || backend === 'ESPLUSPLAYER'));

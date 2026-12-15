@@ -1226,23 +1226,15 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     auto registeredChannelCount = [](samsung::wasm::ChannelLayout, int actualChannelCount) {
       return actualChannelCount;
     };
-    // The preference selects the EMSS layout when it matches the actual channel
-    // count. The Opus-to-Dolby encoder also honors the compatible 5.1 side/back order.
-    auto selectedDolbyChannelLayout = [](const std::string& value, int actualChannelCount) {
-      // A stereo source is always registered as stereo. Never claim that it
-      // contains additional channels because a different speaker layout is saved.
-      if (actualChannelCount == 2) return samsung::wasm::ChannelLayout::kStereo;
-      if (value == "Discrete") return samsung::wasm::ChannelLayout::kDiscrete;
-      if (actualChannelCount == 6) {
-        // Only the two six-channel layouts are compatible with a 5.1 payload.
-        return value == "Normal"
-          ? samsung::wasm::ChannelLayout::k5_1
-          : samsung::wasm::ChannelLayout::k5_1Back;
-      }
-      if (actualChannelCount == 8) {
-        // A 7.1 payload cannot be described as stereo or 5.1.
-        return samsung::wasm::ChannelLayout::k7_1;
-      }
+    // The selected speaker layout is independent of the number of channels
+    // negotiated with the host or present in the encoded audio payload.
+    auto selectedDolbyChannelLayout = [](const std::string& value) {
+      if (value == "Stereo") return samsung::wasm::ChannelLayout::kStereo;
+      if (value == "Surround") return samsung::wasm::ChannelLayout::kSurround;
+      if (value == "3_1") return samsung::wasm::ChannelLayout::k3_1;
+      if (value == "Normal") return samsung::wasm::ChannelLayout::k5_1;
+      if (value == "Back") return samsung::wasm::ChannelLayout::k5_1Back;
+      if (value == "7_1") return samsung::wasm::ChannelLayout::k7_1;
       return samsung::wasm::ChannelLayout::kDiscrete;
     };
     auto registeredAudioCodec = [](samsung::wasm::SampleFormat format) {
@@ -1386,18 +1378,16 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       samsung::wasm::ChannelLayout channelLayout;
       switch (channelCount) {
         case 2:
-          channelLayout = samsung::wasm::ChannelLayout::kStereo;
-          break;
         case 6:
         case 8:
-          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout, channelCount);
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         default:
-          ClLogMessage("Unsupported channel layout for negotiated Dolby audio: %d\n", channelCount);
+          ClLogMessage("Unsupported channel count for negotiated Dolby audio: %d\\n", channelCount);
           return -1;
       }
 
-      // Keep native AC-3/E-AC-3 compressed for EMSS in every Dolby mode.
+      // Keep native AC-3//E-AC-3 compressed for EMSS in every Dolby mode.
       // The selected mode controls only EMSS's DecodingMode.
       const char* mimeType = isEac3
         ? "audio/mp4; codecs=\"ec-3\"" : "audio/mp4; codecs=\"ac-3\"";
@@ -1434,15 +1424,12 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       samsung::wasm::ChannelLayout channelLayout;
       switch (trackChannelCount) {
         case 2:
-          channelLayout = samsung::wasm::ChannelLayout::kStereo;
-          break;
         case 6:
         case 8:
-          channelLayout = selectedDolbyChannelLayout(
-            g_Instance->m_DolbyChannelLayout, trackChannelCount);
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         default:
-          ClLogMessage("Unsupported channel layout for Opus audio: %d\n", trackChannelCount);
+          ClLogMessage("Unsupported channel count for Opus audio: %d\\n", trackChannelCount);
           return -1;
       }
 

@@ -1387,7 +1387,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           return -1;
       }
 
-      // Keep native AC-3//E-AC-3 compressed for EMSS in every Dolby mode.
+      // Keep native AC-3/E-AC-3 compressed for EMSS in every Dolby mode.
       // The selected mode controls only EMSS's DecodingMode.
       const char* mimeType = isEac3
         ? "audio/mp4; codecs=\"ec-3\"" : "audio/mp4; codecs=\"ac-3\"";

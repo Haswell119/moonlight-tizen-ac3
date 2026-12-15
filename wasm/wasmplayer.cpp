@@ -523,10 +523,9 @@ void MoonlightInstance::AudioTrackListener::OnTrackOpen() {
   m_Instance->m_AudioTrackDecodingMode.store(activeDecodingMode);
   const bool emssHardwareActive = activeDecodingMode == 1;
   if (m_Instance->m_OpusToDolbyTranscode.load()) {
-    // FFmpeg has already transformed the host Opus stream into Dolby.
-    // The path is software-processed regardless of EMSS's output decoder mode.
-    m_Instance->m_DolbyHardwareActive.store(false);
-    ClLogMessage("Opus-to-Dolby fallback: %s output track opened; active decoder mode=%s\n",
+    // FFmpeg adapts the input codec, but EMSS still owns the output decoder.
+    m_Instance->m_DolbyHardwareActive.store(emssHardwareActive);
+    ClLogMessage("Opus-to-Dolby transcode: %s output track opened; active EMSS decoder mode=%s\n",
       kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3",
       emssHardwareActive ? "Hardware" : "Software/unknown");
   } else if (m_Instance->m_OpusPassthrough.load()) {
@@ -1194,8 +1193,14 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       g_Instance->m_AudioPlaybackMode = g_Instance->m_OpticalOutputEnabled
         ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_HARDWARE";
     } else if (g_Instance->m_AudioPlaybackMode == "WMP_MOONLIGHT_PCM") {
+      // Dolby output is always kept compressed until EMSS, even if an old
+      // preference still contains the legacy Moonlight-PCM route.
       g_Instance->m_AudioPlaybackMode = g_Instance->m_OpticalOutputEnabled
-        ? "EMSS_DOLBY_SOFTWARE" : "EMSS_OPUS_SOFTWARE";
+        ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_SOFTWARE";
+    }
+    if (g_Instance->m_OpticalOutputEnabled &&
+        g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
+      g_Instance->m_AudioPlaybackMode = "EMSS_DOLBY_HARDWARE";
     }
     ClLogMessage("Resolved EMSS audio playback route: %s (Dolby requested=%s)\n",
       g_Instance->m_AudioPlaybackMode.c_str(),
@@ -1219,27 +1224,29 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     const char* compressedDecodingModeName = useHardwareFallback
       ? "HardwareWithFallback" : (useSoftwareDecoding ? "Software" : "Hardware");
     const auto pcmDecodingMode = samsung::wasm::DecodingMode::kHardware;
-    auto registeredChannelCount = [](samsung::wasm::ChannelLayout layout, int fallbackCount) {
-      switch (layout) {
-        case samsung::wasm::ChannelLayout::kStereo: return 2;
-        case samsung::wasm::ChannelLayout::kSurround: return 3;
-        case samsung::wasm::ChannelLayout::k3_1: return 4;
-        case samsung::wasm::ChannelLayout::k5_1:
-        case samsung::wasm::ChannelLayout::k5_1Back: return 6;
-        case samsung::wasm::ChannelLayout::k7_1: return 8;
-        default: return fallbackCount;
-      }
+    // The track's channel count describes the actual encoded payload, not the
+    // selected channel-layout metadata.
+    auto registeredChannelCount = [](samsung::wasm::ChannelLayout, int actualChannelCount) {
+      return actualChannelCount;
     };
     // This preference is EMSS track metadata only. FFmpeg decoding and encoding
     // retain their fixed channel mapping, independently of this declaration.
-    auto selectedDolbyChannelLayout = [](const std::string& value) {
-      if (value == "Stereo") return samsung::wasm::ChannelLayout::kStereo;
-      if (value == "Surround") return samsung::wasm::ChannelLayout::kSurround;
-      if (value == "3_1") return samsung::wasm::ChannelLayout::k3_1;
-      if (value == "Normal") return samsung::wasm::ChannelLayout::k5_1;
-      if (value == "7_1") return samsung::wasm::ChannelLayout::k7_1;
+    auto selectedDolbyChannelLayout = [](const std::string& value, int actualChannelCount) {
+      // A stereo source is always registered as stereo. Never claim that it
+      // contains additional channels because a different speaker layout is saved.
+      if (actualChannelCount == 2) return samsung::wasm::ChannelLayout::kStereo;
       if (value == "Discrete") return samsung::wasm::ChannelLayout::kDiscrete;
-      return samsung::wasm::ChannelLayout::k5_1Back;
+      if (actualChannelCount == 6) {
+        // Only the two six-channel layouts are compatible with a 5.1 payload.
+        return value == "Normal"
+          ? samsung::wasm::ChannelLayout::k5_1
+          : samsung::wasm::ChannelLayout::k5_1Back;
+      }
+      if (actualChannelCount == 8) {
+        // A 7.1 payload cannot be described as stereo or 5.1.
+        return samsung::wasm::ChannelLayout::k7_1;
+      }
+      return samsung::wasm::ChannelLayout::kDiscrete;
     };
     auto registeredAudioCodec = [](samsung::wasm::SampleFormat format) {
       switch (format) {
@@ -1386,77 +1393,65 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           break;
         case 6:
         case 8:
-          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout, channelCount);
           break;
         default:
           ClLogMessage("Unsupported channel layout for negotiated Dolby audio: %d\n", channelCount);
           return -1;
       }
 
-      if (g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
-        ClLogMessage("Using FFmpeg Dolby decode to PCM for Moonlight processing\n");
-        g_Instance->m_DolbySoftwareDecode.store(true);
-        const int addResult = addPcmTrack(channelLayout, channelCount, codecName, compressedDecodingModeName);
-        if (addResult != 0) return addResult;
-      } else if (g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_HARDWARE" ||
-                 g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_HARDWARE_FALLBACK" ||
-                 g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_TV") {
-        const char* mimeType = isEac3
-          ? "audio/mp4; codecs=\"ec-3\"" : "audio/mp4; codecs=\"ac-3\"";
-        const auto sampleFormat = isEac3
-          ? samsung::wasm::SampleFormat::kEac3
-          : samsung::wasm::SampleFormat::kAc3;
-        ClLogMessage("Attempting compressed EMSS %s passthrough (%d channels, decoding=%s)\n",
-          codecName, channelCount,
-          compressedDecodingModeName);
-        const int addResult = addAudioTrack(
-          samsung::wasm::ElementaryAudioTrackConfig {
-            mimeType,
-            {},
-            compressedDecodingMode,
-            sampleFormat,
-            channelLayout,
-            kSampleRate,
-          },
-          codecName, compressedDecodingModeName, codecName, compressedDecodingModeName);
-        if (addResult != 0) {
-          ClLogMessage("Failed to create the selected %s audio track (error=%d)\n",
-            codecName, addResult);
-          return addResult;
-        }
-        g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
-        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, channelCount));
-        g_Instance->m_DolbySoftwareDecode.store(false);
-      } else {
-        ClLogMessage("Selected audio playback mode '%s' cannot handle negotiated %s input\n",
-          g_Instance->m_AudioPlaybackMode.c_str(), codecName);
-        return -1;
+      // Keep native AC-3/E-AC-3 compressed for EMSS in every Dolby mode.
+      // The selected mode controls only EMSS's DecodingMode.
+      const char* mimeType = isEac3
+        ? "audio/mp4; codecs=\"ec-3\"" : "audio/mp4; codecs=\"ac-3\"";
+      const auto sampleFormat = isEac3
+        ? samsung::wasm::SampleFormat::kEac3
+        : samsung::wasm::SampleFormat::kAc3;
+      ClLogMessage("Attempting compressed EMSS %s track (%d channels, decoding=%s)\n",
+        codecName, channelCount, compressedDecodingModeName);
+      const int addResult = addAudioTrack(
+        samsung::wasm::ElementaryAudioTrackConfig {
+          mimeType,
+          {},
+          compressedDecodingMode,
+          sampleFormat,
+          channelLayout,
+          kSampleRate,
+        },
+        codecName, compressedDecodingModeName, codecName, compressedDecodingModeName);
+      if (addResult != 0) {
+        ClLogMessage("Failed to create the selected %s audio track (error=%d)\n",
+          codecName, addResult);
+        return addResult;
       }
+      g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
+      g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, channelCount));
+      g_Instance->m_DolbySoftwareDecode.store(false);
     } else {
       g_Instance->m_DolbySoftwareDecode.store(false);
       const int outputChannels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+      // E-AC-3 output is limited to 5.1. The source request can remain 7.1,
+      // but the registered/transcoded track must report its actual six channels.
+      const int trackChannelCount = g_Instance->m_OpticalOutputEnabled &&
+        kOpusDolbyTranscodeEac3 && outputChannels == 8 ? 6 : outputChannels;
       samsung::wasm::ChannelLayout channelLayout;
-      switch (outputChannels) {
+      switch (trackChannelCount) {
         case 2:
           channelLayout = samsung::wasm::ChannelLayout::kStereo;
           break;
         case 6:
         case 8:
-          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
+          channelLayout = selectedDolbyChannelLayout(
+            g_Instance->m_DolbyChannelLayout, trackChannelCount);
           break;
         default:
-          ClLogMessage("Unsupported channel layout for Opus audio: %d\n", outputChannels);
+          ClLogMessage("Unsupported channel layout for Opus audio: %d\n", trackChannelCount);
           return -1;
       }
 
-      // If Dolby is requested but the host fell back to Opus, preserve the
-      // selected EMSS decoding mode while adapting the compressed input.
-      // Moonlight processing is the exception: libopus produces PCM directly,
-      // avoiding an unnecessary Opus -> Dolby -> PCM encode/decode cycle.
-      const bool processOpusInMoonlight =
-        g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
-        g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE";
-      if (g_Instance->m_OpticalOutputEnabled && !processOpusInMoonlight) {
+      // When Dolby is enabled, Opus is always converted to E-AC-3 before
+      // registration, regardless of the selected EMSS decoding mode.
+      if (g_Instance->m_OpticalOutputEnabled) {
         const char* targetCodecName = kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3";
         {
           const char* targetMimeType = kOpusDolbyTranscodeEac3
@@ -1482,7 +1477,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
             return addResult;
           }
           g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(targetSampleFormat));
-          g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, outputChannels));
+          g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, trackChannelCount));
           g_Instance->m_OpusToDolbyTranscode.store(true);
         }
       } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_HARDWARE" ||
@@ -1507,7 +1502,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           return addResult;
         }
         g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
-        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, outputChannels));
+        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, trackChannelCount));
         g_Instance->m_OpusPassthrough.store(true);
       } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
                  g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {

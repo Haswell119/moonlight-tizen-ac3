@@ -61,7 +61,7 @@ void AudDecSetSurroundUpmixEnabled(bool enabled) {
   }
 
   if (s_OpusPcmDecoderInitialized) {
-    // A stereo Opus source remains stereo; do not synthesize extra channels in Moonlight.
+    // The Opus PCM route applies the requested surround upmix in libswresample.
     s_DolbyDecoder.SetUpmixEnabled(enabled);
   }
 }

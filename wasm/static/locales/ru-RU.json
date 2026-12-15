@@ -777,5 +777,8 @@
   "Your app is already up to date! You're on the latest version.": "У вас уже установлена последняя версия приложения Moonlight!",
   "Your list is currently empty. Please add your favorite apps to the list.": "Список пуст. Добавьте в него свои любимые приложения.",
   "Your network connection does not seem stable enough.": "Сетевое соединение недостаточно стабильно.",
-  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Сетевое подключение работает нестабильно. Уменьшите битрейт видео или используйте более быстрое подключение."
+  "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Сетевое подключение работает нестабильно. Уменьшите битрейт видео или используйте более быстрое подключение.",
+  "Request 2 channels": "Запросить 2 канала",
+  "Request 6 channels": "Запросить 6 каналов",
+  "Request 8 channels": "Запросить 8 каналов"
 }

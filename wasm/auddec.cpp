@@ -142,8 +142,7 @@ static bool AppendMeasuredAudioPacket(
   return accepted;
 }
 
-static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
-  const std::string& dolbyChannelLayout, bool audioSyncEnabled) {
+static bool InitializeDolbySoftwareDecoder(int audioConfiguration, bool audioSyncEnabled) {
   if (s_DolbyDecoderInitialized) {
     return true;
   }
@@ -159,7 +158,9 @@ static bool InitializeDolbySoftwareDecoder(int audioConfiguration,
   s_sampleRate = 48000;
   s_frameDuration = kDolbyFrameDuration;
 
-  const bool useBackSurround = dolbyChannelLayout != "Normal";
+  // Keep FFmpeg's decoded channel order fixed; the UI preference only declares
+  // the resulting track layout to EMSS.
+  const bool useBackSurround = true;
   if (!s_DolbyDecoder.Initialize(
         LiIsEac3AudioNegotiated(), static_cast<int>(s_channelCount), useBackSurround)) {
     s_DolbyDecoderInitializationFailed = true;
@@ -346,7 +347,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     s_frameDuration = FrameDuration(opusConfig->samplesPerFrame, opusConfig->sampleRate);
     if (!s_OpusDolbyTranscoder.Initialize(
           opusConfig, outputChannels,
-          g_Instance->m_DolbyChannelLayout != "Normal", kOpusDolbyTranscodeEac3)) {
+          true, kOpusDolbyTranscodeEac3)) {
       ClLogMessage("Failed to initialize FFmpeg Opus-to-%s transcoder (%d channels)\n",
         kOpusDolbyTranscodeEac3 ? "E-AC-3" : "AC-3", outputChannels);
       return -1;
@@ -429,7 +430,8 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
        (g_Instance->m_AudioPlaybackMode == "WMP_MOONLIGHT_PCM" &&
         !g_Instance->m_OpticalOutputEnabled))) {
-    const bool useBackSurround = g_Instance->m_DolbyChannelLayout != "Normal";
+    // Preserve Moonlight's fixed Opus channel mapping independently of EMSS metadata.
+    const bool useBackSurround = true;
     if (!s_DolbyDecoder.InitializeOpus(
           opusConfig->sampleRate, static_cast<int>(s_channelCount),
           opusConfig->streams, opusConfig->coupledStreams,
@@ -581,7 +583,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
 
     if (g_Instance->m_DolbySoftwareDecode.load()) {
       if (!InitializeDolbySoftwareDecoder(g_Instance->m_AudioConfig,
-            g_Instance->m_DolbyChannelLayout, g_Instance->m_AudioSyncEnabled)) {
+            g_Instance->m_AudioSyncEnabled)) {
         return;
       }
 

@@ -563,15 +563,21 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(EmssTrackCloseReason r
   }
   ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackClosed (reason=%s, value=%d)\n",
     reasonName, static_cast<int>(reason));
-  std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
-  m_Instance->m_AudioStarted = false;
-  m_Instance->m_OpusHardwareActive.store(false);
+  bool trackWasStarted = false;
+  {
+    std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
+    trackWasStarted = m_Instance->m_AudioStarted.exchange(false, std::memory_order_acq_rel);
+    m_Instance->m_OpusHardwareActive.store(false);
   m_Instance->m_DolbyHardwareActive.store(false);
   m_Instance->m_DolbySoftwareDecode.store(false);
   m_Instance->m_OpusSoftwareDecode.store(false);
   m_Instance->m_AudioTrackCodec.store(kAudioTrackCodecUnknown);
   m_Instance->m_AudioTrackChannels.store(0);
-  m_Instance->m_AudioTrackDecodingMode.store(0);
+    m_Instance->m_AudioTrackDecodingMode.store(0);
+  }
+  if (reason == EmssTrackCloseReason::kSourceClosed) {
+    m_Instance->ReportUnexpectedEmssSourceClose("audio", trackWasStarted);
+  }
 }
 
 void MoonlightInstance::AudioTrackListener::OnSessionIdChanged(samsung::wasm::SessionId new_session_id) {
@@ -616,9 +622,13 @@ void MoonlightInstance::VideoTrackListener::OnTrackClosed(EmssTrackCloseReason r
   }
   ClLogMessage("VIDEO ElementaryMediaTrack::OnTrackClosed (reason=%s, value=%d)\n",
     reasonName, static_cast<int>(reason));
+  bool trackWasStarted = false;
   {
     std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
-    m_Instance->m_VideoStarted = false;
+    trackWasStarted = m_Instance->m_VideoStarted.exchange(false, std::memory_order_acq_rel);
+  }
+  if (reason == EmssTrackCloseReason::kSourceClosed) {
+    m_Instance->ReportUnexpectedEmssSourceClose("video", trackWasStarted);
   }
   if (reason == EmssTrackCloseReason::kSourceError) {
     PostToJs("VideoTrackCloseErrorMsg: The media source closed because of an error.");

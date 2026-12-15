@@ -726,6 +726,37 @@ static void test_startup_global_budget_degrades_and_preserves_pending_seek(void)
     assert(s_startup_sync_state == STARTUP_SYNC_DEGRADED);
 }
 
+static void test_disabling_nudge_skips_startup_sync_and_catchup(void)
+{
+    reset_test_state();
+    esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
+    esplus_cfg.catchup_ms = 0;
+    s_session_active = 0;
+    s_pl = (void *)1;
+    s_started = 1;
+    s_startup_sync_state = STARTUP_SYNCED;
+    s_last_video_pts_ms = 5000;
+    s_last_video_t = 5000;
+    test_playing_ms = 1000;
+
+    /* With NUDGE disabled, startup is immediately ready without a seek. */
+    assert(esplus_video_ready());
+    assert(s_startup_sync_state == STARTUP_SYNCED);
+    assert(esplus_video_sync_status() == 1);
+    assert(s_startup_seek_started == 0);
+    assert(s_startup_seek_required == 0);
+    assert(s_native_seek_in_flight == 0);
+    assert(test_seek_calls == 0);
+    assert(esplus_session_active());
+
+    /* The ordinary sampler must not initiate catch-up or apply PTS correction. */
+    esplus_sample_tick(6000);
+    assert(esplus_cfg.catchup_ms == 0);
+    assert(s_catchup_state == CATCHUP_IDLE);
+    assert(test_seek_calls == 0);
+    assert(esplus_correction_us() == 0);
+}
+
 static void test_startup_does_not_release_on_elapsed_time_alone(void)
 {
     reset_test_state();
@@ -810,6 +841,7 @@ int main(void)
     test_startup_sync_reports_degraded_residual_without_fallback();
     test_startup_seek_timeout_degrades_and_late_callback_only_releases_gate();
     test_startup_global_budget_degrades_and_preserves_pending_seek();
+    test_disabling_nudge_skips_startup_sync_and_catchup();
     test_startup_does_not_release_on_elapsed_time_alone();
     puts("NUDGE tests passed");
     return 0;

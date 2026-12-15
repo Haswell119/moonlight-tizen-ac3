@@ -10838,8 +10838,6 @@ function updateDolbyAudioAdvancedSettings() {
     (!configSummarySnapshot ||
       (configSummarySnapshot.audioBackend === 'EMSS' &&
        configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO'));
-  const dolbyValue = preferences && preferences.ac3AudioMode;
-  const dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
   // The selector is available for every EMSS source layout. Preserve the user's
   // selected speaker layout even when the current source cannot use it.
   const layoutVisible = emssLayoutAvailable;

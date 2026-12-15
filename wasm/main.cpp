@@ -173,6 +173,12 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
 }
 
 void MoonlightInstance::OnConnectionStopped(uint32_t error) {
+  // Publish teardown ownership before EMSS callbacks can be classified as unsolicited.
+  {
+    std::lock_guard<std::mutex> stateLock(m_Mutex);
+    m_TeardownStarted.store(true, std::memory_order_release);
+  }
+
   // Stop overlay-only collection before the connection teardown worker begins.
   {
     std::lock_guard<std::mutex> dispatchLock(m_PerformanceStatsDispatchMutex);
@@ -256,7 +262,32 @@ void MoonlightInstance::CancelPendingSetup() {
   m_EmssVideoStateChanged.notify_all();
 }
 
+void MoonlightInstance::ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted) {
+  if (!trackWasStarted) return;
+
+  bool shouldReport = false;
+  {
+    // Serialize classification with OnConnectionStopped and intentional source cleanup.
+    std::lock_guard<std::mutex> stateLock(m_Mutex);
+    if (m_SourceAttached.load(std::memory_order_acquire) &&
+        !m_ConnectionCancelled.load(std::memory_order_acquire) &&
+        !m_TeardownStarted.load(std::memory_order_acquire) &&
+        !m_SourceCloseRequested.load(std::memory_order_acquire) &&
+        !m_UnexpectedSourceCloseReported.exchange(true, std::memory_order_acq_rel)) {
+      shouldReport = true;
+    }
+  }
+
+  if (shouldReport) {
+    ClLogMessage("Unexpected EMSS source-closed callback on %s track; requesting controlled session termination\\n", trackName);
+    PostToJs(std::string("EmssUnexpectedSourceClosedMsg: EMSS ") + trackName +
+      " track closed unexpectedly (reason=source-closed, value=0).");
+  }
+}
+
 void MoonlightInstance::CloseMediaSource() {
+  // Set before calling Samsung's API, which may invoke track callbacks inline.
+  m_SourceCloseRequested.store(true, std::memory_order_release);
   if (!m_Source) {
     m_EmssReadyState = EmssReadyState::kDetached;
     m_AudioStarted = false;
@@ -480,6 +511,9 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   }
   LiSetPerformanceStatsEnabled(false);
   m_ConnectionCancelled = false;
+  m_TeardownStarted.store(false, std::memory_order_release);
+  m_SourceCloseRequested.store(false, std::memory_order_release);
+  m_UnexpectedSourceCloseReported.store(false, std::memory_order_release);
   m_SourceClosed = false;
 
   m_SourceAttached = false;

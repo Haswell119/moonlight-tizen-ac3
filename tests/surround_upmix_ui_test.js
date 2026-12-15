@@ -59,17 +59,29 @@ const context = {
 vm.createContext(context);
 vm.runInContext(upmixFunctions, context, {filename: 'wasm/platform/index.js'});
 
-function findUpmixOption(status) {
-  return context.getStreamMenuOptions(status).filter(function(group) {
-    return group.group === 'upmix';
-  })[0].option;
+function findUpmixOption(status, requestedAudioConfig) {
+  var group = context.getStreamMenuOptions(status, requestedAudioConfig).filter(function(item) {
+    return item.group === 'upmix';
+  })[0];
+  return group && group.option;
 }
 
-const availableOption = findUpmixOption(3);
+assert.strictEqual(findUpmixOption(3, '51Surround'), undefined,
+  'EMSS must never expose the manual surround-upmix control');
+context.window._activeStreamingEngine = 'ESPLUSPLAYER';
+assert.strictEqual(findUpmixOption(3, 'Stereo'), undefined,
+  'WMP must hide the control when only stereo was requested from the host');
+assert.strictEqual(findUpmixOption(3, 'Unknown'), undefined,
+  'WMP must hide the control when the requested channel layout is unknown');
+
+const availableOption = findUpmixOption(3, '51Surround');
 assert.strictEqual(availableOption.disabled, false,
   'a supported and available upmix control starts enabled');
 
-const terminalBitOption = findUpmixOption(19);
+assert.ok(findUpmixOption(3, '71Surround'),
+  'WMP must expose the control when 7.1 was requested and upmix is available');
+
+const terminalBitOption = findUpmixOption(19, '51Surround');
 assert.strictEqual(terminalBitOption.disabled, true,
   'native status bit 16 makes the control terminal and disabled');
 assert.strictEqual(terminalBitOption.text, 'Surround upmix unavailable');
@@ -115,30 +127,6 @@ assert.strictEqual(snackbars[4], 'Surround upmix failed (7)',
   'a non-zero failure reason remains visible in the translated message');
 context.resetSurroundUpmixFailureState();
 
-// EMSS upmix requests must report both promise outcomes through the visible snackbar.
-context.window._activeStreamingEngine = 'EMSS';
-context.sendMessage = function(name, args) {
-  assert.strictEqual(name, 'setSurroundUpmixEnabled');
-  assert.deepStrictEqual(Array.from(args), [true]);
-  return Promise.resolve(true);
-};
-findUpmixOption(3).action();
-context.window._activeStreamingEngine = 'ESPLUSPLAYER';
-setImmediate(function() {
-  assert.strictEqual(snackbars[5], 'Audio upmix enabled',
-    'successful EMSS requests show a snackbar');
-
-  context.sendMessage = function() {
-    return Promise.reject(new Error('simulated EMSS request failure'));
-  };
-  context.window._activeStreamingEngine = 'EMSS';
-  findUpmixOption(3).action();
-  context.window._activeStreamingEngine = 'ESPLUSPLAYER';
-  setImmediate(function() {
-    assert.strictEqual(snackbars[6], 'Surround upmix failed',
-      'failed EMSS requests show a translated snackbar in Release UI');
-  });
-});
 
 context.getSurroundUpmixStatus().then(function(status) {
   assert.strictEqual(status & 16, 16,

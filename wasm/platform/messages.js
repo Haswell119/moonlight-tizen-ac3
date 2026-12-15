@@ -2534,7 +2534,14 @@ function handleMessage(msg) {
     // Lock and reset the transition immediately, before teardown work or any
     // callback can expose stale startup text from the previous session.
     streamTerminationTransitionActive = true;
-    var errorCode = parseInt(msg.replace('streamTerminated: ', ''));
+    var terminationPayload = msg.replace('streamTerminated: ', '').split('|');
+    var errorCode = parseInt(terminationPayload[0]);
+    // The native terminal event is authoritative if it raced ahead of the
+    // separate unexpected-source-close notification.
+    if (terminationPayload[1] === 'emss-source-closed' && !pendingMediaPipelineErrorMessage) {
+      pendingMediaPipelineErrorMessage = t('The TV media player closed unexpectedly.');
+      pendingMediaPipelineApiMessage = 'EMSS source closed unexpectedly (reason=source-closed, value=0).';
+    }
     var streamRemoteAppLaunchRequestedAtTermination = window._remoteStreamAppLaunchRequested === true;
     // Preserve the phase-1/phase-2 boundary before resetting per-session state.
     var streamTransitionWasHiddenAtTermination = window._streamTransitionHiddenForSession === true;

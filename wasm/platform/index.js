@@ -8660,8 +8660,9 @@ function getSurroundUpmixStatus() {
       return status | (surroundUpmixFailed ? 16 : 0);
     });
   }
-  if (typeof Module.getSurroundUpmixStatus !== 'function') return Promise.resolve(0);
-  return Promise.resolve(Number(Module.getSurroundUpmixStatus()) || 0);
+  // The manual surround-upmix control is native-engine-only. EMSS uses
+  // FFmpeg's standard channel-layout conversion and must not expose this menu item.
+  return Promise.resolve(0);
 }
 
 function setSurroundUpmixEnabled(enabled) {

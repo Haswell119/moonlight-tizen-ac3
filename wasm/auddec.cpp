@@ -1,6 +1,7 @@
 #include "moonlight_wasm.hpp"
 
 #include <chrono>
+#include <string>
 
 #include <emscripten.h>
 
@@ -415,7 +416,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
           opusConfig->streams, opusConfig->coupledStreams,
           opusConfig->mapping, outputLayout)) {
       ClLogMessage("Failed to initialize FFmpeg Opus software decoder "
-        "(%d input, %d output channels)\\n", inputChannels, outputChannels);
+        "(%d input, %d output channels)\n", inputChannels, outputChannels);
       return -1;
     }
     s_OpusPcmDecoderInitialized = true;
@@ -423,7 +424,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
     ClLogMessage("Initialized FFmpeg Opus software decoder "
-      "(%d input -> %d output channels, 48 kHz PCM)\\n",
+      "(%d input -> %d output channels, 48 kHz PCM)\n",
       inputChannels, outputChannels);
   } else {
     g_Instance->m_OpusDecoder = opus_multistream_decoder_create(

@@ -660,6 +660,7 @@
   "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "A TV não oferece suporte à configuração H.264 (nível %1$s, %2$s×%3$s a %4$s FPS). Reduza a resolução ou a taxa de quadros, ou selecione HEVC/AV1 se o host oferecer suporte.",
   "The TV does not support the selected H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Try a different manual H.264 level, reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "A TV não oferece suporte à configuração H.264 selecionada (nível %1$s, %2$s×%3$s a %4$s FPS). Tente outro nível H.264 manual, reduza a resolução ou a taxa de quadros, ou selecione HEVC/AV1 se o host oferecer suporte.",
   "The TV media player reported an error.": "O reprodutor de mídia da TV informou um erro.",
+  "The TV media player closed unexpectedly.": "O reprodutor de mídia da TV foi fechado inesperadamente.",
   "The TV rejected H.264 Level %1$s (%2$s×%3$s at %4$s FPS).": "A TV rejeitou o nível H.264 %1$s (%2$s×%3$s a %4$s FPS).",
   "The TV rejected the H.264 video configuration.": "A TV rejeitou a configuração de vídeo H.264.",
   "The TV was unable to start the streaming with the selected video settings. Try reducing the resolution or frame rate and consider changing the codec.": "A TV não conseguiu iniciar a transmissão com as configurações de vídeo selecionadas. Tente reduzir a resolução ou a taxa de quadros e considere alterar o codec.",

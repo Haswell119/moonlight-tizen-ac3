@@ -42,9 +42,7 @@ static OpusDolbyTranscoder s_OpusDolbyTranscoder;
 static std::vector<std::vector<uint8_t>> s_EncodedDolbyPackets;
 static int s_OpusDolbyTranscodeErrors = 0;
 static std::vector<int16_t> s_DolbyPcm;
-static bool s_DolbyDecoderInitialized = false;
 static bool s_OpusPcmDecoderInitialized = false;
-static bool s_DolbyDecoderInitializationFailed = false;
 static int s_DolbyDecodeErrors = 0;
 
 // Audio backend rendering the stream, latched when the audio stream is initialized so that
@@ -61,8 +59,8 @@ void AudDecSetSurroundUpmixEnabled(bool enabled) {
     return;
   }
 
-  if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
-      s_DolbyDecoderInitialized || s_OpusPcmDecoderInitialized) {
+  if (s_OpusPcmDecoderInitialized) {
+    // A stereo Opus source remains stereo; do not synthesize extra channels in Moonlight.
     s_DolbyDecoder.SetUpmixEnabled(enabled);
   }
 }
@@ -140,44 +138,6 @@ static bool AppendMeasuredAudioPacket(
       accepted);
   }
   return accepted;
-}
-
-static bool InitializeDolbySoftwareDecoder(int audioConfiguration, bool audioSyncEnabled) {
-  if (s_DolbyDecoderInitialized) {
-    return true;
-  }
-  if (s_DolbyDecoderInitializationFailed || g_Instance == nullptr ||
-      s_AudioBackend != AudioBackend::Emss) {
-    return false;
-  }
-
-  s_channelCount = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfiguration);
-  if (!LiIsEac3AudioNegotiated() && s_channelCount == 8) {
-    s_channelCount = 6;
-  }
-  s_sampleRate = 48000;
-  s_frameDuration = kDolbyFrameDuration;
-
-  // Keep FFmpeg's decoded channel order fixed; the UI preference only declares
-  // the resulting track layout to EMSS.
-  const bool useBackSurround = true;
-  if (!s_DolbyDecoder.Initialize(
-        LiIsEac3AudioNegotiated(), static_cast<int>(s_channelCount), useBackSurround)) {
-    s_DolbyDecoderInitializationFailed = true;
-    MoonlightInstance::ClLogMessage("Failed to initialize FFmpeg %s software decoder\n",
-      LiIsEac3AudioNegotiated() ? "E-AC-3" : "AC-3");
-    return false;
-  }
-
-  s_DolbyDecoderInitialized = true;
-  s_DolbyPcm.clear();
-  s_DolbyDecodeErrors = 0;
-  s_estimatedAudioEnd = 0s;
-  s_hasFirstFrame = false;
-  s_AudioSyncEnabled = audioSyncEnabled;
-  MoonlightInstance::ClLogMessage("Initialized FFmpeg %s software decoder (%d output channels, 48 kHz PCM)\n",
-    LiIsEac3AudioNegotiated() ? "E-AC-3" : "AC-3", static_cast<int>(s_channelCount));
-  return true;
 }
 
 static void DecodeAndAppendPacket(samsung::wasm::ElementaryMediaTrack* track, samsung::wasm::SessionId session_id,
@@ -378,13 +338,10 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     return 0;
   }
 
-  // Native Dolby packets do not use the Opus decoder configuration.
-  // Initialize their timing here and let FFmpeg decode only when Samsung reported
-  // the negotiated Dolby codec as unsupported.
+  // Native AC-3/E-AC-3 packets remain compressed until EMSS applies the
+  // selected DecodingMode. No FFmpeg Dolby-to-PCM decoder is initialized here.
   if (s_AudioBackend == AudioBackend::Emss &&
       (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated())) {
-    s_DolbyDecoderInitialized = false;
-    s_DolbyDecoderInitializationFailed = false;
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
     s_channelCount = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
@@ -396,18 +353,13 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
     s_estimatedAudioEnd = 0s;
     s_hasFirstFrame = false;
     s_AudioSyncEnabled = g_Instance->m_AudioSyncEnabled;
-    ClLogMessage("Initialized native Dolby audio input (%s, %d output channels); FFmpeg decode=%s\n",
+    ClLogMessage("Initialized native compressed Dolby input (%s, %d channels) for EMSS decoding\n",
       LiIsEac3AudioNegotiated() ? "E-AC-3" : "AC-3",
-      static_cast<int>(s_channelCount),
-      g_Instance->m_DolbySoftwareDecode.load() ? "enabled" : "disabled");
+      static_cast<int>(s_channelCount));
     g_Instance->m_StatsLayoutAudioReady.store(true, std::memory_order_release);
     g_Instance->TryPublishPerformanceStatsLayout();
     return 0;
   }
-
-  // Preserve the per-session Dolby decision made before the EMSS track was registered.
-  s_DolbyDecoderInitialized = false;
-  s_DolbyDecoderInitializationFailed = false;
 
   // Initialize samples per frame (240 or 480), channels count (2, 6, 8) and sample rate (48000)
   s_samplesPerFrame = opusConfig->samplesPerFrame;
@@ -512,9 +464,7 @@ void MoonlightInstance::AudDecCleanup(void) {
   }
   s_DolbyDecoder.Cleanup();
   s_DolbyPcm.clear();
-  s_DolbyDecoderInitialized = false;
   s_OpusPcmDecoderInitialized = false;
-  s_DolbyDecoderInitializationFailed = false;
   if (g_Instance != nullptr)
     g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
   if (g_Instance != nullptr) {

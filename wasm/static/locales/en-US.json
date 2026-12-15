@@ -664,6 +664,7 @@
   "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "The TV does not support the H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.",
   "The TV does not support the selected H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Try a different manual H.264 level, reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.": "The TV does not support the selected H.264 configuration (Level %1$s, %2$s×%3$s at %4$s FPS). Try a different manual H.264 level, reduce the resolution or frame rate, or select HEVC/AV1 if your host supports it.",
   "The TV media player reported an error.": "The TV media player reported an error.",
+  "The TV media player closed unexpectedly.": "The TV media player closed unexpectedly.",
   "The TV rejected H.264 Level %1$s (%2$s×%3$s at %4$s FPS).": "The TV rejected H.264 Level %1$s (%2$s×%3$s at %4$s FPS).",
   "The TV rejected the H.264 video configuration.": "The TV rejected the H.264 video configuration.",
   "The TV was unable to start the streaming with the selected video settings. Try reducing the resolution or frame rate and consider changing the codec.": "The TV was unable to start the streaming with the selected video settings. Try reducing the resolution or frame rate and consider changing the codec.",

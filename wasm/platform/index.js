@@ -10956,10 +10956,7 @@ function updateAudioPlaybackModeMenuAvailability() {
         allowed.push('EMSS_DOLBY_HARDWARE_FALLBACK', 'EMSS_DOLBY_TV');
       }
     } else {
-      allowed.push('EMSS_OPUS_HARDWARE', 'EMSS_OPUS_SOFTWARE');
-      if (audioPlaybackCapabilities.hasDecodingMode) {
-        allowed.push('EMSS_OPUS_HARDWARE_FALLBACK', 'EMSS_OPUS_TV');
-      }
+      allowed.push('EMSS_OPUS_SOFTWARE');
       if (stereo) allowed.push('WEBAUDIO');
     }
   }
@@ -10980,7 +10977,7 @@ function updateAudioPlaybackModeMenuAvailability() {
       : (engine === 'ESPLUSPLAYER'
         ? 'WMP_DIRECT'
         : (audioPlaybackCapabilities.hasEmss
-          ? (dolby ? 'EMSS_DOLBY_HARDWARE' : 'EMSS_OPUS_HARDWARE')
+          ? (dolby ? 'EMSS_DOLBY_HARDWARE' : 'EMSS_OPUS_SOFTWARE')
           : 'DISABLED'));
     if (configSummarySnapshot) {
       configSummarySnapshot.audioPlaybackMode = currentMode;

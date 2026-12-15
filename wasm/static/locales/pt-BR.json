@@ -780,5 +780,6 @@
   "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Sua conexão de rede não está com bom desempenho. Reduza a taxa de bits de vídeo ou tente uma conexão mais rápida.",
   "Request 2 channels": "Solicitar 2 canais",
   "Request 6 channels": "Solicitar 6 canais",
-  "Request 8 channels": "Solicitar 8 canais"
+  "Request 8 channels": "Solicitar 8 canais",
+  "Speaker layout Stereo": "Stereo"
 }

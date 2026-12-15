@@ -10738,8 +10738,9 @@ function updateAudioConfigMenuAvailability() {
     .toggle(!pulseAudioSelected && !dolbyEnabled)
     .attr('aria-hidden', !pulseAudioSelected && !dolbyEnabled ? 'false' : 'true');
 
-  setAudioSelectorValue('#selectAudio', '.audioConfigMenu',
-    getEffectiveAudioConfiguration(preferences, mode));
+  var effectiveAudioConfig = getEffectiveAudioConfiguration(preferences, mode);
+  configSummarySnapshot.audioConfig = effectiveAudioConfig;
+  setAudioSelectorValue('#selectAudio', '.audioConfigMenu', effectiveAudioConfig);
 }
 
 function updateAudioBackendSettings() {

@@ -1219,14 +1219,22 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     const char* compressedDecodingModeName = useHardwareFallback
       ? "HardwareWithFallback" : (useSoftwareDecoding ? "Software" : "Hardware");
     const auto pcmDecodingMode = samsung::wasm::DecodingMode::kHardware;
-    auto registeredChannelCount = [](samsung::wasm::ChannelLayout layout) {
+    auto registeredChannelCount = [](samsung::wasm::ChannelLayout layout, int fallbackCount) {
       switch (layout) {
         case samsung::wasm::ChannelLayout::kStereo: return 2;
         case samsung::wasm::ChannelLayout::k5_1:
         case samsung::wasm::ChannelLayout::k5_1Back: return 6;
         case samsung::wasm::ChannelLayout::k7_1: return 8;
-        default: return 0;
+        default: return fallbackCount;
       }
+    };
+    // This preference is EMSS track metadata only. FFmpeg decoding and encoding
+    // retain their fixed channel mapping, independently of this declaration.
+    auto selectedDolbyChannelLayout = [](const std::string& value) {
+      if (value == "Normal") return samsung::wasm::ChannelLayout::k5_1;
+      if (value == "None") return samsung::wasm::ChannelLayout::kNone;
+      if (value == "Discrete") return samsung::wasm::ChannelLayout::kDiscrete;
+      return samsung::wasm::ChannelLayout::k5_1Back;
     };
     auto registeredAudioCodec = [](samsung::wasm::SampleFormat format) {
       switch (format) {
@@ -1328,7 +1336,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       return 0;
     };
 
-    auto addPcmTrack = [&](const samsung::wasm::ChannelLayout& channelLayout,
+    auto addPcmTrack = [&](const samsung::wasm::ChannelLayout& channelLayout, int channelCount,
                            const char* streamCodecName, const char* selectedModeName) {
       const auto sampleFormat = samsung::wasm::SampleFormat::kS16;
       const int result = addAudioTrack(
@@ -1346,7 +1354,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
         return result;
       }
       g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
-      g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout));
+      g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, channelCount));
       return 0;
     };
 
@@ -1372,9 +1380,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           channelLayout = samsung::wasm::ChannelLayout::kStereo;
           break;
         case 6:
-          channelLayout = g_Instance->m_DolbyChannelLayout == "Normal"
-            ? samsung::wasm::ChannelLayout::k5_1
-            : samsung::wasm::ChannelLayout::k5_1Back;
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         case 8:
           channelLayout = samsung::wasm::ChannelLayout::k7_1;
@@ -1387,7 +1393,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       if (g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
         ClLogMessage("Using FFmpeg Dolby decode to PCM for Moonlight processing\n");
         g_Instance->m_DolbySoftwareDecode.store(true);
-        const int addResult = addPcmTrack(channelLayout, codecName, compressedDecodingModeName);
+        const int addResult = addPcmTrack(channelLayout, channelCount, codecName, compressedDecodingModeName);
         if (addResult != 0) return addResult;
       } else if (g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_HARDWARE" ||
                  g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_HARDWARE_FALLBACK" ||
@@ -1416,7 +1422,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           return addResult;
         }
         g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
-        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout));
+        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, channelCount));
         g_Instance->m_DolbySoftwareDecode.store(false);
       } else {
         ClLogMessage("Selected audio playback mode '%s' cannot handle negotiated %s input\n",
@@ -1432,9 +1438,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           channelLayout = samsung::wasm::ChannelLayout::kStereo;
           break;
         case 6:
-          channelLayout = g_Instance->m_DolbyChannelLayout == "Normal"
-            ? samsung::wasm::ChannelLayout::k5_1
-            : samsung::wasm::ChannelLayout::k5_1Back;
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         case 8:
           channelLayout = samsung::wasm::ChannelLayout::k7_1;
@@ -1477,7 +1481,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
             return addResult;
           }
           g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(targetSampleFormat));
-          g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout));
+          g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, outputChannels));
           g_Instance->m_OpusToDolbyTranscode.store(true);
         }
       } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_HARDWARE" ||
@@ -1502,14 +1506,14 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           return addResult;
         }
         g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
-        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout));
+        g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, outputChannels));
         g_Instance->m_OpusPassthrough.store(true);
       } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
                  g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
         ClLogMessage("Using the libopus + PCM route for Moonlight processing\n");
         g_Instance->m_OpusPassthrough.store(false);
         g_Instance->m_OpusHardwareActive.store(false);
-        const int addResult = addPcmTrack(channelLayout, "Opus", compressedDecodingModeName);
+        const int addResult = addPcmTrack(channelLayout, outputChannels, "Opus", compressedDecodingModeName);
         if (addResult != 0) return addResult;
       } else {
         ClLogMessage("Selected audio playback mode '%s' is incompatible with negotiated Opus input\n",

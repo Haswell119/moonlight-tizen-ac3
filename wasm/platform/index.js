@@ -10672,6 +10672,8 @@ function saveAudioPlaybackMode() {
       if (configSummarySnapshot.preferences) {
         configSummarySnapshot.preferences.audioPlaybackMode = mode;
         configSummarySnapshot.preferences.audioBackend = backend;
+        configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(
+          configSummarySnapshot.preferences, mode);
       }
     }
     updateAudioBackendSettings();
@@ -10711,12 +10713,42 @@ function setAudioSliderEnabled(selector, enabled) {
   if (slider) slider.setAttribute('aria-disabled', enabled ? 'false' : 'true');
 }
 
+function getEffectiveAudioConfiguration(preferences, mode) {
+  if (mode === 'WMP_PULSEAUDIO') return 'Stereo';
+  var audioConfig = preferences && preferences.audioConfig || 'Stereo';
+  var dolbyValue = preferences && preferences.ac3AudioMode;
+  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
+  return dolbyEnabled && audioConfig === '71Surround' ? '51Surround' : audioConfig;
+}
+
+function updateAudioConfigMenuAvailability() {
+  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
+  if (!preferences) return;
+
+  var mode = configSummarySnapshot.audioPlaybackMode ||
+    preferences.audioPlaybackMode || '';
+  var pulseAudioSelected = mode === 'WMP_PULSEAUDIO';
+  var dolbyValue = preferences.ac3AudioMode;
+  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
+
+  $('.audioConfigMenu li[data-value="51Surround"]')
+    .toggle(!pulseAudioSelected)
+    .attr('aria-hidden', pulseAudioSelected ? 'true' : 'false');
+  $('.audioConfigMenu li[data-value="71Surround"]')
+    .toggle(!pulseAudioSelected && !dolbyEnabled)
+    .attr('aria-hidden', !pulseAudioSelected && !dolbyEnabled ? 'false' : 'true');
+
+  setAudioSelectorValue('#selectAudio', '.audioConfigMenu',
+    getEffectiveAudioConfiguration(preferences, mode));
+}
+
 function updateAudioBackendSettings() {
   var audioEnabled = !isAudioOutputDisabled();
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   var backend = String(configSummarySnapshot && configSummarySnapshot.audioBackend ||
     (preferences && preferences.audioBackend) || 'EMSS');
 
+  updateAudioConfigMenuAvailability();
   $('#audioConfigOption').show();
   $('#decryptHostAudioOption').show();
 
@@ -10760,6 +10792,8 @@ function isAudioOutputDisabled() {
 }
 
 function saveAudioConfiguration() {
+  if (configSummarySnapshot &&
+      configSummarySnapshot.audioPlaybackMode === 'WMP_PULSEAUDIO') return;
   var chosenAudioConfig = $(this).data('value');
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   var dolbyValue = preferences && preferences.ac3AudioMode;
@@ -10772,7 +10806,10 @@ function saveAudioConfiguration() {
   storeData('audioConfig', chosenAudioConfig, null).then(function() {
     if (configSummarySnapshot && configSummarySnapshot.preferences) {
       configSummarySnapshot.preferences.audioConfig = chosenAudioConfig;
+      configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(
+        configSummarySnapshot.preferences, configSummarySnapshot.audioPlaybackMode);
     }
+    updateAudioConfigMenuAvailability();
     updateDolbyAudioAdvancedSettings();
     updateAudioPlaybackModeMenuAvailability();
   }).catch(function(error) {
@@ -10935,16 +10972,13 @@ function completeAudioPlaybackSettingsLoad() {
 function updateAc3AudioModeUI(enabled) {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   var audioConfig = preferences ? preferences.audioConfig : null;
-  if (enabled) {
-    $('.audioConfigMenu li[data-optical-incompatible="true"]').hide();
-    if (audioConfig === '71Surround') {
-      setAudioSelectorValue('#selectAudio', '.audioConfigMenu', '51Surround');
-      storeData('audioConfig', '51Surround', null);
-    }
-  } else {
-    $('.audioConfigMenu li[data-optical-incompatible="true"]').show();
+  if (enabled && audioConfig === '71Surround') {
+    if (preferences) preferences.audioConfig = '51Surround';
+    if (configSummarySnapshot) configSummarySnapshot.audioConfig = '51Surround';
+    storeData('audioConfig', '51Surround', null);
   }
 
+  updateAudioConfigMenuAvailability();
   updateAudioPlaybackModeMenuAvailability();
 }
 
@@ -12142,8 +12176,7 @@ function applyPersistedPreferenceToSnapshot(key, value) {
     (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
       (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
   configSummarySnapshot.streamingEngine = engine;
-  configSummarySnapshot.audioConfig = ac3Enabled && preferences.audioConfig === '71Surround'
-    ? '51Surround' : (preferences.audioConfig || 'Stereo');
+  configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(preferences, mode);
 }
 
 // Re-evaluate the settings dependency matrix only from the committed snapshot.
@@ -12247,8 +12280,7 @@ function readStreamingSettingsSnapshot() {
       (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
         (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
     setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', mode);
-    var audioConfig = values.audioConfig || 'Stereo';
-    if (ac3Enabled && audioConfig === '71Surround') audioConfig = '51Surround';
+    var audioConfig = getEffectiveAudioConfiguration(values, mode);
     var snapshot = {
       preferences: values,
       resolution: resolution,
@@ -12629,6 +12661,7 @@ function loadUserDataCb() {
       });
     }
     updateDolbyAudioAdvancedSettings();
+    updateAudioBackendSettings();
   });
   getData('dolbyChannelLayout', function(previousValue) {
     if (previousValue.dolbyChannelLayout != null) setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', previousValue.dolbyChannelLayout);

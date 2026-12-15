@@ -48,6 +48,7 @@ enum {
 #define PULSE_QUEUE_MAX_DURATION_NS 500000000ull
 
 static pulseaudio_api_t s_api;
+static audio_out_h s_output;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_cond = PTHREAD_COND_INITIALIZER;
 static pthread_t s_worker;
@@ -213,31 +214,15 @@ static void publish_startup_result(int result)
 
 static void *writer_thread(void *unused)
 {
-    audio_out_h output = NULL;
+    audio_out_h output = s_output;
     int prepared = 0;
     int buffer_size = 0;
     int result;
 
     (void)unused;
 
-    /* All native output-handle operations run on this one thread. The Tizen
-     * synchronous playback API can block, so create/prepare/write/unprepare/
-     * destroy are deliberately kept together here. */
-    result = s_api.create_new((unsigned int)s_sample_rate,
-                              s_channels == 1 ? TIZEN_AUDIO_CHANNEL_MONO :
-                              (s_channels == 2 ? TIZEN_AUDIO_CHANNEL_STEREO :
-                               (s_channels == 6 ? TIZEN_AUDIO_CHANNEL_MULTI_6 :
-                                                  TIZEN_AUDIO_CHANNEL_MULTI_8)),
-                              TIZEN_AUDIO_SAMPLE_TYPE_S16_LE, &output);
-    if (result != 0 || output == NULL) {
-        record_error("audio_out_create_new", result != 0 ? result : -1);
-        log_error("audio_out_create_new", result);
-        if (output != NULL)
-            (void)s_api.destroy(output);
-        publish_startup_result(result != 0 ? result : -1);
-        return NULL;
-    }
-
+    /* Match WMP: the handle is created by the session-initialization caller.
+     * Potentially blocking playback operations remain on this worker. */
     result = s_api.get_buffer_size(output, &buffer_size);
     if (result != 0 || buffer_size <= 0) {
         record_error("audio_out_get_buffer_size", result != 0 ? result : -1);
@@ -397,10 +382,31 @@ int pulseaudio_backend_open(int sample_rate, int channels,
     s_queued_duration_ns = 0;
     pthread_mutex_unlock(&s_lock);
 
+    /* Create the native handle on the same session-initialization thread as
+     * WMP. Keep prepare/write/unprepare/destroy on the output worker. */
+    {
+        audio_out_h output = NULL;
+        int channel = channel_enum_for_count(channels);
+
+        result = s_api.create_new((unsigned int)sample_rate, channel,
+                                  TIZEN_AUDIO_SAMPLE_TYPE_S16_LE, &output);
+        if (result != 0 || output == NULL) {
+            record_error("audio_out_create_new", result != 0 ? result : -1);
+            log_error("audio_out_create_new", result);
+            if (output != NULL)
+                (void)s_api.destroy(output);
+            pulseaudio_backend_close();
+            return -1;
+        }
+        s_output = output;
+    }
+
     result = pthread_create(&s_worker, NULL, writer_thread, NULL);
     if (result != 0) {
         record_error("pthread_create", result);
         log_error("pthread_create", result);
+        (void)s_api.destroy(s_output);
+        s_output = NULL;
         pulseaudio_backend_close();
         return -1;
     }
@@ -496,6 +502,7 @@ void pulseaudio_backend_close(void)
     library = s_api.library;
     memset(&s_api, 0, sizeof(s_api));
     s_worker_started = 0;
+    s_output = NULL;
     s_startup_complete = 0;
     s_startup_result = -1;
     s_stopping = 0;

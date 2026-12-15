@@ -201,6 +201,7 @@ class MoonlightInstance {
   void StopConnection();
   void CancelPendingSetup();
   void CloseMediaSource();
+  void ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted);
 
   static uint32_t ProfilerGetPackedMillis();
   static uint64_t ProfilerGetMillis();
@@ -443,6 +444,7 @@ class MoonlightInstance {
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
   pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_ConnectionCancelled;
+  std::atomic<bool> m_TeardownStarted{false};
   pthread_t m_StopThread;
   int m_TerminationError{0};
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
@@ -459,6 +461,8 @@ class MoonlightInstance {
   std::atomic<bool> m_SourceCloseCallbackCompleted{false};
   std::condition_variable m_SourceClosedCV;
   std::atomic<bool> m_SourceAttached;
+  std::atomic<bool> m_SourceCloseRequested{false};
+  std::atomic<bool> m_UnexpectedSourceCloseReported{false};
 };
 
 extern MoonlightInstance* g_Instance;

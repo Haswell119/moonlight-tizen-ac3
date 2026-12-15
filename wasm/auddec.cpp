@@ -296,7 +296,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   if (g_Instance->m_OpusToDolbyTranscode.load() &&
       s_AudioBackend == AudioBackend::Emss) {
     const int requestedOutputChannels =
-      CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+      CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfiguration);
     // E-AC-3 is limited to 5.1. Keep the Opus decoder's input channel count
     // independent so an unexpected 7.1 stream can still be decoded and downmixed.
     const int outputChannels = kOpusDolbyTranscodeEac3 && requestedOutputChannels == 8
@@ -344,7 +344,7 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
       (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated())) {
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
-    s_channelCount = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->m_AudioConfig);
+    s_channelCount = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfiguration);
     if (!LiIsEac3AudioNegotiated() && s_channelCount == 8) {
       s_channelCount = 6;
     }

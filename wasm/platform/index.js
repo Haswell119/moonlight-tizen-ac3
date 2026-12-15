@@ -14278,11 +14278,34 @@ function updateConfigSummaryBar(snapshot) {
   var codec = storedText('videoCodec', 'H264').replace(/^H\.264$/i, 'H264');
   var audioDisabled = snapshot.audioBackend === 'Disabled';
   var audioValue = snapshot.audioConfig || 'Stereo';
+  var playbackEngine = String(snapshot.streamingEngine || 'EMSS');
+  var isNativeEngine = playbackEngine === 'ESPLUSPLAYER';
+  var audioLayout = snapshot.dolbyChannelLayout;
+  if (!audioDisabled && !isNativeEngine && audioLayout) {
+    switch (audioLayout) {
+      case 'Stereo':
+        audioValue = 'Stereo';
+        break;
+      case 'Surround':
+        audioValue = '3.0';
+        break;
+      case '3_1':
+        audioValue = '3.1';
+        break;
+      case 'Normal':
+      case 'Back':
+        audioValue = '5.1';
+        break;
+      case '7_1':
+        audioValue = '7.1';
+        break;
+      // Discrete preserves the channel count negotiated with the host.
+    }
+  }
   var audio = audioDisabled ? 'off' :
     (audioValue === '51Surround' ? '5.1' :
       (audioValue === '71Surround' ? '7.1' :
         (/stereo/i.test(audioValue) ? 'Stereo' : audioValue)));
-  var playbackEngine = String(snapshot.streamingEngine || 'EMSS');
   playbackEngine = playbackEngine === 'ESPLUSPLAYER' ? t('Native') : 'EMSS';
 
   function setSummaryText(selector, value) {

@@ -279,7 +279,7 @@ void MoonlightInstance::ReportUnexpectedEmssSourceClose(const char* trackName, b
   }
 
   if (shouldReport) {
-    ClLogMessage("Unexpected EMSS source-closed callback on %s track; requesting controlled session termination\\n", trackName);
+    ClLogMessage("Unexpected EMSS source-closed callback on %s track; requesting controlled session termination\n", trackName);
     PostToJs(std::string("EmssUnexpectedSourceClosedMsg: EMSS ") + trackName +
       " track closed unexpectedly (reason=source-closed, value=0).");
   }

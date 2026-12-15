@@ -10845,9 +10845,10 @@ function updateDolbyAudioAdvancedSettings() {
   const dolbyValue = preferences && preferences.ac3AudioMode;
   const dolbyPreferenceEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
   const dolbyEnabled = audioEnabled && dolbyPreferenceEnabled;
-  // These controls configure the EMSS Dolby track. ESPlusPlayer does not
-  // currently consume either setting, so never expose them for that engine.
-  const emssDolbyEnabled = engine === 'EMSS' && dolbyEnabled;
+  // The speaker layout is EMSS track metadata shared by Opus and Dolby.
+  // ESPlusPlayer does not consume it, and PulseAudio has a fixed stereo route.
+  const emssLayoutAvailable = engine === 'EMSS' && audioEnabled &&
+    (!configSummarySnapshot || configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO');
   const audioConfig = configSummarySnapshot
     ? (configSummarySnapshot.audioConfig || preferences.audioConfig)
     : ($('#selectAudio').attr('data-value') || 'Stereo');
@@ -10868,7 +10869,7 @@ function updateDolbyAudioAdvancedSettings() {
   if (preferences) preferences.dolbyChannelLayout = effectiveLayout;
   if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = effectiveLayout;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', effectiveLayout);
-  const layoutVisible = emssDolbyEnabled;
+  const layoutVisible = emssLayoutAvailable;
   $('#dolbyChannelLayoutOption').toggle(layoutVisible);
   $('#selectDolbyChannelLayout')
     .prop('disabled', !layoutVisible)

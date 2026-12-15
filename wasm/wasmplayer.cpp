@@ -1222,6 +1222,8 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     auto registeredChannelCount = [](samsung::wasm::ChannelLayout layout, int fallbackCount) {
       switch (layout) {
         case samsung::wasm::ChannelLayout::kStereo: return 2;
+        case samsung::wasm::ChannelLayout::kSurround: return 3;
+        case samsung::wasm::ChannelLayout::k3_1: return 4;
         case samsung::wasm::ChannelLayout::k5_1:
         case samsung::wasm::ChannelLayout::k5_1Back: return 6;
         case samsung::wasm::ChannelLayout::k7_1: return 8;
@@ -1231,8 +1233,10 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
     // This preference is EMSS track metadata only. FFmpeg decoding and encoding
     // retain their fixed channel mapping, independently of this declaration.
     auto selectedDolbyChannelLayout = [](const std::string& value) {
+      if (value == "Stereo") return samsung::wasm::ChannelLayout::kStereo;
+      if (value == "Surround") return samsung::wasm::ChannelLayout::kSurround;
+      if (value == "3_1") return samsung::wasm::ChannelLayout::k3_1;
       if (value == "Normal") return samsung::wasm::ChannelLayout::k5_1;
-      if (value == "None") return samsung::wasm::ChannelLayout::kNone;
       if (value == "Discrete") return samsung::wasm::ChannelLayout::kDiscrete;
       return samsung::wasm::ChannelLayout::k5_1Back;
     };
@@ -1377,7 +1381,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       samsung::wasm::ChannelLayout channelLayout;
       switch (channelCount) {
         case 2:
-          channelLayout = samsung::wasm::ChannelLayout::kStereo;
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         case 6:
           channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
@@ -1435,7 +1439,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       samsung::wasm::ChannelLayout channelLayout;
       switch (outputChannels) {
         case 2:
-          channelLayout = samsung::wasm::ChannelLayout::kStereo;
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         case 6:
           channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);

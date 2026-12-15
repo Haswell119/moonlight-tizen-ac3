@@ -57,7 +57,7 @@ emconfigure ./configure \
   --enable-decoder=opus,ac3,eac3 \
   --enable-encoder=ac3,eac3 \
   --enable-avfilter \
-  --enable-filter=abuffer,abuffersink,aresample,pan,surround \
+  --enable-filter=abuffer,abuffersink,aresample,surround \
   --disable-programs \
   --disable-doc \
   --disable-network \

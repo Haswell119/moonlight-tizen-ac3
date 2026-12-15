@@ -10725,12 +10725,26 @@ function updateAudioConfigMenuAvailability() {
   var mode = configSummarySnapshot.audioPlaybackMode ||
     preferences.audioPlaybackMode || '';
   var pulseAudioSelected = mode === 'WMP_PULSEAUDIO';
+  var dolbyEnabled = preferences.ac3AudioMode === true ||
+    preferences.ac3AudioMode === 'true' || preferences.ac3AudioMode === 1;
+  var sevenOneUnavailable = pulseAudioSelected || dolbyEnabled;
+
   $('.audioConfigMenu li[data-value="51Surround"]')
     .toggle(!pulseAudioSelected)
     .attr('aria-hidden', pulseAudioSelected ? 'true' : 'false');
   $('.audioConfigMenu li[data-value="71Surround"]')
-    .toggle(!pulseAudioSelected)
-    .attr('aria-hidden', pulseAudioSelected ? 'true' : 'false');
+    .toggle(!sevenOneUnavailable)
+    .attr('aria-hidden', sevenOneUnavailable ? 'true' : 'false');
+
+  // Dolby AC-3/E-AC-3 negotiation supports Stereo and 5.1, but not 7.1.
+  // If the saved request is 7.1 when Dolby is enabled, move it to 5.1 so
+  // the host request is valid immediately; Stereo remains selectable.
+  if (dolbyEnabled && preferences.audioConfig === '71Surround') {
+    preferences.audioConfig = '51Surround';
+    storeData('audioConfig', '51Surround', null).catch(function(error) {
+      console.error('[audio] Could not replace the unsupported 7.1 request while Dolby is enabled:', error);
+    });
+  }
 
   var effectiveAudioConfig = getEffectiveAudioConfiguration(preferences, mode);
   configSummarySnapshot.audioConfig = effectiveAudioConfig;

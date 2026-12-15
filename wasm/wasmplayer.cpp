@@ -1383,7 +1383,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         default:
-          ClLogMessage("Unsupported channel count for negotiated Dolby audio: %d\\n", channelCount);
+          ClLogMessage("Unsupported channel count for negotiated Dolby audio: %d\n", channelCount);
           return -1;
       }
 
@@ -1429,7 +1429,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
           channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         default:
-          ClLogMessage("Unsupported channel count for Opus audio: %d\\n", trackChannelCount);
+          ClLogMessage("Unsupported channel count for Opus audio: %d\n", trackChannelCount);
           return -1;
       }
 

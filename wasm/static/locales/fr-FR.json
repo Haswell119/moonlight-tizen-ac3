@@ -772,6 +772,6 @@
   "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Votre connexion réseau est insuffisante. Réduisez le débit vidéo ou essayez une connexion plus rapide.",
   "Surround upmix failed": "Échec du surmixage surround",
   "Surround upmix unavailable": "Surmixage surround indisponible",
-  "Canaux audio demandés": "Canaux audio demandés",
-  "Sélectionnez le nombre de canaux audio à demander à l’hôte GameStream. Cela ne détermine ni la disposition des haut-parleurs ni le nombre de canaux finalement reproduits par votre téléviseur.": "Sélectionnez le nombre de canaux audio à demander à l’hôte GameStream. Cela ne détermine ni la disposition des haut-parleurs ni le nombre de canaux finalement reproduits par votre téléviseur."
+  "Requested audio channels": "Canaux audio demandés",
+  "Select the number of audio channels to request from the GameStream host. This does not determine the speaker layout or the number of channels ultimately played by your TV.": "Sélectionnez le nombre de canaux audio à demander à l’hôte GameStream. Cela ne détermine ni la disposition des haut-parleurs ni le nombre de canaux finalement reproduits par votre téléviseur."
 }

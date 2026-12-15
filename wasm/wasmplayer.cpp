@@ -1237,6 +1237,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       if (value == "Surround") return samsung::wasm::ChannelLayout::kSurround;
       if (value == "3_1") return samsung::wasm::ChannelLayout::k3_1;
       if (value == "Normal") return samsung::wasm::ChannelLayout::k5_1;
+      if (value == "7_1") return samsung::wasm::ChannelLayout::k7_1;
       if (value == "Discrete") return samsung::wasm::ChannelLayout::kDiscrete;
       return samsung::wasm::ChannelLayout::k5_1Back;
     };

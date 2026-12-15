@@ -33,8 +33,21 @@ def require(condition: bool, message: str) -> None:
 
 def main() -> int:
     mode = (ROOT / "wasm/surround_upmix_mode.hpp").read_text()
-    require("#define MOONLIGHT_SURROUND_UPMIX_USE_MATRIX 1" in mode,
-            "diagnostic build must select matrix mode by build constant")
+    require("#define MOONLIGHT_SURROUND_UPMIX_USE_MATRIX 0" in mode,
+            "FFmpeg surround filter must remain the default build mode")
+    require("MOONLIGHT_SURROUND_UPMIX_USE_MATRIX" in mode,
+            "build-time surround mode selector is missing")
+
+    # Both implementations must remain selectable. The default is FFmpeg;
+    # setting the selector to 1 at build time selects the allocation-free matrix.
+    for path in ("wasm/dolby_decoder.cpp", "wasm/opus_dolby_transcoder.cpp"):
+        source = (ROOT / path).read_text()
+        require("#if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX" in source,
+                f"{path}: matrix mode is not guarded by the build selector")
+        require("ApplySurroundUpmixMatrix(" in source,
+                f"{path}: matrix implementation is not connected")
+        require("m_UpmixFilter.Process(" in source,
+                f"{path}: FFmpeg surround filter alternative is missing")
 
     matrix = (ROOT / "wasm/surround_upmix_matrix.h").read_text()
     require("surround_upmix_matrix_process" in matrix and

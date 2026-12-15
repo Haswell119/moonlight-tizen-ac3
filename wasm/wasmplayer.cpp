@@ -561,7 +561,7 @@ void MoonlightInstance::AudioTrackListener::OnTrackClosed(EmssTrackCloseReason r
     case EmssTrackCloseReason::kTrackSeeking: reasonName = "track-seeking"; break;
     case EmssTrackCloseReason::kUnknown: reasonName = "unknown"; break;
   }
-  ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackClosed (reason=%s, value=%d)\\n",
+  ClLogMessage("AUDIO ElementaryMediaTrack::OnTrackClosed (reason=%s, value=%d)\n",
     reasonName, static_cast<int>(reason));
   std::unique_lock<std::mutex> lock(m_Instance->m_Mutex);
   m_Instance->m_AudioStarted = false;
@@ -697,8 +697,7 @@ static bool ExtractH264SpsCodecParameters(
           bytes[i + 2] == 0 && bytes[i + 3] == 1) {
         nalOffset = i + 4;
         foundStartCode = true;
-        break;
-      }
+        break;      }
     }
 
     if (!foundStartCode || nalOffset + 4 > length ||

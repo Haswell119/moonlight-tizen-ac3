@@ -627,8 +627,8 @@
                   <label><span data-i18n="Dolby Digital speaker layout">Dolby Digital speaker layout</span>
                     <span class="badge badge-experimental" data-i18n="Experimental">Experimental</span>
                   </label>
-                  <span class="mdl-list__item-text-body" data-i18n="Select how the speakers are arranged in your setup. If you use &quot;Rear speakers&quot; (the most common setup), the speakers will be assumed to be positioned behind the listener.">
-                    Select how the speakers are arranged in your setup. If you use "Rear speakers" (the most common setup), the speakers will be assumed to be positioned behind the listener.
+                  <span class="mdl-list__item-text-body" data-i18n="Choose the channel layout declared to EMSS. This setting does not change FFmpeg encoding.">
+                    Choose the channel layout declared to EMSS. This setting does not change FFmpeg encoding.
                   </span>
                   <div id="dolbyChannelLayoutMenu">
                     <button type="button" id="selectDolbyChannelLayout" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="Back" data-i18n="Rear speakers">Rear speakers</button>
@@ -636,6 +636,8 @@
                   <ul class="dolbyChannelLayoutMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectDolbyChannelLayout">
                     <li class="mdl-menu__item" data-value="Normal" data-i18n="Side speakers">Side speakers</li>
                     <li class="mdl-menu__item" data-value="Back" data-i18n="Rear speakers">Rear speakers</li>
+                    <li class="mdl-menu__item" data-value="None" data-i18n="Unspecified">Unspecified</li>
+                    <li class="mdl-menu__item" data-value="Discrete" data-i18n="Discrete channels">Discrete channels</li>
                   </ul>
                 </div>
                 

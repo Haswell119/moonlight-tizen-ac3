@@ -258,7 +258,7 @@ bool OpusDolbyTranscoder::Transcode(
       return false;
     }
 
-    if (m_UpmixEnabled.load(std::memory_order_acquire)) {
+    if (m_UpmixEnabled.load(std::memory_order_acquire) && m_Channels > 2) {
 #if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
       if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
         surround_matrix_init(&m_MatrixState, 48000);

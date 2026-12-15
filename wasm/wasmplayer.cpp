@@ -1437,13 +1437,11 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       samsung::wasm::ChannelLayout channelLayout;
       switch (outputChannels) {
         case 2:
-          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
+          channelLayout = samsung::wasm::ChannelLayout::kStereo;
           break;
         case 6:
-          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
-          break;
         case 8:
-          channelLayout = samsung::wasm::ChannelLayout::k7_1;
+          channelLayout = selectedDolbyChannelLayout(g_Instance->m_DolbyChannelLayout);
           break;
         default:
           ClLogMessage("Unsupported channel layout for Opus audio: %d\n", outputChannels);

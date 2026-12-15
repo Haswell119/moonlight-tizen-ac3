@@ -10868,14 +10868,21 @@ function updateDolbyAudioAdvancedSettings() {
     ? (configSummarySnapshot.audioConfig || preferences.audioConfig)
     : ($('#selectAudio').attr('data-value') || 'Stereo');
   const layoutVisible = emssLayoutAvailable && (dolbyEnabled || audioConfig !== 'Stereo');
+  const isSevenOneRequested = audioConfig === '71Surround';
   const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', 'Discrete'];
+  if (isSevenOneRequested) availableLayouts.push('7_1');
   const savedLayout = preferences && (
     preferences.dolbyChannelLayout51 ||
     (availableLayouts.indexOf(preferences.dolbyChannelLayout) !== -1
       ? preferences.dolbyChannelLayout : 'Discrete')
   );
-  const effectiveLayout = layoutVisible && availableLayouts.indexOf(savedLayout) !== -1
-    ? savedLayout : 'Stereo';
+  const effectiveSavedLayout = savedLayout === '7_1' && !isSevenOneRequested
+    ? 'Discrete' : savedLayout;
+  const effectiveLayout = layoutVisible && availableLayouts.indexOf(effectiveSavedLayout) !== -1
+    ? effectiveSavedLayout : 'Stereo';
+  $('.dolbyChannelLayoutMenu li[data-value="7_1"]')
+    .toggle(isSevenOneRequested)
+    .attr('aria-hidden', isSevenOneRequested ? 'false' : 'true');
   if (preferences) preferences.dolbyChannelLayout = effectiveLayout;
   if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = effectiveLayout;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', effectiveLayout);
@@ -10889,9 +10896,15 @@ function updateDolbyAudioAdvancedSettings() {
 
 function saveDolbyChannelLayout() {
   const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
+  const audioConfig = configSummarySnapshot
+    ? (configSummarySnapshot.audioConfig || (preferences && preferences.audioConfig))
+    : ($('#selectAudio').attr('data-value') || 'Stereo');
+  const isSevenOneRequested = audioConfig === '71Surround';
   const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', 'Discrete'];
+  if (isSevenOneRequested) availableLayouts.push('7_1');
   const value = String($(this).data('value') || 'Discrete');
   if (availableLayouts.indexOf(value) === -1 ||
+      (value === '7_1' && !isSevenOneRequested) ||
       !$('#dolbyChannelLayoutOption').is(':visible')) return;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
   const preferenceKey = 'dolbyChannelLayout51';

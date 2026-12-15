@@ -10848,10 +10848,27 @@ function updateDolbyAudioAdvancedSettings() {
   // These controls configure the EMSS Dolby track. ESPlusPlayer does not
   // currently consume either setting, so never expose them for that engine.
   const emssDolbyEnabled = engine === 'EMSS' && dolbyEnabled;
-  const is51Selected = preferences && preferences.audioConfig === '51Surround';
-  const layoutVisible = emssDolbyEnabled && is51Selected;
-  // Speaker placement has no effect in Stereo, so hide the entire option instead
-  // of leaving a disabled control visible.
+  const audioConfig = configSummarySnapshot
+    ? (configSummarySnapshot.audioConfig || preferences.audioConfig)
+    : ($('#selectAudio').attr('data-value') || 'Stereo');
+  const isStereoSelected = audioConfig === 'Stereo';
+  const availableLayouts = isStereoSelected
+    ? ['Stereo', 'Surround', '3_1'] : ['Normal', 'Back', 'Discrete'];
+  $('.dolbyChannelLayoutMenu li').each(function() {
+    const value = String($(this).data('value'));
+    $(this).prop('hidden', availableLayouts.indexOf(value) === -1);
+  });
+  const selectedLayout = isStereoSelected
+    ? ((preferences && preferences.dolbyChannelLayoutStereo) || 'Stereo')
+    : ((preferences && preferences.dolbyChannelLayout51) ||
+       (preferences && ['Normal', 'Back', 'Discrete'].indexOf(preferences.dolbyChannelLayout) !== -1
+         ? preferences.dolbyChannelLayout : 'Discrete'));
+  const effectiveLayout = availableLayouts.indexOf(selectedLayout) !== -1
+    ? selectedLayout : (isStereoSelected ? 'Stereo' : 'Discrete');
+  if (preferences) preferences.dolbyChannelLayout = effectiveLayout;
+  if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = effectiveLayout;
+  setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', effectiveLayout);
+  const layoutVisible = emssDolbyEnabled;
   $('#dolbyChannelLayoutOption').toggle(layoutVisible);
   $('#selectDolbyChannelLayout')
     .prop('disabled', !layoutVisible)
@@ -10862,9 +10879,23 @@ function updateDolbyAudioAdvancedSettings() {
 }
 
 function saveDolbyChannelLayout() {
-  const value = String($(this).data('value') || 'Discrete');
+  const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
+  const audioConfig = configSummarySnapshot
+    ? (configSummarySnapshot.audioConfig || preferences.audioConfig)
+    : ($('#selectAudio').attr('data-value') || 'Stereo');
+  const isStereoSelected = audioConfig === 'Stereo';
+  const availableLayouts = isStereoSelected
+    ? ['Stereo', 'Surround', '3_1'] : ['Normal', 'Back', 'Discrete'];
+  const value = String($(this).data('value') || (isStereoSelected ? 'Stereo' : 'Discrete'));
+  if (availableLayouts.indexOf(value) === -1) return;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
-  storeData('dolbyChannelLayout', value, null);
+  const preferenceKey = isStereoSelected ? 'dolbyChannelLayoutStereo' : 'dolbyChannelLayout51';
+  if (preferences) {
+    preferences[preferenceKey] = value;
+    preferences.dolbyChannelLayout = value;
+  }
+  if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = value;
+  storeData(preferenceKey, value, null);
   updateDolbyAudioAdvancedSettings();
 }
 
@@ -12160,7 +12191,7 @@ var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
   'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
   'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
-  'dolbyChannelLayout', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
+  'dolbyChannelLayout', 'dolbyChannelLayoutStereo', 'dolbyChannelLayout51', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
 ];
 
 function applyPersistedPreferenceToSnapshot(key, value) {
@@ -12178,6 +12209,11 @@ function applyPersistedPreferenceToSnapshot(key, value) {
       (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
   configSummarySnapshot.streamingEngine = engine;
   configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(preferences, mode);
+  var activeLayout = configSummarySnapshot.audioConfig === 'Stereo'
+    ? preferences.dolbyChannelLayoutStereo : preferences.dolbyChannelLayout51;
+  preferences.dolbyChannelLayout = activeLayout ||
+    (configSummarySnapshot.audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
+  configSummarySnapshot.dolbyChannelLayout = preferences.dolbyChannelLayout;
 }
 
 // Re-evaluate the settings dependency matrix only from the committed snapshot.
@@ -12192,6 +12228,9 @@ function refreshPersistedSettingDependencies() {
   }
   if (typeof updateAudioBackendSettings === 'function') {
     updateAudioBackendSettings();
+  }
+  if (typeof updateDolbyAudioAdvancedSettings === 'function') {
+    updateDolbyAudioAdvancedSettings();
   }
   if (typeof updateHdrControlState === 'function') {
     updateHdrControlState();
@@ -12219,11 +12258,18 @@ function readStreamingSettingsSnapshot() {
       hdrMode: false, fullRange: false, gameMode: gameModeDefault, nudgeEnabled: true,
       disableWarnings: false, performanceStats: false, hostUsageStats: false,
       dolbyChannelLayout: 'Discrete',
+      dolbyChannelLayoutStereo: 'Stereo',
+      dolbyChannelLayout51: 'Discrete',
       streamingEngine: 'EMSS', optimizeBitrate: true,
       performanceStatsPosition: 'top-left', streamTransitionBackground: true,
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
       ambilightEnabled: false, ambilightWledIp: null, ambilightCaptureBackend: 'video_plane'
     };
+    if (stored.dolbyChannelLayout51 == null && stored.dolbyChannelLayout != null) {
+      var legacyLayout = String(stored.dolbyChannelLayout);
+      defaults.dolbyChannelLayout51 =
+        ['Normal', 'Back', 'Discrete'].indexOf(legacyLayout) !== -1 ? legacyLayout : 'Discrete';
+    }
     var missingKeys = Object.keys(defaults).filter(function(key) {
       return stored[key] == null;
     });
@@ -12282,6 +12328,10 @@ function readStreamingSettingsSnapshot() {
         (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
     setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', mode);
     var audioConfig = getEffectiveAudioConfiguration(values, mode);
+    var activeDolbyChannelLayout = audioConfig === 'Stereo'
+      ? values.dolbyChannelLayoutStereo : values.dolbyChannelLayout51;
+    values.dolbyChannelLayout = activeDolbyChannelLayout ||
+      (audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
     var snapshot = {
       preferences: values,
       resolution: resolution,
@@ -12313,7 +12363,7 @@ function readStreamingSettingsSnapshot() {
       disableWarnings: boolValue(values.disableWarnings, false) ? 1 : 0,
       performanceStats: boolValue(values.performanceStats, false) ? 1 : 0,
       hostUsageStats: boolValue(values.hostUsageStats, false) ? 1 : 0,
-      dolbyChannelLayout: values.dolbyChannelLayout || 'Discrete',
+      dolbyChannelLayout: values.dolbyChannelLayout,
       streamingEngine: engine,
       optimizeBitrate: boolValue(values.optimizeBitrate, false)
     };
@@ -12664,8 +12714,10 @@ function loadUserDataCb() {
     updateDolbyAudioAdvancedSettings();
     updateAudioBackendSettings();
   });
-  getData('dolbyChannelLayout', function(previousValue) {
-    if (previousValue.dolbyChannelLayout != null) setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', previousValue.dolbyChannelLayout);
+  getData('dolbyChannelLayoutStereo', function() {
+    updateDolbyAudioAdvancedSettings();
+  });
+  getData('dolbyChannelLayout51', function() {
     updateDolbyAudioAdvancedSettings();
   });
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored AC-3 audio mode preference.');

@@ -30,16 +30,19 @@ void DolbySoftwareDecoder::SetUpmixEnabled(bool enabled) {
 }
 
 bool DolbySoftwareDecoder::InitializeOpus(
-  int sampleRate, int outputChannels, int streams, int coupledStreams,
-  const uint8_t* mapping, bool useBackSurround
+  int sampleRate, int inputChannels, int outputChannels, int streams,
+  int coupledStreams, const uint8_t* mapping,
+  DolbyOpusOutputLayout outputLayout
 ) {
   const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   Cleanup();
   m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
-  if ((outputChannels != 2 && outputChannels != 6 && outputChannels != 8) ||
+  if ((inputChannels != 2 && inputChannels != 6 && inputChannels != 8) ||
+      (outputChannels != 2 && outputChannels != 3 && outputChannels != 4 &&
+       outputChannels != 6 && outputChannels != 8) ||
       sampleRate <= 0 || streams <= 0 || coupledStreams < 0 ||
       coupledStreams > streams || streams + coupledStreams > 255 ||
-      (outputChannels > 2 && mapping == nullptr)) return false;
+      (inputChannels > 2 && mapping == nullptr)) return false;
 
   const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
   if (!codec) return false;
@@ -47,7 +50,7 @@ bool DolbySoftwareDecoder::InitializeOpus(
   m_Frame = av_frame_alloc();
   if (!m_CodecContext || !m_Frame) { Cleanup(); return false; }
 
-  const int extraSize = outputChannels == 2 ? 19 : 21 + outputChannels;
+  const int extraSize = inputChannels == 2 ? 19 : 21 + inputChannels;
   m_CodecContext->extradata = static_cast<uint8_t*>(
     av_mallocz(static_cast<size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
   if (!m_CodecContext->extradata) { Cleanup(); return false; }
@@ -55,30 +58,52 @@ bool DolbySoftwareDecoder::InitializeOpus(
   uint8_t* head = m_CodecContext->extradata;
   std::memcpy(head, "OpusHead", 8);
   head[8] = 1;
-  head[9] = static_cast<uint8_t>(outputChannels);
+  head[9] = static_cast<uint8_t>(inputChannels);
   head[10] = head[11] = 0;
   head[12] = static_cast<uint8_t>(sampleRate & 0xff);
   head[13] = static_cast<uint8_t>((sampleRate >> 8) & 0xff);
   head[14] = static_cast<uint8_t>((sampleRate >> 16) & 0xff);
   head[15] = static_cast<uint8_t>((sampleRate >> 24) & 0xff);
   head[16] = head[17] = 0;
-  head[18] = outputChannels == 2 ? 0 : 255;
-  if (outputChannels > 2) {
+  head[18] = inputChannels == 2 ? 0 : 255;
+  if (inputChannels > 2) {
     head[19] = static_cast<uint8_t>(streams);
     head[20] = static_cast<uint8_t>(coupledStreams);
-    for (int i = 0; i < outputChannels; ++i) head[21 + i] = mapping[i];
+    for (int i = 0; i < inputChannels; ++i) head[21 + i] = mapping[i];
   }
 
   m_CodecContext->thread_count = 1;
   m_CodecContext->sample_rate = sampleRate;
   if (avcodec_open2(m_CodecContext, codec, nullptr) < 0) { Cleanup(); return false; }
 
+  m_OpusInputChannelLayout = inputChannels == 2 ? AV_CH_LAYOUT_STEREO :
+    (inputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
+
+  switch (outputLayout) {
+    case DolbyOpusOutputLayout::Stereo:
+      m_OutputChannelLayout = AV_CH_LAYOUT_STEREO;
+      break;
+    case DolbyOpusOutputLayout::Surround:
+      m_OutputChannelLayout = AV_CH_LAYOUT_SURROUND;
+      break;
+    case DolbyOpusOutputLayout::ThreeOne:
+      m_OutputChannelLayout = AV_CH_LAYOUT_3POINT1;
+      break;
+    case DolbyOpusOutputLayout::FiveOne:
+      m_OutputChannelLayout = AV_CH_LAYOUT_5POINT1;
+      break;
+    case DolbyOpusOutputLayout::FiveOneBack:
+      m_OutputChannelLayout = AV_CH_LAYOUT_5POINT1_BACK;
+      break;
+    case DolbyOpusOutputLayout::SevenOne:
+      m_OutputChannelLayout = AV_CH_LAYOUT_7POINT1;
+      break;
+    case DolbyOpusOutputLayout::Discrete:
+      m_OutputChannelLayout = m_OpusInputChannelLayout;
+      break;
+  }
+
   m_OutputChannels = outputChannels;
-  m_OutputChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
-    (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 :
-      (useBackSurround ? AV_CH_LAYOUT_5POINT1_BACK : AV_CH_LAYOUT_5POINT1));
-  m_OpusInputChannelLayout = outputChannels == 2 ? AV_CH_LAYOUT_STEREO :
-    (outputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
   m_IsOpus = true;
   surround_matrix_init(&m_MatrixState, 48000);
   m_MatrixResetRequested.store(false, std::memory_order_relaxed);

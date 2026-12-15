@@ -10,6 +10,16 @@ struct AVCodecContext;
 struct AVFrame;
 struct SwrContext;
 
+enum class DolbyOpusOutputLayout {
+  Stereo,
+  Surround,
+  ThreeOne,
+  FiveOne,
+  FiveOneBack,
+  SevenOne,
+  Discrete,
+};
+
 class DolbySoftwareDecoder {
 public:
   DolbySoftwareDecoder() = default;
@@ -20,8 +30,9 @@ public:
 
   void SetUpmixEnabled(bool enabled);
   bool Initialize(bool eac3, int outputChannels, bool useBackSurround);
-  bool InitializeOpus(int sampleRate, int outputChannels, int streams,
-    int coupledStreams, const uint8_t* mapping, bool useBackSurround);
+  bool InitializeOpus(int sampleRate, int inputChannels, int outputChannels,
+    int streams, int coupledStreams, const uint8_t* mapping,
+    DolbyOpusOutputLayout outputLayout);
   bool Decode(const uint8_t* data, int size, std::vector<int16_t>& pcm, int& samplesPerChannel);
   void Cleanup();
 

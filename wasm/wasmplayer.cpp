@@ -1195,9 +1195,9 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
       g_Instance->m_AudioPlaybackMode = g_Instance->m_OpticalOutputEnabled
         ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_SOFTWARE";
     }
-    if (g_Instance->m_OpticalOutputEnabled &&
-        g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
-      g_Instance->m_AudioPlaybackMode = "EMSS_DOLBY_HARDWARE";
+    if (g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
+      g_Instance->m_AudioPlaybackMode = g_Instance->m_OpticalOutputEnabled
+        ? "EMSS_DOLBY_HARDWARE" : "EMSS_OPUS_SOFTWARE";
     }
     ClLogMessage("Resolved EMSS audio playback route: %s (Dolby requested=%s)\n",
       g_Instance->m_AudioPlaybackMode.c_str(),
@@ -1501,8 +1501,7 @@ int MoonlightInstance::StartupVidDecSetup(int videoFormat, int width, int height
         g_Instance->m_AudioTrackCodec.store(registeredAudioCodec(sampleFormat));
         g_Instance->m_AudioTrackChannels.store(registeredChannelCount(channelLayout, trackChannelCount));
         g_Instance->m_OpusPassthrough.store(true);
-      } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
-                 g_Instance->m_AudioPlaybackMode == "EMSS_DOLBY_SOFTWARE") {
+      } else if (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE") {
         ClLogMessage("Using the libopus + PCM route for Moonlight processing\n");
         g_Instance->m_OpusPassthrough.store(false);
         g_Instance->m_OpusHardwareActive.store(false);

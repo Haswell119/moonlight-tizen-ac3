@@ -14281,7 +14281,7 @@ function updateConfigSummaryBar(snapshot) {
   var playbackEngine = String(snapshot.streamingEngine || 'EMSS');
   var isNativeEngine = playbackEngine === 'ESPLUSPLAYER';
   var audioLayout = snapshot.dolbyChannelLayout;
-  if (!audioDisabled && !isNativeEngine && audioLayout) {
+  if (!audioDisabled && !isNativeEngine && snapshot.audioBackend === 'EMSS' && audioLayout) {
     switch (audioLayout) {
       case 'Stereo':
         audioValue = 'Stereo';

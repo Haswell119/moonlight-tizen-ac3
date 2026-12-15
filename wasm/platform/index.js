@@ -10862,7 +10862,7 @@ function updateDolbyAudioAdvancedSettings() {
 }
 
 function saveDolbyChannelLayout() {
-  const value = String($(this).data('value') || 'Back');
+  const value = String($(this).data('value') || 'Discrete');
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
   storeData('dolbyChannelLayout', value, null);
   updateDolbyAudioAdvancedSettings();
@@ -12218,7 +12218,7 @@ function readStreamingSettingsSnapshot() {
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault, nudgeEnabled: true,
       disableWarnings: false, performanceStats: false, hostUsageStats: false,
-      dolbyChannelLayout: 'Back',
+      dolbyChannelLayout: 'Discrete',
       streamingEngine: 'EMSS', optimizeBitrate: true,
       performanceStatsPosition: 'top-left', streamTransitionBackground: true,
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
@@ -12313,7 +12313,7 @@ function readStreamingSettingsSnapshot() {
       disableWarnings: boolValue(values.disableWarnings, false) ? 1 : 0,
       performanceStats: boolValue(values.performanceStats, false) ? 1 : 0,
       hostUsageStats: boolValue(values.hostUsageStats, false) ? 1 : 0,
-      dolbyChannelLayout: values.dolbyChannelLayout || 'Back',
+      dolbyChannelLayout: values.dolbyChannelLayout || 'Discrete',
       streamingEngine: engine,
       optimizeBitrate: boolValue(values.optimizeBitrate, false)
     };

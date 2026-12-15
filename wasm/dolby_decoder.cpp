@@ -225,10 +225,10 @@ bool DolbySoftwareDecoder::ConfigureResampler(const AVFrame* frame) {
   const uint64_t inputChannelMask =
     inputLayout.order == AV_CHANNEL_ORDER_NATIVE ? inputLayout.u.mask : 0;
   const auto sampleFormat = static_cast<AVSampleFormat>(frame->format);
-  const bool useUpmixMatrix = m_IsOpus &&
-    m_UpmixEnabled.load(std::memory_order_acquire) &&
-    ((inputChannels == 2 && (m_OutputChannels == 6 || m_OutputChannels == 8)) ||
-     (inputChannels == 6 && m_OutputChannels == 8));
+  // Opus -> PCM always uses libswresample's standard channel-layout
+  // conversion. The optional Moonlight surround-upmix matrix is reserved for
+  // the native audio engine and must not affect EMSS output.
+  constexpr bool useUpmixMatrix = false;
   if (m_Resampler != nullptr &&
       m_InputChannels == inputChannels &&
       m_InputSampleRate == sampleRate &&
@@ -259,42 +259,8 @@ bool DolbySoftwareDecoder::ConfigureResampler(const AVFrame* frame) {
     return false;
   }
 
-  // libswresample performs the channel conversion for the Opus -> PCM route.
-  // Its default matrix handles ordinary layout remapping and downmixing. For
-  // explicit surround upmix requests, provide the same speaker-aware routing
-  // here rather than sending Opus through the separate AVFilter/matrix path.
-  if (useUpmixMatrix) {
-    double matrix[8 * 8] = {};
-    if (inputChannels == 2) {
-      // Input order: FL, FR. Output order follows m_OutputChannelLayout.
-      matrix[0 * inputChannels + 0] = 1.0;
-      matrix[1 * inputChannels + 1] = 1.0;
-      matrix[2 * inputChannels + 0] = 0.3535533905932738;
-      matrix[2 * inputChannels + 1] = 0.3535533905932738;
-      matrix[4 * inputChannels + 0] = 0.5;
-      matrix[4 * inputChannels + 1] = -0.5;
-      matrix[5 * inputChannels + 0] = 0.5;
-      matrix[5 * inputChannels + 1] = -0.5;
-      if (m_OutputChannels == 8) {
-        matrix[6 * inputChannels + 0] = 0.5;
-        matrix[6 * inputChannels + 1] = -0.5;
-        matrix[7 * inputChannels + 0] = 0.5;
-        matrix[7 * inputChannels + 1] = -0.5;
-      }
-    } else {
-      // Expand 5.1 Back to 7.1 by retaining the original six channels and
-      // duplicating the back pair into the additional side pair.
-      for (int channel = 0; channel < inputChannels; ++channel) {
-        matrix[channel * inputChannels + channel] = 1.0;
-      }
-      matrix[6 * inputChannels + 4] = 1.0;
-      matrix[7 * inputChannels + 5] = 1.0;
-    }
-    if (swr_set_matrix(m_Resampler, matrix, inputChannels) < 0) {
-      swr_free(&m_Resampler);
-      return false;
-    }
-  }
+  // libswresample's default matrix performs the required upmix, downmix,
+  // and channel-layout remapping to the layout registered with EMSS.
 
   if (swr_init(m_Resampler) < 0) {
     swr_free(&m_Resampler);

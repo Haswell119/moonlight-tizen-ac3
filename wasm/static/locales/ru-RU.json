@@ -780,5 +780,6 @@
   "Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.": "Сетевое подключение работает нестабильно. Уменьшите битрейт видео или используйте более быстрое подключение.",
   "Request 2 channels": "Запросить 2 канала",
   "Request 6 channels": "Запросить 6 каналов",
-  "Request 8 channels": "Запросить 8 каналов"
+  "Request 8 channels": "Запросить 8 каналов",
+  "Speaker layout Stereo": "Стерео"
 }

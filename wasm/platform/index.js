@@ -10715,13 +10715,7 @@ function setAudioSliderEnabled(selector, enabled) {
 
 function getEffectiveAudioConfiguration(preferences, mode) {
   if (mode === 'WMP_PULSEAUDIO') return 'Stereo';
-  var audioConfig = preferences && preferences.audioConfig || 'Stereo';
-  var dolbyValue = preferences && preferences.ac3AudioMode;
-  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  var engine = preferences && preferences.streamingEngine;
-  // EMSS Dolby negotiation always requests six channels, regardless of the saved preference.
-  return dolbyEnabled && engine !== 'WMP' && engine !== 'ESPLUSPLAYER'
-    ? '51Surround' : audioConfig;
+  return preferences && preferences.audioConfig || 'Stereo';
 }
 
 function updateAudioConfigMenuAvailability() {
@@ -10731,24 +10725,17 @@ function updateAudioConfigMenuAvailability() {
   var mode = configSummarySnapshot.audioPlaybackMode ||
     preferences.audioPlaybackMode || '';
   var pulseAudioSelected = mode === 'WMP_PULSEAUDIO';
-  var dolbyValue = preferences.ac3AudioMode;
-  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  var engine = preferences.streamingEngine;
-  var dolbyForces51 = dolbyEnabled && engine !== 'WMP' && engine !== 'ESPLUSPLAYER' &&
-    !pulseAudioSelected;
-
   $('.audioConfigMenu li[data-value="51Surround"]')
     .toggle(!pulseAudioSelected)
     .attr('aria-hidden', pulseAudioSelected ? 'true' : 'false');
   $('.audioConfigMenu li[data-value="71Surround"]')
-    .toggle(!pulseAudioSelected && !dolbyForces51)
-    .attr('aria-hidden', !pulseAudioSelected && !dolbyForces51 ? 'false' : 'true');
+    .toggle(!pulseAudioSelected)
+    .attr('aria-hidden', pulseAudioSelected ? 'true' : 'false');
 
   var effectiveAudioConfig = getEffectiveAudioConfiguration(preferences, mode);
   configSummarySnapshot.audioConfig = effectiveAudioConfig;
   setAudioSelectorValue('#selectAudio', '.audioConfigMenu', effectiveAudioConfig);
-  setAudioButtonEnabled('#selectAudio', !pulseAudioSelected && !dolbyForces51 &&
-    !isAudioOutputDisabled());
+  setAudioButtonEnabled('#selectAudio', !pulseAudioSelected && !isAudioOutputDisabled());
 }
 
 function updateAudioBackendSettings() {
@@ -10777,15 +10764,10 @@ function updateAudioBackendSettings() {
     $('#audioSyncNativeNote').hide();
   }
 
-  // Audio on the host is independent of the TV audio route and stays usable.
-  var dolbyValue = preferences && preferences.ac3AudioMode;
-  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  var engineValue = preferences && preferences.streamingEngine;
-  var dolbyForces51 = dolbyEnabled && engineValue !== 'WMP' && engineValue !== 'ESPLUSPLAYER' &&
-    (!configSummarySnapshot || configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO');
+  // Host channel negotiation is independent of Dolby and speaker-layout preferences.
   var pulseAudioSelected = configSummarySnapshot &&
     configSummarySnapshot.audioPlaybackMode === 'WMP_PULSEAUDIO';
-  setAudioButtonEnabled('#selectAudio', audioEnabled && !pulseAudioSelected && !dolbyForces51);
+  setAudioButtonEnabled('#selectAudio', audioEnabled && !pulseAudioSelected);
   setAudioSwitchEnabled('#ac3AudioModeBtn', '#ac3AudioModeSwitch', audioEnabled);
   setAudioSwitchEnabled('#audioSyncBtn', '#audioSyncSwitch',
     audioEnabled && (backend === 'EMSS' || backend === 'ESPLUSPLAYER'));
@@ -10811,14 +10793,6 @@ function saveAudioConfiguration() {
   if (configSummarySnapshot &&
       configSummarySnapshot.audioPlaybackMode === 'WMP_PULSEAUDIO') return;
   var chosenAudioConfig = $(this).data('value');
-  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  var dolbyValue = preferences && preferences.ac3AudioMode;
-  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  var engineValue = preferences && preferences.streamingEngine;
-  if (dolbyEnabled && engineValue !== 'WMP' && engineValue !== 'ESPLUSPLAYER') return;
-  if (dolbyEnabled && chosenAudioConfig === '71Surround') {
-    chosenAudioConfig = '51Surround';
-  }
   setAudioSelectorValue('#selectAudio', '.audioConfigMenu', chosenAudioConfig);
   console.log('%c[index.js, saveAudioConfiguration]', 'color: green;', 'Saving audioConfig value: ' + chosenAudioConfig);
   storeData('audioConfig', chosenAudioConfig, null).then(function() {
@@ -10866,25 +10840,20 @@ function updateDolbyAudioAdvancedSettings() {
        configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO'));
   const dolbyValue = preferences && preferences.ac3AudioMode;
   const dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  const audioConfig = configSummarySnapshot
-    ? (configSummarySnapshot.audioConfig || preferences.audioConfig)
-    : ($('#selectAudio').attr('data-value') || 'Stereo');
-  const layoutVisible = emssLayoutAvailable && (dolbyEnabled || audioConfig !== 'Stereo');
-  const isSevenOneRequested = audioConfig === '71Surround';
-  const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', 'Discrete'];
-  if (isSevenOneRequested) availableLayouts.push('7_1');
+  // The selector is available for every EMSS source layout. Preserve the user's
+  // selected speaker layout even when the current source cannot use it.
+  const layoutVisible = emssLayoutAvailable;
+  const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'];
   const savedLayout = preferences && (
     preferences.dolbyChannelLayout51 ||
     (availableLayouts.indexOf(preferences.dolbyChannelLayout) !== -1
       ? preferences.dolbyChannelLayout : 'Discrete')
   );
-  const effectiveSavedLayout = savedLayout === '7_1' && !isSevenOneRequested
-    ? 'Discrete' : savedLayout;
-  const effectiveLayout = layoutVisible && availableLayouts.indexOf(effectiveSavedLayout) !== -1
-    ? effectiveSavedLayout : 'Stereo';
+  const effectiveLayout = layoutVisible && availableLayouts.indexOf(savedLayout) !== -1
+    ? savedLayout : 'Discrete';
   $('.dolbyChannelLayoutMenu li[data-value="7_1"]')
-    .toggle(isSevenOneRequested)
-    .attr('aria-hidden', isSevenOneRequested ? 'false' : 'true');
+    .show()
+    .attr('aria-hidden', 'false');
   if (preferences) preferences.dolbyChannelLayout = effectiveLayout;
   if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = effectiveLayout;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', effectiveLayout);
@@ -10898,15 +10867,9 @@ function updateDolbyAudioAdvancedSettings() {
 
 function saveDolbyChannelLayout() {
   const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  const audioConfig = configSummarySnapshot
-    ? (configSummarySnapshot.audioConfig || (preferences && preferences.audioConfig))
-    : ($('#selectAudio').attr('data-value') || 'Stereo');
-  const isSevenOneRequested = audioConfig === '71Surround';
-  const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', 'Discrete'];
-  if (isSevenOneRequested) availableLayouts.push('7_1');
+  const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'];
   const value = String($(this).data('value') || 'Discrete');
   if (availableLayouts.indexOf(value) === -1 ||
-      (value === '7_1' && !isSevenOneRequested) ||
       !$('#dolbyChannelLayoutOption').is(':visible')) return;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
   const preferenceKey = 'dolbyChannelLayout51';
@@ -10951,7 +10914,7 @@ function updateAudioPlaybackModeMenuAvailability() {
     allowed.push('WMP_DIRECT', 'WMP_MOONLIGHT_PCM', 'WMP_PULSEAUDIO');
   } else if (audioPlaybackCapabilities.hasEmss) {
     if (dolby) {
-      allowed.push('EMSS_DOLBY_HARDWARE', 'EMSS_DOLBY_SOFTWARE');
+      allowed.push('EMSS_DOLBY_HARDWARE');
       if (audioPlaybackCapabilities.hasDecodingMode) {
         allowed.push('EMSS_DOLBY_HARDWARE_FALLBACK', 'EMSS_DOLBY_TV');
       }

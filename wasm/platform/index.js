@@ -10845,7 +10845,9 @@ function updateDolbyAudioAdvancedSettings() {
   // The speaker layout is EMSS track metadata shared by Opus and Dolby.
   // ESPlusPlayer does not consume it, and PulseAudio has a fixed stereo route.
   const emssLayoutAvailable = engine === 'EMSS' && audioEnabled &&
-    (!configSummarySnapshot || configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO');
+    (!configSummarySnapshot ||
+      (configSummarySnapshot.audioBackend === 'EMSS' &&
+       configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO'));
   const audioConfig = configSummarySnapshot
     ? (configSummarySnapshot.audioConfig || preferences.audioConfig)
     : ($('#selectAudio').attr('data-value') || 'Stereo');

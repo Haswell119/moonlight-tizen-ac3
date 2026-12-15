@@ -303,7 +303,8 @@ bool DolbySoftwareDecoder::Decode(
       }
     }
 
-    if (m_UpmixEnabled.load(std::memory_order_acquire) && m_OutputChannels > 2) {
+    if (m_UpmixEnabled.load(std::memory_order_acquire) &&
+        (m_OutputChannels == 6 || m_OutputChannels == 8)) {
 #if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
       if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
         surround_matrix_init(&m_MatrixState, 48000);

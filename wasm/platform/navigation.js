@@ -2302,7 +2302,7 @@ const Views = {
   },
   SelectDolbyChannelLayoutMenu: {
     isActive: () => isPopupMenuActive('dolbyChannelLayoutMenu'),
-    view: new ListView(() => document.querySelectorAll('.dolbyChannelLayoutMenu .mdl-menu__item')),
+    view: new ListView(() => document.querySelectorAll('.dolbyChannelLayoutMenu .mdl-menu__item:not([hidden])')),
     up: function() { this.view.prevOption(); }, down: function() { this.view.nextOption(); },
     left: function() {}, right: function() {},
     accept: function() { clickElement(this.view.current()); closeActiveVisibleMenu(); setTimeout(() => focusElement('selectDolbyChannelLayout'), 250); },

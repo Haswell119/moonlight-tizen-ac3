@@ -290,6 +290,19 @@ assert.ok(startupSeekBlock.includes('AudEsplus_BeginCatchupSeek()') &&
   !startupSeekBlock.includes('CATCHUP_') &&
   !startupSeekBlock.includes('diag_arm_seek_generation'),
   'the preliminary seek must use the native seek primitive without consuming or changing ordinary catch-up state');
+const nudgeConfigStart = esplusPlayer.indexOf('static void load_cfg(void)');
+const nudgeConfigEnd = esplusPlayer.indexOf('\nint esplus_lat_mode(void)', nudgeConfigStart);
+const nudgeConfig = esplusPlayer.slice(nudgeConfigStart, nudgeConfigEnd);
+const startupActivationStart = esplusPlayer.indexOf('if (started.status == WMP_ESPLUS_CALL_SUCCESS)');
+const startupActivationEnd = esplusPlayer.indexOf('} else {', startupActivationStart);
+const startupActivation = esplusPlayer.slice(startupActivationStart, startupActivationEnd);
+assert.ok(nudgeConfig.includes('esplus_cfg.latency_mode == ESPLUS_LAT_OFF') &&
+  nudgeConfig.includes('esplus_cfg.catchup_ms = 0;') &&
+  startupActivation.includes('esplus_cfg.latency_mode == ESPLUS_LAT_OFF') &&
+  startupActivation.includes('STARTUP_SYNCED') &&
+  startupActivation.includes('STARTUP_SYNC_IN_PROGRESS'),
+  'disabling NUDGE must disable catch-up and bypass the initial seek/synchronization phase while preserving normal startup readiness');
+
 assert.ok(startupTick.includes('s_session_active') &&
   startupTick.includes('nudge(lead, now_ms)') &&
   startupTick.includes('esplus_cfg.catchup_ms > 0') &&

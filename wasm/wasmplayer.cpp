@@ -533,12 +533,9 @@ void MoonlightInstance::AudioTrackListener::OnTrackOpen() {
     ClLogMessage("Opus passthrough: track opened; active decoder mode=%s\n",
       emssHardwareActive ? "Hardware" : "Software/unknown");
   } else if (LiIsAc3AudioNegotiated() || LiIsEac3AudioNegotiated()) {
-    const bool hardwareActive = !m_Instance->m_DolbySoftwareDecode.load() && emssHardwareActive;
-    m_Instance->m_DolbyHardwareActive.store(hardwareActive);
-    const char* decoderMode = m_Instance->m_DolbySoftwareDecode.load()
-      ? "Software (FFmpeg)"
-      : (hardwareActive ? "Hardware" : "Software/unknown");
-    ClLogMessage("Dolby audio: track opened; active decoder mode=%s\n", decoderMode);
+    m_Instance->m_DolbyHardwareActive.store(emssHardwareActive);
+    ClLogMessage("Dolby audio: track opened; active EMSS decoder mode=%s\n",
+      emssHardwareActive ? "Hardware" : "Software/unknown");
   } else {
     m_Instance->m_OpusHardwareActive.store(false);
     m_Instance->m_DolbyHardwareActive.store(false);
@@ -2330,12 +2327,7 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
       registeredAudioCodec == kAudioTrackCodecAc3 ? "AC-3" :
       registeredAudioCodec == kAudioTrackCodecEac3 ? "E-AC-3" : "UNKNOWN");
   const int activeDecodingMode = g_Instance->m_AudioTrackDecodingMode.load();
-  const bool dolbySoftwareDecode =
-    (ac3Negotiated || eac3Negotiated) &&
-    g_Instance->m_DolbySoftwareDecode.load();
-  const char* decodingMode = opusToDolbyFallback || dolbySoftwareDecode
-    ? "Software"
-    : activeDecodingMode == 1 ? "Hardware"
+  const char* decodingMode = activeDecodingMode == 1 ? "Hardware"
     : activeDecodingMode == 2 ? "Software"
     : "Unknown";
   const char* layout = channels == 2 ? "Stereo" :

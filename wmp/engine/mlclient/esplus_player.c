@@ -1069,12 +1069,17 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
         if (audio_barrier && video_barrier &&
             esplus_native_call_enter()) {
             previous_generation = VidEsplus_GetTransportGeneration();
-            __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
             accepted = wmp_esplus_adapter_seek(&s_adapter, target_pts_ms, &seek_raw);
             esplus_native_call_leave();
         }
 
         if (accepted) {
+            __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
+            if (audio_enabled) {
+                pthread_mutex_lock(&s_lock);
+                s_last_audio_pts_valid = 0;
+                pthread_mutex_unlock(&s_lock);
+            }
             __atomic_store_n(&s_startup_expected_gen, previous_generation + 1,
                              __ATOMIC_RELEASE);
             __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
@@ -1279,15 +1284,17 @@ void esplus_sample_tick(uint64_t now_ms)
         if (audio_barrier)
             video_barrier = VidEsplus_BeginSeek();
         if (audio_barrier && video_barrier && esplus_native_call_enter()) {
-            pthread_mutex_lock(&s_lock);
-            s_last_audio_pts_valid = 0;
-            pthread_mutex_unlock(&s_lock);
-            __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
             accepted = wmp_esplus_adapter_seek(&s_adapter, catchup_pts_ms, &seek_raw);
             esplus_native_call_leave();
         }
 
         if (accepted) {
+            __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
+            if (catchup_audio_enabled) {
+                pthread_mutex_lock(&s_lock);
+                s_last_audio_pts_valid = 0;
+                pthread_mutex_unlock(&s_lock);
+            }
             VidEsplus_EndSeek(1);
             if (catchup_audio_enabled)
                 AudEsplus_EndCatchupSeek(1);

@@ -1146,8 +1146,9 @@
       (command === 'open_url' ? 30000 :
       (command === 'pair' ? 60000 :
       (command === 'release_session' ? 60000 :
+      (command === 'run_experimental_flush_test' ? 300000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined))));
+       command === 'cancel_request' ? 10000 : undefined)))));
 
     return connect(false).then(function() {
       if (command === 'start_session') {
@@ -1167,6 +1168,7 @@
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
         command === 'cancel_request' || command === 'transition_hidden' ||
+        command === 'run_experimental_flush_test' ||
         command === 'get_surround_upmix_status' ||
         command === 'set_surround_upmix_enabled';
       return engineCommands ? waitForServiceReady(0) : true;
@@ -2113,6 +2115,18 @@
     getLogs: function() { return request('get_new_logs'); },
     toggleStats: function() { return request('toggle_stats'); },
     getSurroundUpmixStatus: function() { return request('get_surround_upmix_status'); },
+    runExperimentalFlushTest: function(testId, cycles, timeoutMs) {
+      if (global.DEBUG_MODE !== true)
+        return Promise.reject(makeError('experimental flush tests require DEBUG_MODE'));
+      testId = Number(testId);
+      if (testId < 1 || testId > 5 || Math.floor(testId) !== testId)
+        return Promise.reject(makeError('testId must be A=1 through E=5'));
+      return request('run_experimental_flush_test', {
+        test: testId,
+        cycles: cycles === undefined ? 50 : Number(cycles),
+        timeoutMs: timeoutMs === undefined ? 5000 : Number(timeoutMs)
+      });
+    },
     setSurroundUpmixEnabled: function(enabled) {
       return request('set_surround_upmix_enabled', {enabled: enabled ? 1 : 0});
     },

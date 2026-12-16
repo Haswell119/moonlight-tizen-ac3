@@ -413,7 +413,8 @@ static void *video_transport_consumer(void *unused)
                 }
                 pthread_mutex_unlock(&s_video_transport_mutex);
                 if (current_generation) {
-
+                    esplus_startup_idr_accepted(entry.generation,
+                        (int64_t)(entry.packet.pts_ns / 1000000ull));
                 } else {
                     MLT_DIAG("IDR submit SUCCESS did not clear recovery gates: slot_generation=%llu current_generation=%llu transitioning=%d paused=%d stopping=%d",
                              (unsigned long long)entry.generation,

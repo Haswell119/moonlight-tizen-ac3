@@ -494,7 +494,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
       startPollingHosts();
       showHosts(function() {
         hideStreamTransitionBackground(function() {
-          warningDialog(errorDialogTitle, message, null, true, 'OK', { code: null, apiMessage: null });
+          warningDialog(t('Error'), message, null, true, 'OK', { code: null, apiMessage: null });
         });
       });
     };
@@ -557,7 +557,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage, dialogTit
 
     var showErrorDialog = function() {
       hideStreamTransitionBackground(function() {
-        warningDialog(t('Error'), message, null, true, 'OK', {
+        warningDialog(errorDialogTitle, message, null, true, 'OK', {
           code: numericErrorCode,
           apiMessage: rawApiMessage
         });
@@ -8538,43 +8538,6 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
     failureMessage += ' (' + surroundUpmixFailureDiagnostic + ')';
   }
   snackbarLog(failureMessage);
-}
-
-// Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
-var experimentalEsplusFlushTestRunning = false;
-
-function runExperimentalEsplusFlushTest(testId) {
-  if (!DEBUG_MODE || window._activeStreamingEngine !== 'ESPLUSPLAYER' ||
-      experimentalEsplusFlushTestRunning) return;
-  var transport = window.ESPlusPlayerTransport;
-  if (!transport || typeof transport.runExperimentalFlushTest !== 'function') {
-    snackbarLogLong(t('ESPlus flush test %1$s failed (%2$s).', testId, 'test API unavailable'));
-    return;
-  }
-
-  var cycles = testId === 'E' ? 50 : 1;
-  experimentalEsplusFlushTestRunning = true;
-  snackbarLog(t('Running ESPlus flush test %1$s...', testId));
-  Promise.resolve().then(function() {
-    return transport.runExperimentalFlushTest(testId, cycles, 5000);
-  }).then(function(response) {
-    var payload = response && response.payload;
-    if (typeof payload === 'string') {
-      try { payload = JSON.parse(payload); } catch (error) { payload = null; }
-    }
-    if (!response || response.status !== 'ok' || !payload ||
-        payload.result !== 'success') {
-      var reason = payload && (payload.error || payload.nativeCode || payload.result);
-      throw new Error(reason == null ? 'host rejected the test' : String(reason));
-    }
-    experimentalEsplusFlushTestRunning = false;
-    snackbarLog(t('ESPlus flush test %1$s completed.', testId));
-  }).catch(function(error) {
-    experimentalEsplusFlushTestRunning = false;
-    var reason = error && error.message ? error.message : String(error);
-    console.error('[ESPlus flush test]', testId, error);
-    snackbarLogLong(t('ESPlus flush test %1$s failed (%2$s).', testId, reason));
-  });
 }
 
 function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {

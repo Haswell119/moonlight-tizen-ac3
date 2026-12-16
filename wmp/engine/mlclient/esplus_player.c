@@ -441,6 +441,8 @@ static void load_cfg(void)
     esplus_cfg.nudge_max_ms_per_s = mlc_env_int("MLENGINE_NUDGE_MAX_MS_PER_S", 20);
     esplus_cfg.depth_poll_ms = mlc_env_int("MLENGINE_DEPTH_POLL_MS", 150);
     esplus_cfg.catchup_ms = mlc_env_int("MLENGINE_CATCHUP_MS", 150);
+    if (esplus_cfg.depth_poll_ms < 50)
+        esplus_cfg.depth_poll_ms = 50;
 
     MLT("ordinary latency policy mode=%d target_depth_ms=%d nudge_limit_ms_per_s=%d catchup_threshold_ms=%d depth_poll_ms=%d family=%s",
         esplus_cfg.latency_mode, esplus_cfg.target_depth_ms,
@@ -1194,8 +1196,11 @@ void esplus_sample_tick(uint64_t now_ms)
                     __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
                 int catchup_completed_now = 0;
 
-                if (fresh && age_ms <= INT32_MAX)
-                    lead = depth_ms + (int32_t)age_ms;
+                if (fresh && age_ms <= INT32_MAX) {
+                    int64_t lead64 = (int64_t)depth_ms + (int64_t)age_ms;
+                    lead = lead64 > INT32_MAX ? INT32_MAX :
+                        lead64 < INT32_MIN + 1LL ? INT32_MIN + 1 : (int32_t)lead64;
+                }
 
                 if (catchup_state == CATCHUP_COMPLETED &&
                     !__atomic_exchange_n(&s_catchup_completion_handled, 1,

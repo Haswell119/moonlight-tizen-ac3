@@ -1138,6 +1138,16 @@ void esplus_sample_tick(uint64_t now_ms)
     esplus_stats.audio_depth_aligned_ms = INT32_MIN;
 
     if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
+        /* Seek completion timeout is independent of playback-clock availability. */
+        if (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING &&
+            now_ms >= s_catchup_started_ms &&
+            now_ms - s_catchup_started_ms >= CATCHUP_SEEK_TIMEOUT_MS) {
+            __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
+            s_active_seek_seq = 0;
+            MLT("catch-up seek callback timeout after %u ms; retaining native callback correlation",
+                CATCHUP_SEEK_TIMEOUT_MS);
+        }
         int need_clock =
             __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) ||
             (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
@@ -1223,15 +1233,6 @@ void esplus_sample_tick(uint64_t now_ms)
                     }
                 }
 
-                if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) ==
-                        CATCHUP_PENDING &&
-                    now_ms >= s_catchup_started_ms &&
-                    now_ms - s_catchup_started_ms >= CATCHUP_SEEK_TIMEOUT_MS) {
-                    __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
-                    s_active_seek_seq = 0;
-                    MLT("catch-up seek callback timeout after %u ms; retaining native callback correlation",
-                        CATCHUP_SEEK_TIMEOUT_MS);
-                }
                 s_tick_prev_ms = now_ms;
             }
         }

@@ -440,6 +440,10 @@ int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsi
  * subsequently change internal state during normal playback, but AVOC's
  * deferred Game Mode timer must continue receiving host polling ticks.
  */
+int ml_engine_video_start_completed(void) {
+  return esplus_video_start_completed_mono_ms() != 0;
+}
+
 int ml_engine_video_ready(void) {
   int ready = __atomic_load_n(&g_video_ready_latched, __ATOMIC_ACQUIRE);
   if (!ready) {

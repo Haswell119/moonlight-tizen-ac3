@@ -1142,11 +1142,9 @@
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
     var commandTimeoutMs = command === 'open_url' ? 30000 :
-      (command === 'pair' ? 60000 :
-      (command === 'release_session' ? 60000 :
-      (command === 'run_experimental_flush_test' ? 600000 :
+      (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined))));
+       command === 'cancel_request' ? 10000 : undefined));
 
     return connect(false).then(function() {
       if (command === 'start_session') {
@@ -1166,7 +1164,6 @@
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
         command === 'cancel_request' ||
-        command === 'run_experimental_flush_test' ||
         command === 'get_surround_upmix_status' ||
         command === 'set_surround_upmix_enabled';
       return engineCommands ? waitForServiceReady(0) : true;
@@ -2113,20 +2110,6 @@
     getLogs: function() { return request('get_new_logs'); },
     toggleStats: function() { return request('toggle_stats'); },
     getSurroundUpmixStatus: function() { return request('get_surround_upmix_status'); },
-    runExperimentalFlushTest: function(testId, cycles, timeoutMs) {
-      if (global.DEBUG_MODE !== true)
-        return Promise.reject(makeError('experimental flush tests require DEBUG_MODE'));
-      if (typeof testId === 'string' && /^[A-Ea-e]$/.test(testId))
-        testId = testId.toUpperCase().charCodeAt(0) - 64;
-      testId = Number(testId);
-      if (testId < 1 || testId > 5 || Math.floor(testId) !== testId)
-        return Promise.reject(makeError('testId must be A, B, C, D or E (or 1 through 5)'));
-      return request('run_experimental_flush_test', {
-        test: testId,
-        cycles: cycles === undefined ? (testId === 5 ? 50 : 1) : Number(cycles),
-        timeoutMs: timeoutMs === undefined ? 5000 : Number(timeoutMs)
-      });
-    },
     setSurroundUpmixEnabled: function(enabled) {
       return request('set_surround_upmix_enabled', {enabled: enabled ? 1 : 0});
     },

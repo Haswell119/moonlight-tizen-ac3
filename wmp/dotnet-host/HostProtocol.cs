@@ -1091,9 +1091,6 @@ namespace MoonlightWmpHost
                         // must not hold the request response behind MessagePort sends.
                         SendNewNativeDiagnosticLogs(appId, remotePort, id);
                         return;
-                    case "run_experimental_flush_test":
-                        RunExperimentalFlushTest(bundle, appId, remotePort, id);
-                        return;
                     case "toggle_stats":
                         ToggleStats(appId, remotePort, id);
                         return;
@@ -1494,69 +1491,6 @@ namespace MoonlightWmpHost
                 });
         }
 
-
-        private static void RunExperimentalFlushTest(Bundle bundle, string appId,
-                                                       string remotePort, string id)
-        {
-            int testId, cyclesValue, timeoutValue;
-            uint cycles, timeoutMs;
-            if (!_activeDebugMode)
-            {
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"debug_mode_required\"}");
-                return;
-            }
-            if (_engine == null || !_workerActive || _activeSessionId == 0)
-            {
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"active_stream_required\"}");
-                return;
-            }
-            if (!TryInt(Arg(bundle, "test"), out testId) || testId < 1 || testId > 5)
-            {
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"invalid_test_id\"}");
-                return;
-            }
-            cycles = testId == 5 ? 50u : 1u;
-            if (testId == 5 && TryInt(Arg(bundle, "cycles"), out cyclesValue) && cyclesValue > 0)
-                cycles = (uint)cyclesValue;
-            timeoutMs = 5000;
-            if (TryInt(Arg(bundle, "timeoutMs"), out timeoutValue) && timeoutValue > 0)
-                timeoutMs = (uint)timeoutValue;
-            if (timeoutMs > 30000 || cycles > 50)
-            {
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"test_limits_exceeded\"}");
-                return;
-            }
-
-            Log.Info("WMP_ESPLUS_TEST request test=" + testId.ToString(CultureInfo.InvariantCulture) +
-                " cycles=" + cycles.ToString(CultureInfo.InvariantCulture) +
-                " timeout_ms=" + timeoutMs.ToString(CultureInfo.InvariantCulture));
-            try
-            {
-                int result = _engine.RunFlushTest(testId, cycles, timeoutMs);
-                Log.Info("WMP_ESPLUS_TEST complete test=" + testId.ToString(CultureInfo.InvariantCulture) +
-                    " result=" + result.ToString(CultureInfo.InvariantCulture));
-                if (result == 0)
-                    Respond(appId, remotePort, id, "ok",
-                        "{\"test\":" + testId.ToString(CultureInfo.InvariantCulture) +
-                        ",\"cycles\":" + cycles.ToString(CultureInfo.InvariantCulture) +
-                        ",\"result\":\"success\"}");
-                else
-                    Respond(appId, remotePort, id, "error",
-                        "{\"test\":" + testId.ToString(CultureInfo.InvariantCulture) +
-                        ",\"result\":\"failed\",\"nativeCode\":" +
-                        result.ToString(CultureInfo.InvariantCulture) + "}");
-            }
-            catch (Exception ex)
-            {
-                Log.Error("WMP_ESPLUS_TEST exception: " + ex);
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"native_test_exception\"}");
-            }
-        }
 
         private static void ToggleStats(string appId, string remotePort, string id)
         {
@@ -2516,7 +2450,7 @@ namespace MoonlightWmpHost
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));
-                // Flush startup callbacks immediately after the blocking native
+                // Deliver startup diagnostics immediately after the blocking native
                 // startup call returns; do not wait for the periodic fallback.
                 SendNewNativeDiagnosticLogs(appId, remotePort);
                 // The Debug Mode WebApp can now retrieve the native startup trace,
@@ -2541,6 +2475,10 @@ namespace MoonlightWmpHost
                             : diagnostic);
                     return;
                 }
+
+                bool lowLatencyModeActive = _engine.GetLowLatencyModeActive() != 0;
+                Event(appId, remotePort, "GameModeStatus: " +
+                    (lowLatencyModeActive ? "1" : "0"), null);
 
                 if (DateTime.UtcNow >= startupDeadline)
                 {
@@ -2699,8 +2637,7 @@ namespace MoonlightWmpHost
                                 ambilightColorSpace.ToString(CultureInfo.InvariantCulture) + "|" +
                                 (ambilightFullRange ? "1" : "0"), null);
                         }
-                        // Reveal video immediately; the deferred AVOC worker reports
-                        // its setter-confirmed state asynchronously below.
+                        // Reveal video immediately after native video readiness is confirmed.
                         Event(appId, remotePort, "displayVideo", null);
 
 

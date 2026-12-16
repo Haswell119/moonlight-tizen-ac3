@@ -140,8 +140,8 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out);
 /* 1 once the preliminary startup seek (if needed), target-generation IDR and
  * advancing native clock have established an acceptable startup position. */
 int ml_engine_video_ready(void);
+int ml_engine_low_latency_mode_active(void);
 /* Debug-only SET ABI validation: A=video, B=audio, C=sequential A/V, D=parallel A/V, E=repeated A/V. */
-int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsigned int timeout_ms);
 /* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual
  * depth >= 1 second, 4=failed or not initialized. */
 /* 1 once the effective ESPlus start() call has completed. */

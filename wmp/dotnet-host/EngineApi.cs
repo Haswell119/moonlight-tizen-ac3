@@ -225,9 +225,6 @@ namespace MoonlightWmpHost
         internal delegate int GetStatsFn(ref Stats stats);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int ExperimentalFlushTestFn(int testId, uint cycles, uint timeoutMs);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetStreamInfoFn(ref StreamInfo info);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -235,6 +232,9 @@ namespace MoonlightWmpHost
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetEncryptionStatusFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int LowLatencyModeActiveFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void SetPerformanceStatsEnabledFn(int enabled);
@@ -323,10 +323,10 @@ namespace MoonlightWmpHost
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
         internal readonly GetStatsFn GetStats;
-        internal readonly ExperimentalFlushTestFn RunExperimentalFlushTest;
         internal readonly GetStreamInfoFn GetStreamInfo;
         internal readonly GetCaptureTimingInfoFn GetCaptureTimingInfo;
         internal readonly GetEncryptionStatusFn GetEncryptionStatus;
+        internal readonly LowLatencyModeActiveFn GetLowLatencyModeActive;
         internal readonly SetPerformanceStatsEnabledFn SetPerformanceStatsEnabled;
         internal readonly LastErrorFn LastError;
         internal readonly StartSessionConfigFn StartSessionConfig;
@@ -400,13 +400,13 @@ namespace MoonlightWmpHost
             TakeOpusSoftwareDecodeAverageUs = Bind<TakeOpusSoftwareDecodeAverageUsFn>(
                 resolve, "ml_engine_take_opus_software_decode_average_us");
             GetStats = Bind<GetStatsFn>(resolve, "ml_engine_get_stats");
-            RunExperimentalFlushTest = BindOptional<ExperimentalFlushTestFn>(
-                resolve, "ml_engine_experimental_run_flush_test");
             GetStreamInfo = Bind<GetStreamInfoFn>(resolve, "ml_engine_get_stream_info");
             GetCaptureTimingInfo = Bind<GetCaptureTimingInfoFn>(
                 resolve, "ml_engine_get_capture_timing_info");
             GetEncryptionStatus = Bind<GetEncryptionStatusFn>(
                 resolve, "ml_engine_get_encryption_status");
+            GetLowLatencyModeActive = Bind<LowLatencyModeActiveFn>(
+                resolve, "ml_engine_low_latency_mode_active");
             SetPerformanceStatsEnabled = Bind<SetPerformanceStatsEnabledFn>(
                 resolve, "ml_engine_set_performance_stats_enabled");
             LastError = Bind<LastErrorFn>(resolve, "ml_engine_last_error");
@@ -489,13 +489,6 @@ namespace MoonlightWmpHost
                     "), structure size " + actualSize.ToString(CultureInfo.InvariantCulture) +
                     " (expected " + expectedSize.ToString(CultureInfo.InvariantCulture) + ")");
             }
-        }
-
-        internal int RunFlushTest(int testId, uint cycles, uint timeoutMs)
-        {
-            if (RunExperimentalFlushTest == null)
-                throw new InvalidOperationException("native SET flush test entry point is unavailable");
-            return RunExperimentalFlushTest(testId, cycles, timeoutMs);
         }
 
         internal int StartConfiguredSession(ref SessionConfig config)

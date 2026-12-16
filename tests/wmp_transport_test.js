@@ -121,7 +121,7 @@ assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGame
 assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   esplusPlayer.includes('phase=post_open_pre_prepare') &&
   esplusPlayer.includes('s_requested_low_latency_mode'),
-  'low-latency mode must be configured on the shared ESPlus player after open and independently of flush');
+  'low-latency mode must be configured on the shared ESPlus player after open independently of the retired flush test controls');
 
 assert.ok(hostProtocol.includes('value.LowLatencyMode != 0x310') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode') &&
@@ -377,21 +377,51 @@ assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
   wmpTransport.includes("return request('start_session', requestParameters)") &&
   wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
   'the WMP transport must forward named startup properties while keeping mouseEmulationStick WebApp-local');
-assert.ok(settingsJs.includes('var flushTestOptions = DEBUG_MODE && isWmpEngine ? [') &&
-  ['A', 'B', 'C', 'D', 'E'].every(function(testId) {
-    return settingsJs.includes("runExperimentalEsplusFlushTest('" + testId + "')");
-  }) &&
-  settingsJs.includes("'ESPlus flush callback tests')") &&
-  wmpTransport.includes('runExperimentalFlushTest: function(testId, cycles, timeoutMs)') &&
-  wmpTransport.includes("request('run_experimental_flush_test'") &&
-  hostProtocol.includes('case "run_experimental_flush_test":') &&
-  hostProtocol.includes('private static void RunExperimentalFlushTest') &&
-  hostProtocol.includes('if (!_activeDebugMode)') &&
-  hostProtocol.includes('testId > 5'),
-  'debug Stream Menu must expose A-E flush callback tests through the native .NET host only for active debug WMP sessions');
+assert.ok(!settingsJs.includes('streamMenuFlushTest') &&
+  !settingsJs.includes('runExperimentalEsplusFlushTest') &&
+  !wmpTransport.includes('run_experimental_flush_test') &&
+  !hostProtocol.includes('run_experimental_flush_test') &&
+  !engineApiCs.includes('RunExperimentalFlushTest') &&
+  !engineApi.includes('ml_engine_experimental_run_flush_test') &&
+  !esplusPlayer.includes('esplus_experimental_run_flush_test') &&
+  !esplusAdapter.includes('wmp_esplus_adapter_flush_and_wait'),
+  'the temporary ESPlus flush test controls and their execution path must be retired');
+
+assert.ok(hostProtocol.includes('_engine.GetLowLatencyModeActive() != 0') &&
+  hostProtocol.includes('GameModeStatus: ') &&
+  engineApiCs.includes('ml_engine_low_latency_mode_active') &&
+  engineApi.includes('int ml_engine_low_latency_mode_active(void)') &&
+  esplusPlayer.includes('int esplus_low_latency_mode_active(void)') &&
+  messagesJs.includes("msg.indexOf('GameModeStatus: ') === 0"),
+  'the WMP overlay Game Mode indicator must use the low-latency state accepted by ESPlus, not the requested preference');
+
+const nativePreparationCatchStart = settingsJs.indexOf('} catch (nativePreparationError) {');
+const nativePreparationCatchEnd = settingsJs.indexOf('\n        }\n      }', nativePreparationCatchStart);
+const nativePreparationCatch = settingsJs.slice(nativePreparationCatchStart, nativePreparationCatchEnd);
+assert.ok(nativePreparationCatch.includes("t('Could not initialize the native playback service.')") &&
+  nativePreparationCatch.includes('streamStartupApiFailure(') &&
+  nativePreparationCatch.includes("t('Startup Error')") &&
+  !nativePreparationCatch.includes('Could not connect to %1$s'),
+  'native WMP service initialization failures must be reported as local startup errors, not host connection failures');
+
 ['en-US', 'es-ES', 'de-DE', 'fr-FR', 'it-IT', 'pt-BR', 'ru-RU'].forEach(function(locale) {
   var translations = JSON.parse(fs.readFileSync(
     path.join(__dirname, '../wasm/static/locales/' + locale + '.json'), 'utf8'));
+  var expected = {
+    'en-US': ['Surround sound 5.1', 'Surround sound 5.1 (back)', 'Surround sound 7.1'],
+    'de-DE': ['Surround-Sound 5.1', 'Surround-Sound 5.1 (hinten)', 'Surround-Sound 7.1'],
+    'es-ES': ['Sonido envolvente 5.1', 'Sonido envolvente 5.1 (traseros)', 'Sonido envolvente 7.1'],
+    'fr-FR': ['Son surround 5.1', 'Son surround 5.1 (arrière)', 'Son surround 7.1'],
+    'it-IT': ['Audio surround 5.1', 'Audio surround 5.1 (posteriori)', 'Audio surround 7.1'],
+    'pt-BR': ['Som surround 5.1', 'Som surround 5.1 (traseiros)', 'Som surround 7.1'],
+    'ru-RU': ['Объёмный звук 5.1', 'Объёмный звук 5.1 (тыловые)', 'Объёмный звук 7.1']
+  }[locale];
+  assert.deepStrictEqual([
+    translations['5.1'], translations['5.1 (back)'], translations['7.1']
+  ], expected, locale + ' must use descriptive translated surround labels');
+  assert.ok(translations['Startup Error'] &&
+    translations['Could not initialize the native playback service.'],
+    locale + ' must translate native WMP startup failures');
   [
     'ESPlus flush callback tests',
     'A — Video only',
@@ -403,10 +433,11 @@ assert.ok(settingsJs.includes('var flushTestOptions = DEBUG_MODE && isWmpEngine 
     'ESPlus flush test %1$s completed.',
     'ESPlus flush test %1$s failed (%2$s).'
   ].forEach(function(key) {
-    assert.ok(Object.prototype.hasOwnProperty.call(translations, key),
-      locale + ' is missing ESPlus flush test translation: ' + key);
+    assert.ok(!Object.prototype.hasOwnProperty.call(translations, key),
+      locale + ' must not retain retired ESPlus flush test translations');
   });
 });
+
 assert.ok(!hostProtocol.includes('AudioSyncEnabled') &&
   !hostProtocol.includes('NudgeEnabled') &&
   !engineApiCs.includes('NudgeEnabled') &&

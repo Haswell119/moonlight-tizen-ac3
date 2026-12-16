@@ -210,20 +210,6 @@ static void esplus_native_calls_disable_and_wait(void)
 }
 
 
-/* Opt-in only: normal streaming startup never issues an experimental flush. */
-static void esplus_experimental_flush_configure_from_environment(void)
-{
-    const char *value = getenv("WMP_ESPLUS_EXPERIMENTAL_FLUSH");
-    int enabled = value && value[0] == '1' && value[1] == '\0';
-    if (enabled) {
-        int available = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
-        MLT_DIAG("wmp_esplusplayer experimental SET flush opt-in requested available=%d",
-                 available);
-        (void)available;
-    } else {
-        MLT("wmp_esplusplayer experimental SET flush remains disabled (set WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 to opt in)");
-    }
-}
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);
@@ -1253,8 +1239,6 @@ int esplus_create_open(void)
         return 0;
     }
 
-    esplus_experimental_flush_configure_from_environment();
-
     opened = wmp_esplus_adapter_open(&s_adapter);
     mldiag_player("open", opened.raw_status);
     if (opened.status != WMP_ESPLUS_CALL_SUCCESS) {
@@ -2130,110 +2114,9 @@ uint64_t esplus_video_start_completed_mono_ms(void)
     return __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
 }
 
-int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms)
+int esplus_low_latency_mode_active(void)
 {
-    wmp_esplus_call_result_t result;
-    unsigned i, completed = 0;
-    int enabled;
-
-    if (test_id < 1 || test_id > 5 || timeout_ms == 0 || timeout_ms > 30000u)
-        return -1;
-    if (test_id == 5) {
-        if (cycles == 0) cycles = 50;
-        if (cycles > 50) return -1;
-    } else {
-        cycles = 1;
-    }
-
-    /* Serialize with close/rebuild, but never hold s_lock while waiting:
-     * packet submission and player callbacks must remain live during the test. */
-    pthread_mutex_lock(&s_recovery_lock);
-    pthread_mutex_lock(&s_lock);
-    if (!s_adapter.player || !s_adapter.api ||
-        !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE) ||
-        s_adapter.api->selected_family != WMP_ESPLUS_FAMILY_SET) {
-        pthread_mutex_unlock(&s_lock);
-        pthread_mutex_unlock(&s_recovery_lock);
-        MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=no_active_SET_player test=%d", test_id);
-        return -2;
-    }
-    if (!esplus_native_call_enter()) {
-        pthread_mutex_unlock(&s_lock);
-        pthread_mutex_unlock(&s_recovery_lock);
-        return -2;
-    }
-    enabled = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
-    pthread_mutex_unlock(&s_lock);
-    if (!enabled) {
-        esplus_native_call_leave();
-        pthread_mutex_unlock(&s_recovery_lock);
-        MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=capability_unavailable_or_channel_busy test=%d", test_id);
-        return -3;
-    }
-
-    MLT_DIAG("wmp_esplusplayer flush-test BEGIN test=%c cycles=%u timeout_ms=%u",
-             'A' + test_id - 1, cycles, timeout_ms);
-    for (i = 0; i < cycles; ++i) {
-        if (test_id == 1) {
-            result = wmp_esplus_adapter_flush_and_wait(
-                &s_adapter, WMP_ESPLUS_STREAM_VIDEO, timeout_ms);
-        } else if (test_id == 2) {
-            result = wmp_esplus_adapter_flush_and_wait(
-                &s_adapter, WMP_ESPLUS_STREAM_AUDIO, timeout_ms);
-        } else if (test_id == 4) {
-            result = wmp_esplus_adapter_flush_both_parallel_and_wait(
-                &s_adapter, timeout_ms);
-        } else {
-            result = wmp_esplus_adapter_flush_and_wait(
-                &s_adapter, WMP_ESPLUS_STREAM_VIDEO, timeout_ms);
-            if (result.status == WMP_ESPLUS_CALL_SUCCESS)
-                result = wmp_esplus_adapter_flush_and_wait(
-                    &s_adapter, WMP_ESPLUS_STREAM_AUDIO, timeout_ms);
-        }
-        if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
-            MLT_DIAG("wmp_esplusplayer flush-test FAIL test=%c cycle=%u/%u status=%d raw=%d",
-                     'A' + test_id - 1, i + 1, cycles,
-                     (int)result.status, result.raw_status);
-            break;
-        }
-        ++completed;
-        MLT_DIAG("wmp_esplusplayer flush-test cycle COMPLETE test=%c cycle=%u/%u",
-                 'A' + test_id - 1, i + 1, cycles);
-    }
-    MLT_DIAG("wmp_esplusplayer flush-test END test=%c completed=%u requested=%u result=%s",
-             'A' + test_id - 1, completed, cycles,
-             completed == cycles ? "success" : "failure");
-    esplus_native_call_leave();
-    pthread_mutex_unlock(&s_recovery_lock);
-    return completed == cycles ? 0 : -4;
-}
-
-int esplus_experimental_flush_set_enabled(int enabled)
-{
-    int result;
-    if (!esplus_native_call_enter()) return 0;
-    result = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, enabled);
-    esplus_native_call_leave();
-    MLT_DIAG("wmp_esplusplayer experimental SET flush enabled_request=%d result=%d",
-             enabled != 0, result);
-    return result;
-}
-
-wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
-    wmp_esplus_stream_e stream, unsigned timeout_ms)
-{
-    wmp_esplus_call_result_t result;
-    if (!esplus_native_call_enter()) {
-        result.status = WMP_ESPLUS_CALL_INVALID_ARGUMENT;
-        result.raw_status = INT_MIN;
-        return result;
-    }
-    result = wmp_esplus_adapter_flush_and_wait(&s_adapter, stream, timeout_ms);
-    esplus_native_call_leave();
-    if (result.status != WMP_ESPLUS_CALL_SUCCESS)
-        MLT_DIAG("wmp_esplusplayer experimental SET flush failed stream=%d status=%d raw=%d timeout_ms=%u",
-                 (int)stream, (int)result.status, result.raw_status, timeout_ms);
-    return result;
+    return __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE);
 }
 
 int esplus_opus_fallback_ready(void)

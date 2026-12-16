@@ -152,8 +152,6 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
     RESOLVE(get_playing_time, "esplusplayer_get_playing_time");
     RESOLVE(seek, "esplusplayer_seek");
     RESOLVE(get_error_string, "esplusplayer_get_error_string");
-    RESOLVE(flush, "esplusplayer_flush");
-    RESOLVE(set_flush_done_cb, "esplusplayer_set_flush_done_cb");
     RESOLVE(set_low_latency_mode, "esplusplayer_set_low_latency_mode");
     RESOLVE(set_video_stream_info, "esplusplayer_set_video_stream_info");
     RESOLVE(set_audio_stream_info, "esplusplayer_set_audio_stream_info");
@@ -211,21 +209,17 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
                       "BUILD_ID: unavailable (GNU build-id note not found)\n");
 
     /*
-     * Flush and low-latency exports are only part of the newer SET ABI.
-     * Never expose them as capabilities on legacy ADD devices.
+     * The low-latency export is only part of the newer SET ABI.
+     * Never expose it as a capability on legacy ADD devices.
      */
     if (api->selected_family == WMP_ESPLUS_FAMILY_ADD) {
-        api->flush = NULL;
-        api->set_flush_done_cb = NULL;
         api->set_low_latency_mode = NULL;
     }
 
     report_append(report, report_capacity,
-                  "OPTIONAL_API: get_playing_time=%s seek=%s flush=%s flush_done_cb=%s low_latency=%s\n",
+                  "OPTIONAL_API: get_playing_time=%s seek=%s low_latency=%s\n",
                   api->get_playing_time ? "available" : "missing",
                   api->seek ? "available" : "missing",
-                  api->flush ? "available" : "missing",
-                  api->set_flush_done_cb ? "available" : "missing",
                   api->set_low_latency_mode ? "available" : "missing");
     report_append(report, report_capacity,
                   "STREAM_API: %s family symbols detected; ABI NOT validated\n",

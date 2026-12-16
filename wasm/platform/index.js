@@ -494,7 +494,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
       startPollingHosts();
       showHosts(function() {
         hideStreamTransitionBackground(function() {
-          warningDialog(t('Error'), message, null, true, 'OK', { code: null, apiMessage: null });
+          warningDialog(errorDialogTitle, message, null, true, 'OK', { code: null, apiMessage: null });
         });
       });
     };
@@ -519,9 +519,9 @@ function streamStartupTimeoutFailure(stage, customMessage) {
   }).then(finishTimeoutFailure);
 }
 
-// Non-timeout host launch failures follow the same transition -> UI -> error-dialog
-// sequence, while retaining the host API status code and its original message.
-function streamStartupApiFailure(host, message, errorCode, apiMessage) {
+// Non-timeout local-service and host API failures share the same transition -> UI
+// -> error-dialog sequence while retaining the originating error details.
+function streamStartupApiFailure(host, message, errorCode, apiMessage, dialogTitle) {
   if (!_directSmartHubLaunch) normalStreamStartupInProgress = false;
   if (streamStartupFailureHandled) return;
   // Direct Smart Hub failures must not enter the normal Apps/Hosts recovery UI.
@@ -534,7 +534,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
   window._streamStartupFailureHandled = true;
   clearStreamStartupWatchdog();
 
-  shutdownAmbilightForStreamIfEnabled('host launch failure');
+  shutdownAmbilightForStreamIfEnabled('stream startup failure');
 
   var numericErrorCode = errorCode == null || errorCode === ''
     ? null : Number(errorCode);
@@ -542,6 +542,8 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
     numericErrorCode = null;
   }
   var rawApiMessage = typeof apiMessage === 'string' ? apiMessage : '';
+  var loadingTitle = dialogTitle || t('Connection Error');
+  var errorDialogTitle = dialogTitle || t('Error');
 
   var finishApiFailure = function() {
     if (_directSmartHubLaunch) {
@@ -549,7 +551,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
       return;
     }
 
-    $('#loadingSpinnerTitle').text(t('Connection Error'));
+    $('#loadingSpinnerTitle').text(loadingTitle);
     $('#loadingSpinnerMessage').text(message);
     setInGameState(false);
 
@@ -8182,10 +8184,20 @@ function startGame(host, appID, appDetails, startupContext) {
           }
           host._useNativeWmpStreamHttp = true;
         } catch (nativePreparationError) {
-          await abortPreparedNativeService();
-          if (!isStreamStartupCurrent(startupGeneration)) return;
+          if (!isStreamStartupCurrent(startupGeneration)) {
+            await abortPreparedNativeService();
+            return;
+          }
           console.error('%c[index.js, startGame]', 'color: red;', 'Could not prepare the native WMP service after showing the stream transition:', nativePreparationError);
-          streamStartupTimeoutFailure('connection', t('Could not connect to %1$s. Make sure the GameStream server is running on the remote host.', host.hostname || t('the host')));
+          var nativeServiceErrorDetail = nativePreparationError && nativePreparationError.message
+            ? nativePreparationError.message : String(nativePreparationError);
+          streamStartupApiFailure(
+            host,
+            t('Could not initialize the native playback service.'),
+            nativePreparationError && nativePreparationError.code,
+            nativeServiceErrorDetail,
+            t('Startup Error')
+          );
           return;
         }
       }
@@ -8572,28 +8584,6 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
     requestedAudioConfig === '71Surround';
   var showSurroundUpmix = isWmpEngine && requestedMultichannelAudio &&
     !!(surroundStatus & 1);
-  var flushTestOptions = DEBUG_MODE && isWmpEngine ? [
-    { group: 'diagnostics', icon: 'science', option: {
-      id: 'streamMenuFlushTestA', text: t('A — Video only'),
-      action: function() { runExperimentalEsplusFlushTest('A'); }
-    }},
-    { group: 'diagnostics', icon: 'science', option: {
-      id: 'streamMenuFlushTestB', text: t('B — Audio only'),
-      action: function() { runExperimentalEsplusFlushTest('B'); }
-    }},
-    { group: 'diagnostics', icon: 'science', option: {
-      id: 'streamMenuFlushTestC', text: t('C — Sequential video + audio'),
-      action: function() { runExperimentalEsplusFlushTest('C'); }
-    }},
-    { group: 'diagnostics', icon: 'science', option: {
-      id: 'streamMenuFlushTestD', text: t('D — Parallel video + audio'),
-      action: function() { runExperimentalEsplusFlushTest('D'); }
-    }},
-    { group: 'diagnostics', icon: 'science', option: {
-      id: 'streamMenuFlushTestE', text: t('E — 50 sequential cycles'),
-      action: function() { runExperimentalEsplusFlushTest('E'); }
-    }}
-  ] : [];
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8615,7 +8605,6 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         }
       }
     },
-    ].concat(flushTestOptions, [
     showSurroundUpmix ? {
       group: 'upmix',
       icon: 'spatial_tracking',
@@ -8650,7 +8639,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         }
       }
     },
-  ]).filter(function(option) { return option !== null; });
+  ].filter(function(option) { return option !== null; });
 }
 
 function getSurroundUpmixStatus() {
@@ -8790,10 +8779,10 @@ function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
       group = $('<div>', {
         class: 'stream-menu-group stream-menu-group--' + groupedOption.group
       }).appendTo(streamMenuDialogContent);
-      if (groupedOption.group === 'keys' || groupedOption.group === 'diagnostics') {
+      if (groupedOption.group === 'keys') {
         $('<div>', {
           class: 'stream-menu-group__title',
-          text: t(groupedOption.group === 'keys' ? 'Send keystrokes' : 'ESPlus flush callback tests')
+          text: t('Send keystrokes')
         }).appendTo(group);
       }
       streamMenuGroups[groupedOption.group] = group;

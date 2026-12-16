@@ -90,22 +90,12 @@ wmp_esplus_submit_result_t esplus_submit_audio(
     const wmp_esplus_packet_t *packet,
     esplus_audio_submit_diagnostic_t *diagnostic);
 uint64_t esplus_video_start_completed_mono_ms(void);
+int esplus_low_latency_mode_active(void);
 /* True only for the SET ABI whose synchronous input-payload copy was audited. */
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
 void VidEsplus_NotifyVideoReady(void);
 uint64_t VidEsplus_GetTransportGeneration(void);
-/*
- * SET-only experimental ESPlus controls for the TV validation harness.
- * They are disabled unless WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 is present in the
- * native service environment. These controls do not alter normal startup.
- */
-int esplus_experimental_flush_set_enabled(int enabled);
-/* Test IDs: 1=A video, 2=B audio, 3=C sequential A/V, 4=D parallel A/V, 5=E repeated sequential A/V. */
-int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms);
-wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
-    wmp_esplus_stream_e stream, unsigned timeout_ms);
-
 void esplus_close(void);
 
 #endif

@@ -51,6 +51,7 @@ typedef struct {
     void *get_playing_time; /* optional playback clock; available in SET and ADD builds */
     void *seek; /* optional seek to an absolute playback time in milliseconds */
     /* Experimental SET-only APIs; never called through ADD. */
+    /* Legacy SET ABI slots retained to preserve the exported structure layout. */
     void *flush;
     void *set_flush_done_cb;
     void *set_low_latency_mode;

@@ -422,18 +422,11 @@ uint32_t ml_engine_take_opus_software_decode_average_us(void) {
 
 
 
-int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsigned int timeout_ms) {
-  int result = esplus_experimental_run_flush_test(test_id, cycles, timeout_ms);
-  MLT_DIAG("wmp_esplusplayer host_flush_test test=%d cycles=%u timeout_ms=%u result=%d",
-           test_id, cycles, timeout_ms, result);
-  return result;
-}
-
 /*
  * Report ESPlus video readiness to the managed host. Once readiness has
  * been observed, latch it for the remainder of this session: ESPlus may
- * subsequently change internal state during normal playback, but AVOC's
- * deferred Game Mode timer must continue receiving host polling ticks.
+ * subsequently change internal state during normal playback, but readiness
+ * remains latched for the lifetime of the session.
  */
 int ml_engine_video_start_completed(void) {
   return esplus_video_start_completed_mono_ms() != 0;
@@ -447,6 +440,10 @@ int ml_engine_video_ready(void) {
       __atomic_store_n(&g_video_ready_latched, 1, __ATOMIC_RELEASE);
   }
   return ready;
+}
+
+int ml_engine_low_latency_mode_active(void) {
+  return esplus_low_latency_mode_active();
 }
 
 int ml_engine_get_encryption_status(void) {

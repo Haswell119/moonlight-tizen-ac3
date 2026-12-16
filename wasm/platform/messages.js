@@ -742,8 +742,8 @@ function preparePerformanceStatsFirstReveal() {
   if (!performanceStatsFirstRevealRequestReady) return;
 
   // Resolve session indicators in parallel with the first statistics window.
-  // For EMSS, Game Mode is confirmed by the effective latency mode reported by
-  // the native stream startup path, never inferred from the user's preference.
+  // Game Mode is confirmed by the effective latency mode reported by the native
+  // stream startup path, never inferred from the user's preference.
   // Apply immutable indicator states only when the overlay is requested.
   setPerformanceStatsPill('game', window._confirmedGameMode);
   setPerformanceStatsPill('emss', window._activeStreamingEngine === 'EMSS');

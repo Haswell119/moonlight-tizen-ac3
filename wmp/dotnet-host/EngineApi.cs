@@ -28,6 +28,7 @@ namespace MoonlightWmpHost
             public int PerformanceStatsEnabled, ConnectionWarningsEnabled;
             public int AudioPlaybackMode;
             public int LowLatencyMode;
+            public int ReservedFramePacingAbi;
             public int FramePacingEnabled;
         }
 

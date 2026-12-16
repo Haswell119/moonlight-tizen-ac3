@@ -2642,9 +2642,7 @@ static wmp_esplus_submit_result_t esplus_submit_finish(
 static wmp_esplus_submit_result_t esplus_submit_internal(
     const wmp_esplus_packet_t *packet,
     esplus_video_submit_diagnostic_t *video_diagnostic,
-    esplus_audio_submit_diagnostic_t *audio_diagnostic,
-    int correction_is_snapshotted,
-    int64_t correction_snapshot_us)
+    esplus_audio_submit_diagnostic_t *audio_diagnostic)
 {
     wmp_esplus_submit_result_t result;
     const wmp_esplus_packet_t *submit_packet = packet;
@@ -2853,7 +2851,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
 }
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 {
-    return esplus_submit_internal(packet, NULL, NULL, 0, 0);
+    return esplus_submit_internal(packet, NULL, NULL);
 }
 
 wmp_esplus_submit_result_t esplus_submit_video(
@@ -2868,24 +2866,9 @@ wmp_esplus_submit_result_t esplus_submit_video(
         result.raw_status = INT_MIN;
         return esplus_submit_finish(diagnostic, NULL, result, 0);
     }
-    return esplus_submit_internal(packet, diagnostic, NULL, 0, 0);
+    return esplus_submit_internal(packet, diagnostic, NULL);
 }
 
-wmp_esplus_submit_result_t esplus_submit_video_with_correction(
-    const wmp_esplus_packet_t *packet,
-    int64_t correction_us,
-    esplus_video_submit_diagnostic_t *diagnostic)
-{
-    wmp_esplus_submit_result_t result;
-    if (!packet || packet->type != WMP_ESPLUS_STREAM_VIDEO) {
-        if (diagnostic)
-            diagnostic->mono_submit_completed_ms = 0;
-        result.status = WMP_ESPLUS_SUBMIT_INVALID_PACKET;
-        result.raw_status = INT_MIN;
-        return esplus_submit_finish(diagnostic, NULL, result, 0);
-    }
-    return esplus_submit_internal(packet, diagnostic, NULL, 1, correction_us);
-}
 
 wmp_esplus_submit_result_t esplus_submit_audio(
     const wmp_esplus_packet_t *packet,
@@ -2900,7 +2883,7 @@ wmp_esplus_submit_result_t esplus_submit_audio(
         return esplus_submit_finish(NULL, diagnostic, result, 0);
     }
 
-    return esplus_submit_internal(packet, NULL, diagnostic, 0, 0);
+    return esplus_submit_internal(packet, NULL, diagnostic);
 }
 
 #endif /* WMP_ESPLUS_TRANSPORT_TEST */

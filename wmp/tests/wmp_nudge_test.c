@@ -97,6 +97,9 @@ static void reset_test_state(void)
     esplus_cfg.depth_poll_ms = 150;
     esplus_cfg.catchup_ms = 0;
 
+    memset(&s_api, 0, sizeof(s_api));
+    s_api.get_playing_time = (void *)1;
+    s_api.seek = (void *)1;
     s_pl = (void *)1;
     s_started = 1;
     s_player_closing = 0;

@@ -32,6 +32,17 @@ int video_mock_init(void)
     return rc;
 }
 
+int esplus_low_latency_mode_active(void)
+{
+    return 0;
+}
+
+void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
+{
+    (void)generation;
+    (void)pts_ms;
+}
+
 void video_mock_destroy(void)
 {
     esplus_video_feed_test_set(-1);

@@ -1146,7 +1146,7 @@
       (command === 'release_session' ? 60000 :
       (command === 'run_experimental_flush_test' ? 600000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined)))));
+       command === 'cancel_request' ? 10000 : undefined))));
 
     return connect(false).then(function() {
       if (command === 'start_session') {

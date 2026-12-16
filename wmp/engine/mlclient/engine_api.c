@@ -477,23 +477,6 @@ int ml_engine_get_stats(ml_engine_stats *out) {
   return 0;
 }
 
-int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out) {
-  NudgeObsTransportSnapshot snapshot;
-  const int32_t legacy_size = (int32_t)offsetof(ml_engine_nudge_diagnostic, catchup_completed);
-  if (!out || out->struct_size < legacy_size) return GS_INVALID;
-  if (esplus_get_nudge_diagnostic(&snapshot) != 0) return GS_INVALID;
-  out->state = (int32_t)snapshot.diagnostic.state;
-  out->severity = (int32_t)snapshot.diagnostic.severity;
-  out->candidate = (int32_t)snapshot.candidate;
-  out->error_ms = snapshot.diagnostic.error_ms;
-  out->correction_ms = snapshot.diagnostic.correction_ms;
-  out->window_secs = snapshot.diagnostic.window_secs;
-  out->dropped_records = snapshot.dropped_records;
-  out->epoch = snapshot.epoch;
-  if (out->struct_size >= (int32_t)(offsetof(ml_engine_nudge_diagnostic, catchup_completed) + sizeof out->catchup_completed))
-    out->catchup_completed = esplus_catchup_completed() ? 1u : 0u;
-  return 0;
-}
 
 int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   struct timespec ts;
@@ -928,7 +911,6 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);
-  ml_engine_set_frame_pacing_enabled(0);
   AudEsplus_SetAudioPlaybackMode(config->struct_size >= (int32_t)sizeof(*config)
       ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
   ml_engine_set_dolby_passthrough_enabled(

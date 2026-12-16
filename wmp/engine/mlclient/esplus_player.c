@@ -155,7 +155,7 @@ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static void esplus_experimental_flush_configure_from_environment(void)
 {
     const char *value = getenv("WMP_ESPLUS_EXPERIMENTAL_FLUSH");
-    int enabled = value && value[0] == '1' && value[1] == '\\0';
+    int enabled = value && value[0] == '1' && value[1] == '\0';
     if (enabled) {
         int available = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
         MLT_DIAG("wmp_esplusplayer experimental SET flush opt-in requested available=%d",

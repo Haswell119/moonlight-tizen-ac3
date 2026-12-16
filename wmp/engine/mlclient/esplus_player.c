@@ -263,6 +263,7 @@ static int s_audio_ready;
 static int s_prepare_failed, s_start_failed;
 static int s_start_tried, s_player_closing;
 static int s_first_video_submit_logged, s_first_audio_submit_logged;
+static int s_first_video_prestart_logged, s_first_audio_prestart_logged;
 static volatile int s_player_error;
 static int s_audio_enabled = 1;
 static int s_audio_registration_done;
@@ -1694,6 +1695,8 @@ int esplus_prepare(void)
         s_start_tried = 0;
         s_first_video_submit_logged = 0;
         s_first_audio_submit_logged = 0;
+        s_first_video_prestart_logged = 0;
+        s_first_audio_prestart_logged = 0;
         s_prepare_requested = 1;
         __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
@@ -1771,10 +1774,43 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         audio_diagnostic->started = __atomic_load_n(&s_started, __ATOMIC_ACQUIRE);
     }
 
-    if (__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE) ||
-        !__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) ||
-        !s_prepare_ok || s_prepare_failed || s_start_failed) {
+    if (__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
         pthread_mutex_unlock(&s_lock);
+        if (video_diagnostic) video_diagnostic->submit_result = result;
+        if (audio_diagnostic) audio_diagnostic->status = result.status;
+        return result;
+    }
+
+    /*
+     * Audio's upstream FIFO treats NOT_PREPARED as retryable. Return REJECTED
+     * instead until start has completed, so pre-start audio is discarded
+     * rather than retained and replayed later.
+     */
+    if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
+        !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
+        int log_prestart_audio = !s_first_audio_prestart_logged;
+        if (log_prestart_audio) s_first_audio_prestart_logged = 1;
+        result.status = WMP_ESPLUS_SUBMIT_REJECTED;
+        pthread_mutex_unlock(&s_lock);
+        if (log_prestart_audio)
+            MLT_DIAG("ESPlus pre-start audio discarded pts_ns=%llu prepared=%d prepare_ok=%d start_tried=%d start_failed=%d",
+                     (unsigned long long)packet->pts_ns,
+                     __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE),
+                     s_prepare_ok, s_start_tried, s_start_failed);
+        if (audio_diagnostic) audio_diagnostic->status = result.status;
+        return result;
+    }
+
+    if (!__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) ||
+        !s_prepare_ok || s_prepare_failed || s_start_failed) {
+        int log_prestart_video = packet->type == WMP_ESPLUS_STREAM_VIDEO &&
+                                 !s_first_video_prestart_logged;
+        if (log_prestart_video) s_first_video_prestart_logged = 1;
+        pthread_mutex_unlock(&s_lock);
+        if (log_prestart_video)
+            MLT_DIAG("ESPlus pre-prepare video discarded pts_ns=%llu prepared=%d prepare_ok=%d",
+                     (unsigned long long)packet->pts_ns,
+                     __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE), s_prepare_ok);
         if (video_diagnostic) video_diagnostic->submit_result = result;
         if (audio_diagnostic) audio_diagnostic->status = result.status;
         return result;
@@ -2312,6 +2348,8 @@ static void esplus_close_internal(void)
     s_start_tried = 0;
     s_first_video_submit_logged = 0;
     s_first_audio_submit_logged = 0;
+    s_first_video_prestart_logged = 0;
+    s_first_audio_prestart_logged = 0;
     s_idr_t0 = s_idr_last = 0;
     s_idr_n = s_video_tries = 0;
     s_last_video_pts_ms = s_last_audio_pts_ms = 0;

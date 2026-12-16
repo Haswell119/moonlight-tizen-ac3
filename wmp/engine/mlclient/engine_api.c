@@ -451,7 +451,8 @@ int ml_engine_video_ready(void) {
 }
 
 int ml_engine_transition_hidden(void) {
-  return esplus_session_activate();
+  /* Legacy startup synchronization activation has been removed. */
+  return 0;
 }
 
 int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsigned int timeout_ms) {

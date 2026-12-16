@@ -99,6 +99,7 @@ static uint32_t s_video_transport_producers;
 static uint64_t s_video_transport_generation = 1;
 static int s_video_transport_transitioning;
 static int s_video_transport_submit_inflight;
+static video_preroll_state_e s_video_seek_previous_preroll_state = VIDEO_PREROLL_COLLECTING;
 static uint32_t s_video_preroll_count;
 static int s_video_preroll_has_idr, s_video_preroll_notified;
 static uint64_t s_video_preroll_generation;
@@ -839,6 +840,78 @@ static void video_transport_stop(void)
     if (join) {
         MLT("video transport stopped; consumer joined before ESPlus close");
     }
+}
+
+
+/*
+ * Seek barrier for the live video transport. Stop admitting new work and wait
+ * for admitted producers/native submission to finish. Queued AUs are retained
+ * until the native seek is accepted; a rejected seek therefore resumes the
+ * original queue and transport generation unchanged.
+ */
+int VidEsplus_BeginSeek(void)
+{
+    pthread_mutex_lock(&s_video_transport_mutex);
+    if (!s_video_transport_running || s_video_transport_stopping ||
+        s_video_transport_transitioning || s_video_transport_paused) {
+        pthread_mutex_unlock(&s_video_transport_mutex);
+        return 0;
+    }
+    s_video_transport_transitioning = 1;
+    s_video_seek_previous_preroll_state = s_video_preroll_state;
+    s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
+    pthread_cond_broadcast(&s_video_transport_cond);
+
+    while ((s_video_transport_producers != 0 ||
+            s_video_transport_submit_inflight) &&
+           s_video_transport_running && !s_video_transport_stopping)
+        pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
+
+    if (!s_video_transport_running || s_video_transport_stopping) {
+        s_video_transport_transitioning = 0;
+        pthread_cond_broadcast(&s_video_transport_cond);
+        pthread_mutex_unlock(&s_video_transport_mutex);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    MLT_DIAG("video transport seek barrier acquired generation=%llu",
+        (unsigned long long)VidEsplus_GetTransportGeneration());
+    return 1;
+}
+
+void VidEsplus_EndSeek(int accepted)
+{
+    video_transport_entry_t entry;
+    uint64_t generation;
+
+    pthread_mutex_lock(&s_video_transport_mutex);
+    if (s_video_transport_running && !s_video_transport_stopping &&
+        s_video_transport_transitioning) {
+        if (accepted) {
+            /* The queue belongs to the old playback epoch: return every
+             * retained payload before opening the new generation. */
+            while (video_transport_pop(&entry))
+                video_transport_return_buffer_locked(entry.buffer_index);
+            ++s_video_transport_generation;
+            s_video_preroll_generation = s_video_transport_generation;
+            s_video_preroll_count = 0;
+            s_video_preroll_has_idr = 0;
+            s_video_preroll_notified = 0;
+            __atomic_store_n(&s_video_preroll_first_ms, 0, __ATOMIC_RELAXED);
+            __atomic_store_n(&s_video_preroll_ready_ms, 0, __ATOMIC_RELAXED);
+            s_video_preroll_state = esplus_video_feed_enabled()
+                ? VIDEO_PREROLL_FEED_ENABLED : VIDEO_PREROLL_COLLECTING;
+        } else {
+            s_video_preroll_state = s_video_seek_previous_preroll_state;
+        }
+        s_video_transport_transitioning = 0;
+        pthread_cond_broadcast(&s_video_transport_cond);
+    }
+    generation = s_video_transport_generation;
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    MLT_DIAG("video transport seek barrier %s generation=%llu",
+        accepted ? "committed" : "aborted",
+        (unsigned long long)generation);
 }
 
 void VidEsplus_NotifyVideoReady(void)

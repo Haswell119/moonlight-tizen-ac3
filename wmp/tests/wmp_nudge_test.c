@@ -119,7 +119,6 @@ static void reset_test_state(void)
     s_startup_seek_call_in_flight = 0;
     s_startup_seek_callback_fired = 0;
     s_startup_retry_requested = 0;
-    s_startup_audio_barrier_active = 0;
     s_startup_sync_deadline_ms = 0;
     s_startup_seek_deadline_ms = 0;
     s_startup_seek_attempts = 0;

@@ -138,8 +138,9 @@ assert.ok(framePacingWaitStart >= 0 &&
   !framePacingWait.includes('esplus_low_latency_mode_active') &&
   !framePacingWait.includes('s_disable_preroll') &&
   !framePacingWait.includes('nudge') &&
-  pauseFunction.includes('queued access units retained') &&
-  !pauseFunction.includes('++s_video_transport_generation') &&
+  pauseFunction.includes('retained queue head retagged') &&
+  pauseFunction.includes('++s_video_transport_generation') &&
+  pauseFunction.includes('s_video_ring[tail % VIDEO_TRANSPORT_CAPACITY].generation') &&
   pauseBranchStart >= 0 && pauseBranchEnd > pauseBranchStart &&
   pauseBranch.includes('if (__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE))') &&
   pauseBranch.includes('video_transport_pop(&entry)') &&

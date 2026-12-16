@@ -39,6 +39,10 @@ static void test_helper_contract(void)
     assert(wmp_frame_pacer_wait_ns(1, 20000000ull, 19500000ull) == 0);
     assert(wmp_frame_pacer_wait_ns(1, 20000000ull, 20000000ull) == 0);
     assert(wmp_frame_pacer_wait_ns(1, 18000000ull, 20000000ull) == 0);
+    assert(wmp_frame_pacer_bounded_wait_ns(100000000ull, 0) ==
+           WMP_FRAME_PACING_MAX_WAIT_NS);
+    assert(wmp_frame_pacer_bounded_wait_ns(10000000ull, 0) == 10000000ull);
+    assert(wmp_frame_pacer_bounded_wait_ns(10000000ull, 10000000ull) == 0);
 }
 
 static void test_first_frame_anchors_without_wait(void)

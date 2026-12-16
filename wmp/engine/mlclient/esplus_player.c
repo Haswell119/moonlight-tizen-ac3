@@ -2270,6 +2270,8 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
 {
     wmp_esplus_submit_result_t result = { WMP_ESPLUS_SUBMIT_NOT_PREPARED, INT_MIN };
     wmp_esplus_call_result_t started = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
+    wmp_esplus_packet_t adjusted_packet;
+    const wmp_esplus_packet_t *submit_packet = packet;
     uint64_t completed_ms, start_enter_ns = 0, start_return_ns = 0;
     uint64_t audio_clock_pts_ns = 0;
     int start_player = 0, report_start_failure = 0;
@@ -2490,7 +2492,33 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         audio_diagnostic->native_called = 1;
         audio_diagnostic->mono_native_enter_ms = esplus_mono_ms();
     }
-    result = wmp_esplus_adapter_submit(&s_adapter, packet);
+
+    if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
+        !__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+        esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE &&
+        !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {
+        int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+        if (correction_us != 0) {
+            uint64_t correction_ns = (uint64_t)(correction_us < 0
+                ? -correction_us : correction_us) * 1000ull;
+            adjusted_packet = *packet;
+            if (correction_us > 0)
+                adjusted_packet.pts_ns = packet->pts_ns > correction_ns
+                    ? packet->pts_ns - correction_ns : 0;
+            else
+                adjusted_packet.pts_ns = UINT64_MAX - packet->pts_ns < correction_ns
+                    ? UINT64_MAX : packet->pts_ns + correction_ns;
+            submit_packet = &adjusted_packet;
+            MLT_DIAG("NUDGE PTS raw_ns=%llu effective_ns=%llu correction_us=%lld",
+                (unsigned long long)packet->pts_ns,
+                (unsigned long long)adjusted_packet.pts_ns,
+                (long long)correction_us);
+        }
+    }
+    if (video_diagnostic)
+        video_diagnostic->pts_ns_effective = submit_packet->pts_ns;
+    result = wmp_esplus_adapter_submit(&s_adapter, submit_packet);
     completed_ms = esplus_mono_ms();
 
     if (log_first_video || log_first_audio)
@@ -2507,7 +2535,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         audio_diagnostic->raw_status = result.raw_status;
     }
     if (video_diagnostic) {
-        video_diagnostic->pts_ns_effective = packet->pts_ns;
+        video_diagnostic->pts_ns_effective = submit_packet->pts_ns;
         video_diagnostic->mono_submit_completed_ms = completed_ms;
         video_diagnostic->submit_result = result;
     }
@@ -2515,7 +2543,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     pthread_mutex_lock(&s_lock);
     if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
         if (packet->type == WMP_ESPLUS_STREAM_VIDEO) {
-            s_last_video_pts_ms = packet->pts_ns / 1000000ull;
+            s_last_video_pts_ms = submit_packet->pts_ns / 1000000ull;
             s_last_video_t = completed_ms;
             __atomic_fetch_add(&esplus_stats.submitted, 1, __ATOMIC_RELAXED);
             if (s_start_submit_inflight) {
@@ -2523,7 +2551,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
                 log_start_video_accepted = 1;
             }
         } else if (packet->type == WMP_ESPLUS_STREAM_AUDIO) {
-            s_last_audio_pts_ms = packet->pts_ns / 1000000ull;
+            s_last_audio_pts_ms = submit_packet->pts_ns / 1000000ull;
             s_last_audio_pts_valid = 1;
         }
     }

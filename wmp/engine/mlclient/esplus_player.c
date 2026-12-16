@@ -283,6 +283,22 @@ static uint64_t s_seek_seq, s_active_seek_seq;
 static int s_seek_call_in_flight, s_seek_callback_fired;
 static volatile int s_catchup_state = CATCHUP_IDLE;
 
+static volatile int s_catchup_completion_handled;
+static uint64_t s_catchup_started_ms;
+static int s_catchup_hits;
+static int64_t s_corr_us;
+static uint64_t s_tick_prev_ms;
+static int s_base_n;
+static int32_t s_base_min;
+static int32_t s_lead0;
+
+#define CATCHUP_SEEK_TIMEOUT_MS 12000u
+#define NUDGE_FRESH_MS 100u
+#define NUDGE_HYST_MS 10
+#define NUDGE_BASE_TICKS 4
+#define NUDGE_BACKOFF 4
+
+
 
 #define ESPLUS_AUDIO_BUFFER_TRACE_CAPACITY 128u
 typedef struct {
@@ -414,11 +430,72 @@ static int mlc_env_int(const char *name, int def)
     return *end || n < 0 ? def : (int)n;
 }
 
+
 static void load_cfg(void)
 {
+    const char *mode = getenv("MLENGINE_LATENCY_MODE");
+    esplus_cfg.latency_mode = (!mode || !strcmp(mode, "nudge"))
+        ? ESPLUS_LAT_NUDGE
+        : !strcmp(mode, "arrival") ? ESPLUS_LAT_ARRIVAL : ESPLUS_LAT_OFF;
+    esplus_cfg.target_depth_ms = mlc_env_int("MLENGINE_TARGET_DEPTH_MS", 100);
+    esplus_cfg.nudge_max_ms_per_s = mlc_env_int("MLENGINE_NUDGE_MAX_MS_PER_S", 20);
     esplus_cfg.depth_poll_ms = mlc_env_int("MLENGINE_DEPTH_POLL_MS", 150);
-    MLT("legacy nudge/catchup/startup-sync/frame-pacing stages removed; depth_poll_ms=%d",
-        esplus_cfg.depth_poll_ms);
+    esplus_cfg.catchup_ms = mlc_env_int("MLENGINE_CATCHUP_MS", 150);
+
+    if (!s_api.get_playing_time) {
+        esplus_cfg.catchup_ms = 0;
+        if (esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE)
+            esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
+    }
+    MLT("ordinary latency policy mode=%d target_depth_ms=%d nudge_limit_ms_per_s=%d catchup_threshold_ms=%d depth_poll_ms=%d seek_api=%d",
+        esplus_cfg.latency_mode, esplus_cfg.target_depth_ms,
+        esplus_cfg.nudge_max_ms_per_s, esplus_cfg.catchup_ms,
+        esplus_cfg.depth_poll_ms, s_api.seek != NULL);
+}
+
+
+static void nudge_reset(void)
+{
+    __atomic_store_n(&s_corr_us, 0, __ATOMIC_RELAXED);
+    s_base_n = 0;
+    s_base_min = 0;
+    s_lead0 = 0;
+}
+
+static void nudge_update(int32_t lead, uint64_t now_ms)
+{
+    int64_t error_ms, step_us, cap_us, correction_us;
+
+    if (esplus_cfg.latency_mode != ESPLUS_LAT_NUDGE)
+        return;
+    if (s_base_n < NUDGE_BASE_TICKS) {
+        if (s_base_n == 0 || lead < s_base_min)
+            s_base_min = lead;
+        if (++s_base_n < NUDGE_BASE_TICKS)
+            return;
+        s_lead0 = s_base_min > 0 ? s_base_min : 1;
+        MLT("NUDGE baseline lead_ms=%d target_ms=%d", s_lead0,
+            esplus_cfg.target_depth_ms);
+    }
+    if (!s_tick_prev_ms || now_ms <= s_tick_prev_ms)
+        return;
+
+    error_ms = (int64_t)lead - esplus_cfg.target_depth_ms;
+    step_us = (int64_t)esplus_cfg.nudge_max_ms_per_s *
+        (int64_t)(now_ms - s_tick_prev_ms);
+    correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+    if (error_ms > NUDGE_HYST_MS)
+        correction_us += error_ms * 1000 < step_us ? error_ms * 1000 : step_us;
+    else if (error_ms < -NUDGE_HYST_MS)
+        correction_us -= -error_ms * 1000 < step_us * NUDGE_BACKOFF
+            ? -error_ms * 1000 : step_us * NUDGE_BACKOFF;
+
+    cap_us = ((int64_t)s_lead0 - esplus_cfg.target_depth_ms) * 1000;
+    if (cap_us < 0) cap_us = 0;
+    if (correction_us > cap_us) correction_us = cap_us;
+    if (correction_us > 1000000) correction_us = 1000000;
+    if (correction_us < -1000000) correction_us = -1000000;
+    __atomic_store_n(&s_corr_us, correction_us, __ATOMIC_RELAXED);
 }
 
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }

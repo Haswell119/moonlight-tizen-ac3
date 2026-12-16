@@ -57,8 +57,6 @@ static pthread_cond_t s_audio_metadata_drain_cond = PTHREAD_COND_INITIALIZER;
 static int s_audio_accepting;
 static int s_audio_rebuilding;
 static int s_audio_closing;
-static int s_audio_catchup_paused;
-static int s_audio_catchup_was_accepting;
 static unsigned s_audio_active_producers;
 static unsigned s_audio_rebuild_target_generation;
 /* Bridges ar_decodePlay() to the immediately following metadata callback.
@@ -163,7 +161,6 @@ typedef struct {
     uint64_t queue_enqueued;
     uint64_t queue_dropped;
     uint64_t queue_cleared;
-    uint64_t audio_sync_policy_rejected;
     uint64_t first_success_ms;
     unsigned max_queue_packets;
     size_t max_queue_bytes;
@@ -174,39 +171,6 @@ typedef struct {
 } audio_fifo_diagnostics_t;
 
 static audio_fifo_diagnostics_t s_audio_fifo_diag;
-
-/* Virtual 1x input-admission model; not ESPlus playback depth. */
-#define AUDIO_SYNC_MARGIN_NS 100000000ull
-typedef struct {
-    int policy_enabled;
-    int diagnostics_enabled;
-    uint64_t first_input_ns;
-    uint64_t last_report_ns;
-    uint64_t estimated_end_ns;
-    uint64_t packets;
-    uint64_t hypothetical_accepted;
-    uint64_t hypothetical_drops;
-    uint64_t policy_accepted;
-    uint64_t policy_dropped;
-    uint64_t max_ahead_ns;
-} audio_sync_diagnostics_t;
-
-typedef struct {
-    uint64_t elapsed_ms;
-    uint64_t estimated_end_ms;
-    uint64_t ahead_ms;
-    uint64_t packets;
-    uint64_t hypothetical_accepted;
-    uint64_t hypothetical_drops;
-    uint64_t policy_accepted;
-    uint64_t policy_dropped;
-    uint64_t max_ahead_ms;
-} audio_sync_diagnostic_snapshot_t;
-
-static audio_sync_diagnostics_t s_audio_sync_diag;
-static int audio_sync_update_locked(
-    uint64_t duration_ns, uint64_t now_ns,
-    audio_sync_diagnostic_snapshot_t *snapshot, int *report);
 
 static volatile int s_audio_codec_candidate;
 static volatile int s_audio_codec_active;
@@ -322,7 +286,7 @@ static void audio_diag_report(int force)
         (unsigned long long)snapshot.retry_successes,
         (unsigned long long)snapshot.retry_not_prepared,
         (unsigned long long)snapshot.retry_backpressure);
-    MLT_DIAG("audio_fifo queue pending_packets=%u pending_bytes=%zu pending_duration_ms=%llu duration_limit_ms=%llu retry_budget=%u peak_packets=%u peak_bytes=%zu peak_duration_ms=%llu enqueued=%llu dropped=%llu cleared=%llu audio_sync_policy_rejected=%llu first_input_ms=%lld first_success_ms=%lld last_status=%d last_raw=%d codec_candidate=%d codec_active=%d",
+    MLT_DIAG("audio_fifo queue pending_packets=%u pending_bytes=%zu pending_duration_ms=%llu duration_limit_ms=%llu retry_budget=%u peak_packets=%u peak_bytes=%zu peak_duration_ms=%llu enqueued=%llu dropped=%llu cleared=%llu first_input_ms=%lld first_success_ms=%lld last_status=%d last_raw=%d codec_candidate=%d codec_active=%d",
         queued_packets, queued_bytes,
         (unsigned long long)(queued_duration_ns / 1000000ull),
         (unsigned long long)(AUDIO_PENDING_MAX_DURATION_NS / 1000000ull),
@@ -332,7 +296,6 @@ static void audio_diag_report(int force)
         (unsigned long long)snapshot.queue_enqueued,
         (unsigned long long)snapshot.queue_dropped,
         (unsigned long long)snapshot.queue_cleared,
-        (unsigned long long)snapshot.audio_sync_policy_rejected,
         first_input_ms, first_success_ms,
         snapshot.last_status, snapshot.last_raw_status,
         __atomic_load_n(&s_audio_codec_candidate, __ATOMIC_ACQUIRE),
@@ -475,30 +438,18 @@ static int audio_pending_assign_pts_locked(wmp_esplus_packet_t *packet)
 }
 
 /* Called with the audio lifecycle producer reference held. */
-static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
-                                  uint32_t codec)
+static void audio_submit_or_queue(const wmp_esplus_packet_t *packet, uint32_t codec)
 {
     unsigned attempts = 0;
     int current_available = 0;
     wmp_esplus_submit_result_t result;
     wmp_esplus_packet_t candidate;
-
     if (!packet || !packet->data || packet->size == 0) return;
-    audio_sync_diagnostic_snapshot_t sync_snapshot;
-    int sync_report = 0;
-    int sync_admit = 1;
     pthread_mutex_lock(&s_audio_pending_lock);
-    if (esplus_session_active() &&
-        (s_audio_sync_diag.policy_enabled || s_audio_sync_diag.diagnostics_enabled))
-        sync_admit = audio_sync_update_locked(packet->duration_ns,
-            opus_monotonic_ns(), &sync_snapshot, &sync_report);
-
     while (s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
         audio_pending_packet_t *head = s_audio_pending_head;
         candidate = head->packet;
-        if (!audio_pending_assign_pts_locked(&candidate))
-            break;
-
+        if (!audio_pending_assign_pts_locked(&candidate)) break;
         result = esplus_submit(&candidate);
         audio_diag_record_submit_locked(result, 1);
         ++attempts;
@@ -508,65 +459,37 @@ static void audio_submit_or_queue(const wmp_esplus_packet_t *packet,
             continue;
         }
         if (result.status == WMP_ESPLUS_SUBMIT_BACKPRESSURE ||
-            result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED)
-            break;
-
+            result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED) break;
         ++s_audio_fifo_diag.queue_dropped;
         ALOG("dropping queued audio packet after permanent submit failure status=%d raw=%d\n",
              (int)result.status, result.raw_status);
         audio_pending_pop_locked();
     }
-
-    if (sync_admit) {
-        if (!s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
-            candidate = *packet;
-            if (!audio_pending_assign_pts_locked(&candidate)) {
+    if (!s_audio_pending_head && attempts < AUDIO_PENDING_RETRY_BUDGET) {
+        candidate = *packet;
+        if (!audio_pending_assign_pts_locked(&candidate)) {
+            current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
+        } else {
+            result = esplus_submit(&candidate);
+            audio_diag_record_submit_locked(result, 0);
+            if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
+                audio_pending_mark_submitted(&candidate, codec);
+                current_available = 1;
+            } else if (result.status == WMP_ESPLUS_SUBMIT_BACKPRESSURE ||
+                       result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
                 current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
             } else {
-                result = esplus_submit(&candidate);
-                audio_diag_record_submit_locked(result, 0);
-                if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
-                    audio_pending_mark_submitted(&candidate, codec);
-                    current_available = 1;
-                } else if (result.status == WMP_ESPLUS_SUBMIT_BACKPRESSURE ||
-                           result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
-                    current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
-                } else {
-                    ++s_audio_fifo_diag.queue_dropped;
-                    ALOG("audio submit failed status=%d raw=%d\n",
-                         (int)result.status, result.raw_status);
-                }
+                ++s_audio_fifo_diag.queue_dropped;
+                ALOG("audio submit failed status=%d raw=%d\n", (int)result.status, result.raw_status);
             }
-        } else {
-            candidate = *packet;
-            (void)audio_pending_assign_pts_locked(&candidate);
-            current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
         }
     } else {
-        ++s_audio_fifo_diag.audio_sync_policy_rejected;
+        candidate = *packet;
+        (void)audio_pending_assign_pts_locked(&candidate);
+        current_available = audio_pending_enqueue_locked(&candidate, codec) == 0;
     }
-
     pthread_mutex_unlock(&s_audio_pending_lock);
-    if (sync_report) {
-        int32_t video_depth = __atomic_load_n(&esplus_stats.depth_ms, __ATOMIC_RELAXED);
-        int32_t audio_depth = __atomic_load_n(&esplus_stats.audio_depth_ms, __ATOMIC_RELAXED);
-        int32_t audio_depth_aligned = __atomic_load_n(&esplus_stats.audio_depth_aligned_ms, __ATOMIC_RELAXED);
-        (void)video_depth; (void)audio_depth; (void)audio_depth_aligned;
-        MLT_DIAG("audio_sync sample elapsed_ms=%llu estimated_end_ms=%llu ahead_ms=%llu video_depth_ms=%d audio_depth_ms=%d audio_depth_aligned_ms=%d packets=%llu hypothetical_accepted=%llu hypothetical_drops=%llu policy_accepted=%llu policy_dropped=%llu max_ahead_ms=%llu margin_ms=100 policy_enabled=%d",
-            (unsigned long long)sync_snapshot.elapsed_ms,
-            (unsigned long long)sync_snapshot.estimated_end_ms,
-            (unsigned long long)sync_snapshot.ahead_ms,
-            video_depth, audio_depth, audio_depth_aligned,
-            (unsigned long long)sync_snapshot.packets,
-            (unsigned long long)sync_snapshot.hypothetical_accepted,
-            (unsigned long long)sync_snapshot.hypothetical_drops,
-            (unsigned long long)sync_snapshot.policy_accepted,
-            (unsigned long long)sync_snapshot.policy_dropped,
-            (unsigned long long)sync_snapshot.max_ahead_ms,
-            s_audio_sync_diag.policy_enabled);
-    }
-    if (current_available)
-        esplus_audio_preroll_record(packet->size, codec);
+    if (current_available) esplus_audio_preroll_record(packet->size, codec);
 }
 
 static uint64_t opus_monotonic_ns(void)
@@ -576,157 +499,6 @@ static uint64_t opus_monotonic_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static void audio_sync_diagnostic_reset(void)
-{
-    const char *policy = getenv("MLENGINE_AUDIO_SYNC");
-    const char *diagnostics = getenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS");
-    pthread_mutex_lock(&s_audio_pending_lock);
-    memset(&s_audio_sync_diag, 0, sizeof(s_audio_sync_diag));
-    s_audio_sync_diag.policy_enabled =
-        policy && policy[0] == '1' && policy[1] == '\0';
-    s_audio_sync_diag.diagnostics_enabled =
-        diagnostics && diagnostics[0] == '1' && diagnostics[1] == '\0';
-    pthread_mutex_unlock(&s_audio_pending_lock);
-    MLT_DIAG("audio_sync configured enabled=%d diagnostics=%d margin_ms=100 model=virtual_input_1x",
-        s_audio_sync_diag.policy_enabled, s_audio_sync_diag.diagnostics_enabled);
-}
-
-void AudEsplus_ActivateSessionAudioSync(void)
-{
-    int policy_enabled;
-    int diagnostics_enabled;
-    uint64_t pending_duration_ns = 0;
-    uint64_t now_ns = 0;
-    audio_pending_packet_t *entry;
-
-    pthread_mutex_lock(&s_audio_pending_lock);
-    policy_enabled = s_audio_sync_diag.policy_enabled;
-    diagnostics_enabled = s_audio_sync_diag.diagnostics_enabled;
-    for (entry = s_audio_pending_head; entry; entry = entry->next) {
-        uint64_t duration_ns = entry->packet.duration_ns;
-        pending_duration_ns = UINT64_MAX - pending_duration_ns < duration_ns
-            ? UINT64_MAX : pending_duration_ns + duration_ns;
-    }
-    memset(&s_audio_sync_diag, 0, sizeof(s_audio_sync_diag));
-    s_audio_sync_diag.policy_enabled = policy_enabled;
-    s_audio_sync_diag.diagnostics_enabled = diagnostics_enabled;
-    if (pending_duration_ns != 0) {
-        now_ns = opus_monotonic_ns();
-        s_audio_sync_diag.first_input_ns = now_ns;
-        s_audio_sync_diag.last_report_ns = now_ns;
-        s_audio_sync_diag.estimated_end_ns = pending_duration_ns;
-        s_audio_sync_diag.max_ahead_ns = pending_duration_ns;
-    }
-    /* audio_submit_or_queue() checks this state under the same mutex. Publish
-     * it before releasing the lock so no packet can bypass the freshly reset
-     * admission model in the hand-off window. */
-    esplus_session_mark_active();
-    pthread_mutex_unlock(&s_audio_pending_lock);
-    MLT_DIAG("audio_sync session activation: baseline reset after startup seek pending_fifo_ms=%llu",
-        (unsigned long long)(pending_duration_ns / 1000000ull));
-}
-
-static void audio_sync_diagnostic_begin(void)
-{
-    uint64_t now_ns;
-    if (!esplus_session_active()) return;
-    if (!s_audio_sync_diag.policy_enabled &&
-        !s_audio_sync_diag.diagnostics_enabled) return;
-    now_ns = opus_monotonic_ns();
-    pthread_mutex_lock(&s_audio_pending_lock);
-    if (s_audio_sync_diag.first_input_ns == 0) {
-        s_audio_sync_diag.first_input_ns = now_ns;
-        s_audio_sync_diag.last_report_ns = now_ns;
-    }
-    pthread_mutex_unlock(&s_audio_pending_lock);
-}
-
-/* Called with s_audio_pending_lock held. Diagnostics alone are observational;
- * when both modes are enabled, hypothetical and effective decisions coincide. */
-static int audio_sync_update_locked(
-    uint64_t duration_ns, uint64_t now_ns,
-    audio_sync_diagnostic_snapshot_t *snapshot, int *report)
-{
-    uint64_t elapsed_ns, ahead_ns, base_ns;
-    int would_drop, admit;
-
-    if (report) *report = 0;
-    if ((!s_audio_sync_diag.policy_enabled &&
-         !s_audio_sync_diag.diagnostics_enabled) ||
-        s_audio_sync_diag.first_input_ns == 0 || duration_ns == 0)
-        return 1;
-
-    elapsed_ns = now_ns >= s_audio_sync_diag.first_input_ns
-        ? now_ns - s_audio_sync_diag.first_input_ns : 0;
-    ahead_ns = s_audio_sync_diag.estimated_end_ns > elapsed_ns
-        ? s_audio_sync_diag.estimated_end_ns - elapsed_ns : 0;
-    would_drop = ahead_ns > AUDIO_SYNC_MARGIN_NS;
-    admit = !s_audio_sync_diag.policy_enabled || !would_drop;
-    ++s_audio_sync_diag.packets;
-
-    if (s_audio_sync_diag.diagnostics_enabled) {
-        if (would_drop) ++s_audio_sync_diag.hypothetical_drops;
-        else ++s_audio_sync_diag.hypothetical_accepted;
-    }
-    if (s_audio_sync_diag.policy_enabled) {
-        if (would_drop) ++s_audio_sync_diag.policy_dropped;
-        else ++s_audio_sync_diag.policy_accepted;
-    }
-
-    if (!would_drop) {
-        base_ns = s_audio_sync_diag.estimated_end_ns > elapsed_ns
-            ? s_audio_sync_diag.estimated_end_ns : elapsed_ns;
-        s_audio_sync_diag.estimated_end_ns =
-            UINT64_MAX - base_ns < duration_ns ? UINT64_MAX : base_ns + duration_ns;
-        ahead_ns = s_audio_sync_diag.estimated_end_ns > elapsed_ns
-            ? s_audio_sync_diag.estimated_end_ns - elapsed_ns : 0;
-    }
-    if (ahead_ns > s_audio_sync_diag.max_ahead_ns)
-        s_audio_sync_diag.max_ahead_ns = ahead_ns;
-
-    if (s_audio_sync_diag.diagnostics_enabled && snapshot &&
-        s_audio_sync_diag.last_report_ns != 0 &&
-        now_ns - s_audio_sync_diag.last_report_ns >= 1000000000ull) {
-        s_audio_sync_diag.last_report_ns = now_ns;
-        snapshot->elapsed_ms = elapsed_ns / 1000000ull;
-        snapshot->estimated_end_ms = s_audio_sync_diag.estimated_end_ns / 1000000ull;
-        snapshot->ahead_ms = ahead_ns / 1000000ull;
-        snapshot->packets = s_audio_sync_diag.packets;
-        snapshot->hypothetical_accepted = s_audio_sync_diag.hypothetical_accepted;
-        snapshot->hypothetical_drops = s_audio_sync_diag.hypothetical_drops;
-        snapshot->policy_accepted = s_audio_sync_diag.policy_accepted;
-        snapshot->policy_dropped = s_audio_sync_diag.policy_dropped;
-        snapshot->max_ahead_ms = s_audio_sync_diag.max_ahead_ns / 1000000ull;
-        if (report) *report = 1;
-    }
-    return admit;
-}
-
-static void audio_sync_diagnostic_report_final(void)
-{
-    audio_sync_diagnostic_snapshot_t snapshot;
-    int diagnostics_enabled, policy_enabled;
-    pthread_mutex_lock(&s_audio_pending_lock);
-    diagnostics_enabled = s_audio_sync_diag.diagnostics_enabled;
-    policy_enabled = s_audio_sync_diag.policy_enabled;
-    memset(&snapshot, 0, sizeof(snapshot));
-    snapshot.packets = s_audio_sync_diag.packets;
-    snapshot.hypothetical_accepted = s_audio_sync_diag.hypothetical_accepted;
-    snapshot.hypothetical_drops = s_audio_sync_diag.hypothetical_drops;
-    snapshot.policy_accepted = s_audio_sync_diag.policy_accepted;
-    snapshot.policy_dropped = s_audio_sync_diag.policy_dropped;
-    snapshot.max_ahead_ms = s_audio_sync_diag.max_ahead_ns / 1000000ull;
-    pthread_mutex_unlock(&s_audio_pending_lock);
-    if (diagnostics_enabled || policy_enabled)
-        MLT_DIAG("audio_sync final packets=%llu hypothetical_accepted=%llu hypothetical_drops=%llu policy_accepted=%llu policy_dropped=%llu max_ahead_ms=%llu policy_enabled=%d diagnostics_enabled=%d",
-            (unsigned long long)snapshot.packets,
-            (unsigned long long)snapshot.hypothetical_accepted,
-            (unsigned long long)snapshot.hypothetical_drops,
-            (unsigned long long)snapshot.policy_accepted,
-            (unsigned long long)snapshot.policy_dropped,
-            (unsigned long long)snapshot.max_ahead_ms,
-            policy_enabled, diagnostics_enabled);
-}
 
 static void opus_fallback_decoder_destroy(void)
 {
@@ -912,7 +684,7 @@ int AudEsplus_GetAudioProcessingRoute(void)
 int AudEsplus_BeginAudioRebuild(void)
 {
     pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing || s_audio_rebuilding || s_audio_catchup_paused) {
+    if (s_audio_closing || s_audio_rebuilding) {
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
         return 0;
     }
@@ -939,73 +711,6 @@ int AudEsplus_BeginAudioRebuild(void)
     return 1;
 }
 
-int AudEsplus_BeginCatchupSeek(void)
-{
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing || s_audio_rebuilding || s_audio_catchup_paused) {
-        pthread_mutex_unlock(&s_audio_lifecycle_lock);
-        return 0;
-    }
-
-    s_audio_catchup_paused = 1;
-    s_audio_catchup_was_accepting = s_audio_accepting;
-    s_audio_accepting = 0;
-    while (s_audio_active_producers != 0 && !s_audio_closing)
-        pthread_cond_wait(&s_audio_lifecycle_cond, &s_audio_lifecycle_lock);
-
-    if (s_audio_closing) {
-        s_audio_catchup_paused = 0;
-        s_audio_catchup_was_accepting = 0;
-        pthread_mutex_unlock(&s_audio_lifecycle_lock);
-        return 0;
-    }
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-
-    /* ar_decodePlay() has finished publishing all metadata tokens once the
-     * active-producer count reaches zero. Do not hold the lifecycle mutex
-     * while the paired metadata callbacks drain. */
-    audio_metadata_callbacks_wait_drained();
-
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing || s_audio_rebuilding || !s_audio_catchup_paused) {
-        if (s_audio_catchup_paused) {
-            s_audio_catchup_paused = 0;
-            s_audio_catchup_was_accepting = 0;
-        }
-        pthread_mutex_unlock(&s_audio_lifecycle_lock);
-        return 0;
-    }
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-
-    /* Drop packets queued in the old playback epoch and reset FIFO PTS rebasing. */
-    audio_pending_clear("audio_catchup_seek", 1);
-
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing || s_audio_rebuilding || !s_audio_catchup_paused) {
-        if (s_audio_catchup_paused) {
-            s_audio_catchup_paused = 0;
-            s_audio_catchup_was_accepting = 0;
-        }
-        pthread_mutex_unlock(&s_audio_lifecycle_lock);
-        return 0;
-    }
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    return 1;
-}
-
-void AudEsplus_EndCatchupSeek(int accepted)
-{
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_catchup_paused) {
-        if (!s_audio_closing && !s_audio_rebuilding)
-            s_audio_accepting = s_audio_catchup_was_accepting;
-        s_audio_catchup_paused = 0;
-        s_audio_catchup_was_accepting = 0;
-        pthread_cond_broadcast(&s_audio_lifecycle_cond);
-    }
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    (void)accepted; /* Both outcomes restore the pre-seek admission state. */
-}
 
 void AudEsplus_EndAudioRebuild(unsigned generation)
 {
@@ -1170,13 +875,10 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     }
     audio_pending_clear("renderer_init", 0);
     audio_diag_reset_session();
-    audio_sync_diagnostic_reset();
     s_requested_channel_count = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(audioConfig);
     s_audio_accepting = 1;
     s_audio_rebuilding = 0;
     s_audio_closing = 0;
-    s_audio_catchup_paused = 0;
-    s_audio_catchup_was_accepting = 0;
     s_audio_rebuild_target_generation = 0;
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     MLT_DIAG("audio renderer init ENTER audio_config=0x%x", audioConfig);
@@ -1443,7 +1145,6 @@ static void ar_cleanup(void)
      * following metadata callback. Drain it with a dedicated condition. */
     audio_metadata_callbacks_wait_drained();
     audio_diag_report(1);
-    audio_sync_diagnostic_report_final();
     audio_pending_clear("renderer_cleanup", 0);
     if (s_pulseaudio_active) {
         pulseaudio_backend_close();
@@ -1496,7 +1197,6 @@ static void ar_decodePlay(char *data, int len)
 
     audio_diag_record_input((uint32_t)len);
     if (!s_pulseaudio_active)
-        audio_sync_diagnostic_begin();
     if (s_opus_fallback_failed) goto producer_done;
 
     if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))

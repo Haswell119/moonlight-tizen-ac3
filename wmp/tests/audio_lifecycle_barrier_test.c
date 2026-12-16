@@ -583,6 +583,25 @@ static void *stop_thread(void *unused)
 }
 static bool reset_lifecycle(void)
 {
+    /* Model a live, prepared ESPlus player. The adapter stub below deliberately
+     * returns NOT_PREPARED so audio_submit_or_queue() retains the packet and
+     * reaches esplus_audio_preroll_record(), where the lifecycle tests gate it. */
+    pthread_mutex_lock(&s_lock);
+    s_audio_enabled = 1;
+    __atomic_store_n(&s_audio_ready, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_player_closing, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_prepared, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_started, 1, __ATOMIC_RELEASE);
+    s_prepare_ok = 1;
+    s_prepare_failed = 0;
+    s_prepare_terminal = 0;
+    s_start_tried = 1;
+    s_start_failed = 0;
+    s_start_submit_inflight = 0;
+    pthread_mutex_unlock(&s_lock);
+    esplus_native_calls_enable();
+
+    audio_pending_clear("lifecycle_test_reset", 0);
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     s_audio_accepting = 1; s_audio_rebuilding = 0; s_audio_closing = 0;
     s_audio_active_producers = 0; s_audio_rebuild_target_generation = 0;

@@ -110,7 +110,7 @@ static inline uint64_t wmp_frame_pacer_bounded_wait_ns(
     uint64_t wait_ns;
     if (deadline_ns <= now_ns)
         return 0;
-    wait_ns = wmp_frame_pacer_wait_ns(1, deadline_ns, now_ns);
+    wait_ns = deadline_ns - now_ns;
     return wait_ns > WMP_FRAME_PACING_MAX_WAIT_NS
         ? WMP_FRAME_PACING_MAX_WAIT_NS : wait_ns;
 }

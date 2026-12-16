@@ -10719,20 +10719,14 @@ function updateAudioBackendSettings() {
   $('#audioConfigOption').show();
   $('#decryptHostAudioOption').show();
 
-  if (backend === 'WebAudio') {
+  if (backend === 'EMSS') {
+    $('#audioJitterOption').hide();
+    $('#audioSyncOption').show();
+    $('#audioSyncNativeNote').hide();
+  } else {
     $('#audioSyncOption').hide();
     $('#audioSyncNativeNote').hide();
-    $('#audioJitterOption').show();
-  } else if (backend === 'ESPLUSPLAYER') {
-    // WMP uses the same saved switch for an observe-only EMSS-style estimate.
-    // It must not be hidden or disabled: native audio packets are never dropped.
-    $('#audioSyncOption').show();
-    $('#audioSyncNativeNote').show();
-    $('#audioJitterOption').hide();
-  } else {
-    $('#audioJitterOption').hide();
-    $('#audioSyncOption').show();
-    $('#audioSyncNativeNote').hide();
+    $('#audioJitterOption').toggle(backend === 'WebAudio');
   }
 
   // Host channel negotiation is independent of Dolby and speaker-layout preferences.
@@ -10741,7 +10735,7 @@ function updateAudioBackendSettings() {
   setAudioButtonEnabled('#selectAudio', audioEnabled && !pulseAudioSelected);
   setAudioSwitchEnabled('#ac3AudioModeBtn', '#ac3AudioModeSwitch', audioEnabled);
   setAudioSwitchEnabled('#audioSyncBtn', '#audioSyncSwitch',
-    audioEnabled && (backend === 'EMSS' || backend === 'ESPLUSPLAYER'));
+    audioEnabled && backend === 'EMSS');
   setAudioSliderEnabled('#jitterSlider', audioEnabled && backend === 'WebAudio');
   setAudioButtonEnabled('#selectAudioJitter', audioEnabled && backend === 'WebAudio');
   setAudioSwitchEnabled('#decryptHostAudioBtn', '#decryptHostAudioSwitch', audioEnabled);

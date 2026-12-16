@@ -93,15 +93,8 @@ uint64_t esplus_video_start_completed_mono_ms(void);
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
 int esplus_video_sync_status(void);
-/* Serialize accepted catch-up seeks with the asynchronous video transport. */
-void VidEsplus_BeginSeek(void);
-void VidEsplus_EndSeek(int accepted);
 void VidEsplus_NotifyVideoReady(void);
 uint64_t VidEsplus_GetTransportGeneration(void);
-void EsplusDiag_RecordFirstGenIdr(
-    uint64_t gen,
-    int64_t pts_ms,
-    uint64_t accepted_mono_ms);
 /*
  * SET-only experimental ESPlus controls for the TV validation harness.
  * They are disabled unless WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 is present in the

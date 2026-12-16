@@ -150,6 +150,20 @@ static void *s_pl;
 static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Opt-in only: normal streaming startup never issues an experimental flush. */
+static void esplus_experimental_flush_configure_from_environment(void)
+{
+    const char *value = getenv("WMP_ESPLUS_EXPERIMENTAL_FLUSH");
+    int enabled = value && value[0] == '1' && value[1] == '\\0';
+    if (enabled) {
+        int available = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
+        MLT_DIAG("wmp_esplusplayer experimental SET flush opt-in requested available=%d",
+                 available);
+    } else {
+        MLT("wmp_esplusplayer experimental SET flush remains disabled (set WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 to opt in)");
+    }
+}
 static NudgeObsTransport s_nudge_obs_transport;
 static NudgeSeekEvent s_nudge_seek_event;
 static int s_nudge_obs_transport_initialized;
@@ -2976,6 +2990,8 @@ int esplus_create_open(void)
         return 0;
     }
 
+    esplus_experimental_flush_configure_from_environment();
+
     opened = wmp_esplus_adapter_open(&s_adapter);
     mldiag_player("open", opened.raw_status);
     if (opened.status != WMP_ESPLUS_CALL_SUCCESS) {
@@ -4118,6 +4134,42 @@ static void esplus_close_internal(void)
     } else {
         ecore_runtime_unload();
     }
+}
+
+int esplus_experimental_flush_set_enabled(int enabled)
+{
+    int result;
+    pthread_mutex_lock(&s_lock);
+    result = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, enabled);
+    pthread_mutex_unlock(&s_lock);
+    MLT_DIAG("wmp_esplusplayer experimental SET flush enabled_request=%d result=%d",
+             enabled != 0, result);
+    return result;
+}
+
+wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
+    wmp_esplus_stream_e stream, unsigned timeout_ms)
+{
+    wmp_esplus_call_result_t result;
+    pthread_mutex_lock(&s_lock);
+    result = wmp_esplus_adapter_flush_and_wait(&s_adapter, stream, timeout_ms);
+    pthread_mutex_unlock(&s_lock);
+    if (result.status != WMP_ESPLUS_CALL_SUCCESS)
+        MLT_DIAG("wmp_esplusplayer experimental SET flush failed stream=%d status=%d raw=%d timeout_ms=%u",
+                 (int)stream, (int)result.status, result.raw_status, timeout_ms);
+    return result;
+}
+
+int esplus_experimental_set_low_latency_mode(int mode, int *raw_status)
+{
+    int result;
+    pthread_mutex_lock(&s_lock);
+    result = wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, raw_status);
+    pthread_mutex_unlock(&s_lock);
+    if (!result)
+        MLT_DIAG("wmp_esplusplayer experimental SET low-latency operation failed mode=0x%x raw=%d",
+                 (unsigned)mode, raw_status ? *raw_status : INT_MIN);
+    return result;
 }
 
 void esplus_close(void)

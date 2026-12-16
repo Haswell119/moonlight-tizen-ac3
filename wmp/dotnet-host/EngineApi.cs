@@ -247,6 +247,9 @@ namespace MoonlightWmpHost
         internal delegate int GetNudgeDiagnosticFn(ref NudgeDiagnostic diagnostic);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int ExperimentalFlushTestFn(int testId, uint cycles, uint timeoutMs);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetStreamInfoFn(ref StreamInfo info);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -345,6 +348,7 @@ namespace MoonlightWmpHost
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
         internal readonly GetStatsFn GetStats;
         internal readonly GetNudgeDiagnosticFn GetNudgeDiagnostic;
+        internal readonly ExperimentalFlushTestFn RunExperimentalFlushTest;
         internal readonly GetCloudGameModeStatusFn GetCloudGameModeStatus;
         internal readonly GetStreamInfoFn GetStreamInfo;
         internal readonly GetCaptureTimingInfoFn GetCaptureTimingInfo;
@@ -428,6 +432,8 @@ namespace MoonlightWmpHost
             GetStats = Bind<GetStatsFn>(resolve, "ml_engine_get_stats");
             GetNudgeDiagnostic = Bind<GetNudgeDiagnosticFn>(
                 resolve, "ml_engine_get_nudge_diagnostic");
+            RunExperimentalFlushTest = BindOptional<ExperimentalFlushTestFn>(
+                resolve, "ml_engine_experimental_run_flush_test");
             GetStreamInfo = Bind<GetStreamInfoFn>(resolve, "ml_engine_get_stream_info");
             GetCaptureTimingInfo = Bind<GetCaptureTimingInfoFn>(
                 resolve, "ml_engine_get_capture_timing_info");
@@ -492,6 +498,13 @@ namespace MoonlightWmpHost
             family = _esplusFamily;
             report = _esplusReport;
             return PtrString(_esplusProbeResultName(_esplusProbeResult));
+        }
+
+        internal int RunFlushTest(int testId, uint cycles, uint timeoutMs)
+        {
+            if (RunExperimentalFlushTest == null)
+                throw new InvalidOperationException("native SET flush test entry point is unavailable");
+            return RunExperimentalFlushTest(testId, cycles, timeoutMs);
         }
 
         internal int StartConfiguredSession(ref SessionConfig config)

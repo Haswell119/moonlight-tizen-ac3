@@ -132,6 +132,22 @@ assert.ok(hostProtocol.includes('value.LowLatencyMode != 0x310') &&
   engineApi.includes('MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode)'),
   'the persisted Game Mode preference must map to the approved ESPlus mask and be visible at the native ABI boundary');
 
+assert.ok(esplusPlayer.includes('low_latency.status == WMP_ESPLUS_CALL_SUCCESS') &&
+  esplusPlayer.includes('(s_requested_low_latency_mode & 0x200) != 0') &&
+  esplusPlayer.includes('__atomic_store_n(&s_disable_preroll, 1, __ATOMIC_RELEASE)'),
+  'DisablePreroll startup policy must be enabled only after ESPlus accepts the requested native mask');
+
+assert.ok(esplusPlayer.includes('(!preroll_ready && !disable_preroll)') &&
+  esplusPlayer.includes('audio_enabled && !disable_preroll') &&
+  esplusPlayer.includes('prepare_async_done callback state recorded ok=%d') &&
+  esplusPlayer.includes('DisablePreroll prepare completed; enabling queued video feed without ready_to_prepare callbacks'),
+  'DisablePreroll must bypass video/audio preroll waits without fabricating ready_to_prepare state');
+
+assert.ok(esplusPlayer.includes('!__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&') &&
+  esplusPlayer.includes('__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok') &&
+  esplusPlayer.includes('__atomic_load_n(&s_started, __ATOMIC_ACQUIRE))'),
+  'DisablePreroll video must wait for successful prepare and audio must additionally wait for actual player start');
+
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
 const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);

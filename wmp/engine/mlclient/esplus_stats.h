@@ -15,11 +15,11 @@ typedef struct {
   volatile uint32_t transport_queue_depth, transport_queue_max;
   volatile uint32_t transport_buffers_inflight, transport_backpressure_count;
   volatile uint32_t transport_pool_wait_count, transport_errors;
-  volatile uint32_t dropped_late;   /* retained legacy counter; Stage 1 does not shed frames */
-  volatile uint32_t dropped_full;   /* retained legacy counter; Stage 1 does not drop on queue pressure */
+  volatile uint32_t dropped_late;   /* retained compatibility counter */
+  volatile uint32_t dropped_full;   /* retained compatibility counter */
   volatile uint32_t underruns, overruns; /* video queue-empty/full notifications, not dropped frames */
   volatile uint32_t errors, last_error;
-  volatile uint32_t recoveries;     /* retained for the frozen ml_engine_stats ABI; catch-up seeks are not counted */
+  volatile uint32_t recoveries;     /* retained for the frozen ml_engine_stats ABI */
   volatile int      recovery_state; /* retained ABI field; 2 records native resource conflict */
   volatile int32_t  depth_ms;       /* video: last pts - playing_time; INT32_MIN when unavailable */
   volatile int32_t  audio_depth_ms;  /* raw audio PTS - playback clock */
@@ -62,9 +62,8 @@ extern esplus_cfg_t esplus_cfg;       /* read once per session in esplus_create_
  * depth_poll_ms; the host test calls it with a fake clock. */
 void esplus_sample_tick(uint64_t now_ms);
 
-/* Sampler sequence retained for legacy diagnostics; Stage 1 does not shed late frames. */
+/* Sampler sequence for diagnostics. */
 uint32_t esplus_sample_seq(void);
-/* Persistent catch-up seek IDR gate accessors are defined by esplus_idr_gate.h. */
 /* CLOCK_MONOTONIC in ms (sampler, arrival-mode PTS). */
 uint64_t esplus_mono_ms(void);
 

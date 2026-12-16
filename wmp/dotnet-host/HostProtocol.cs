@@ -2476,7 +2476,7 @@ namespace MoonlightWmpHost
                     request.Fps.ToString(CultureInfo.InvariantCulture) +
                     "; bitrateKbps=" + request.Bitrate.ToString(CultureInfo.InvariantCulture) +
                     "; audio=" + (request.AudioEnabled != 0 ? "enabled" : "disabled") +
-                    "; gameMode=" + (request.GameMode != 0 ? "on" : "off"));
+                    "; lowLatencyMode=0x" + request.LowLatencyMode.ToString("X", CultureInfo.InvariantCulture));
                 RecordDiagnostic("legacy latency and synchronization corrections: disabled");
                 startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
                 if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))

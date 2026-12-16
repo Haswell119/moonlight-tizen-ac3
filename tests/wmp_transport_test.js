@@ -405,6 +405,36 @@ assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
   wmpTransport.includes("return request('start_session', requestParameters)") &&
   wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
   'the WMP transport must forward named startup properties while keeping mouseEmulationStick WebApp-local');
+assert.ok(settingsJs.includes('var flushTestOptions = DEBUG_MODE && isWmpEngine ? [') &&
+  ['A', 'B', 'C', 'D', 'E'].every(function(testId) {
+    return settingsJs.includes("runExperimentalEsplusFlushTest('" + testId + "')");
+  }) &&
+  settingsJs.includes("text: t('ESPlus flush callback tests')") &&
+  wmpTransport.includes('runExperimentalFlushTest: function(testId, cycles, timeoutMs)') &&
+  wmpTransport.includes("request('run_experimental_flush_test'") &&
+  hostProtocol.includes('case "run_experimental_flush_test":') &&
+  hostProtocol.includes('private static void RunExperimentalFlushTest') &&
+  hostProtocol.includes('if (!_activeDebugMode)') &&
+  hostProtocol.includes('testId > 5'),
+  'debug Stream Menu must expose A-E flush callback tests through the native .NET host only for active debug WMP sessions');
+['en-US', 'es-ES', 'de-DE', 'fr-FR', 'it-IT', 'pt-BR', 'ru-RU'].forEach(function(locale) {
+  var translations = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '../wasm/static/locales/' + locale + '.json'), 'utf8'));
+  [
+    'ESPlus flush callback tests',
+    'A — Video only',
+    'B — Audio only',
+    'C — Sequential video + audio',
+    'D — Parallel video + audio',
+    'E — 50 sequential cycles',
+    'Running ESPlus flush test %1$s...',
+    'ESPlus flush test %1$s completed.',
+    'ESPlus flush test %1$s failed (%2$s).'
+  ].forEach(function(key) {
+    assert.ok(Object.prototype.hasOwnProperty.call(translations, key),
+      locale + ' is missing ESPlus flush test translation: ' + key);
+  });
+});
 assert.ok(!hostProtocol.includes('AudioSyncEnabled') &&
   !hostProtocol.includes('NudgeEnabled') &&
   !engineApiCs.includes('NudgeEnabled') &&

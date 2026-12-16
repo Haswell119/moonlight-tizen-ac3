@@ -79,8 +79,6 @@ function startESPlusPlayerSession(args, sessionId) {
     gfeVer: args[9],
     rtspUrl: args[10],
     codecMode: args[11],
-    // args[12] comes from streamSettings.framePacing in the persisted snapshot.
-    framePacing: args[12] === true || args[12] === 1 || args[12] === 'true',
     debugMode: typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE === true,
     audioEnabled: (args[18] === 'ESPLUSPLAYER' || args[18] === 'WMP') && args[35] !== 'DISABLED',
     mouseEmulation: args[15] === true || args[15] === 1 || args[15] === 'true',
@@ -89,12 +87,10 @@ function startESPlusPlayerSession(args, sessionId) {
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
     audioPlaybackMode: args[35] || 'WMP_DIRECT',
-    audioSyncEnabled: args[21] === true || args[21] === 1 || args[21] === 'true',
     videoCodec: args[25],
     hdr: args[26],
     fullRange: args[27],
     gameMode: !!args[28],
-    nudgeEnabled: args[37] == null ? true : (args[37] === true || args[37] === 1 || args[37] === 'true'),
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
     hardwareMetricsUrl: hardwareMetricsSupported

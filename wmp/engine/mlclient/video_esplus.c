@@ -893,7 +893,6 @@ static void video_transport_pause(void)
     s_video_transport_transitioning = 1;
     s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
     s_video_transport_paused = 1;
-    memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
     pthread_cond_broadcast(&s_video_transport_cond);
     pthread_mutex_unlock(&s_video_transport_mutex);
 
@@ -906,7 +905,7 @@ static void video_transport_pause(void)
         pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
     pthread_mutex_unlock(&s_video_transport_mutex);
 
-    /* Rebuild starts a new native playback epoch: clear the old baseline. */
+    /* Preserve the PTS epoch: a cancelled wait resumes with the same AU. */
     MLT("video transport paused for ESPlus rebuild; queued access units retained");
 }
 
@@ -920,7 +919,6 @@ static void video_transport_resume(void)
         s_video_preroll_notified = 0;
         s_video_preroll_state = esplus_video_feed_enabled()
             ? VIDEO_PREROLL_FEED_ENABLED : VIDEO_PREROLL_COLLECTING;
-        memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
         s_video_transport_paused = 0;
         s_video_transport_transitioning = 0;
         s_video_transport_pause_ack = 0;

@@ -4152,17 +4152,22 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
         cycles = 1;
     }
 
+    /* Serialize with close/rebuild, but never hold s_lock while waiting:
+     * packet submission and player callbacks must remain live during the test. */
+    pthread_mutex_lock(&s_recovery_lock);
     pthread_mutex_lock(&s_lock);
     if (!s_adapter.player || !s_adapter.api ||
         !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE) ||
         s_adapter.api->selected_family != WMP_ESPLUS_FAMILY_SET) {
         pthread_mutex_unlock(&s_lock);
+        pthread_mutex_unlock(&s_recovery_lock);
         MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=no_active_SET_player test=%d", test_id);
         return -2;
     }
     enabled = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
+    pthread_mutex_unlock(&s_lock);
     if (!enabled) {
-        pthread_mutex_unlock(&s_lock);
+        pthread_mutex_unlock(&s_recovery_lock);
         MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=capability_unavailable_or_channel_busy test=%d", test_id);
         return -3;
     }
@@ -4199,7 +4204,7 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
     MLT_DIAG("wmp_esplusplayer flush-test END test=%c completed=%u requested=%u result=%s",
              'A' + test_id - 1, completed, cycles,
              completed == cycles ? "success" : "failure");
-    pthread_mutex_unlock(&s_lock);
+    pthread_mutex_unlock(&s_recovery_lock);
     return completed == cycles ? 0 : -4;
 }
 

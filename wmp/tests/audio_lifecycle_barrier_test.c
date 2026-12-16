@@ -271,6 +271,8 @@ void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, i
     g_upmix_notify_success = success;
 }
 
+int esplus_low_latency_mode_active(void) { return 0; }
+
 #include "../engine/mlclient/audio_opus.c"
 
 static AUDIO_RENDERER_CALLBACKS g_audio_test_callbacks;

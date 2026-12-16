@@ -51,7 +51,14 @@ typedef struct {
   volatile uint32_t frame_queue_delay_window_count;
 } esplus_stats_t;
 
-typedef struct { int depth_poll_ms; } esplus_cfg_t;
+enum { ESPLUS_LAT_OFF, ESPLUS_LAT_NUDGE, ESPLUS_LAT_ARRIVAL };
+typedef struct {
+  int latency_mode;
+  int target_depth_ms;
+  int nudge_max_ms_per_s;
+  int depth_poll_ms;
+  int catchup_ms;
+} esplus_cfg_t;
 
 extern esplus_stats_t esplus_stats;   /* counters: update with __atomic_fetch_add(..., __ATOMIC_RELAXED) */
 extern volatile int esplus_performance_stats_enabled;

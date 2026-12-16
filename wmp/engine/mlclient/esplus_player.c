@@ -1260,7 +1260,7 @@ int esplus_create_open(void)
         wmp_esplus_call_result_t low_latency =
             wmp_esplus_adapter_set_low_latency_mode(
                 &s_adapter, s_requested_low_latency_mode, &raw_status);
-        MLT_DIAG("ESPlus low-latency apply phase=post_open_pre_prepare abi=%s mode=0x%x call_status=%d raw=%d player_state=pre-prepare",
+        MLT_DIAG("ESPlus low-latency apply phase=post_open_pre_prepare abi=%s mode=0x%x call_status=%d raw=%d expected_player_state=Idle_or_StreamReady observed_player_state=not_exposed",
                  wmp_esplus_family_name(s_api.selected_family),
                  (unsigned)s_requested_low_latency_mode,
                  (int)low_latency.status, raw_status);

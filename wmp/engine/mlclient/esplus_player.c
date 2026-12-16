@@ -442,15 +442,11 @@ static void load_cfg(void)
     esplus_cfg.depth_poll_ms = mlc_env_int("MLENGINE_DEPTH_POLL_MS", 150);
     esplus_cfg.catchup_ms = mlc_env_int("MLENGINE_CATCHUP_MS", 150);
 
-    if (!s_api.get_playing_time) {
-        esplus_cfg.catchup_ms = 0;
-        if (esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE)
-            esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
-    }
-    MLT("ordinary latency policy mode=%d target_depth_ms=%d nudge_limit_ms_per_s=%d catchup_threshold_ms=%d depth_poll_ms=%d seek_api=%d",
+    MLT("ordinary latency policy mode=%d target_depth_ms=%d nudge_limit_ms_per_s=%d catchup_threshold_ms=%d depth_poll_ms=%d family=%s",
         esplus_cfg.latency_mode, esplus_cfg.target_depth_ms,
         esplus_cfg.nudge_max_ms_per_s, esplus_cfg.catchup_ms,
-        esplus_cfg.depth_poll_ms, s_api.seek != NULL);
+        esplus_cfg.depth_poll_ms,
+        wmp_esplus_family_name(s_api.selected_family));
 }
 
 

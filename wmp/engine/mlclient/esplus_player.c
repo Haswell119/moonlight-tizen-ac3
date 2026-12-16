@@ -1722,8 +1722,15 @@ static void on_seek_done(void *context)
             __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
             s_active_seek_seq = 0;
-            __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
-            MLT("catch-up seek completed seq=%llu", (unsigned long long)seek_seq);
+            if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING) {
+                __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+                MLT("catch-up seek completed seq=%llu", (unsigned long long)seek_seq);
+            } else {
+                MLT_DIAG("late catch-up callback seq=%llu after state=%d; native correlation released",
+                    (unsigned long long)seek_seq,
+                    __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE));
+            }
         }
     } else {
         MLT_DIAG("ignoring seek_done callback with unknown owner=%d seq=%llu",
@@ -1854,6 +1861,14 @@ int esplus_create_open(void)
     s_seek_seq = s_active_seek_seq = 0;
     s_seek_call_in_flight = s_seek_callback_fired = 0;
     __atomic_store_n(&s_catchup_state, CATCHUP_IDLE, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+    s_catchup_started_ms = 0;
+    s_catchup_hits = 0;
+    __atomic_store_n(&s_corr_us, 0, __ATOMIC_RELAXED);
+    s_tick_prev_ms = 0;
+    s_base_n = 0;
+    s_base_min = 0;
+    s_lead0 = 0;
 
     s_pl = wmp_esplus_adapter_create(&s_api);
     if (!s_pl) {

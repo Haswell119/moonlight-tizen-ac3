@@ -26,7 +26,7 @@ if [[ "$WMP_MLT_TRACE" != "true" && "$WMP_MLT_TRACE" != "false" ]]; then
   echo "WMP_MLT_TRACE must be true or false." >&2
   exit 1
 fi
-if [[ "$WMP_MLT_TRACE" == "true" ]]; then
+if [[ "$BUILD_VARIANT" == "debug" || "$WMP_MLT_TRACE" == "true" ]]; then
   OPT="$OPT -DMLT_TRACE"
   echo "native WMP/ESPlusPlayer trace logging: enabled"
 else

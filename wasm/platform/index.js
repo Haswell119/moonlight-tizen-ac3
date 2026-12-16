@@ -8529,8 +8529,11 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
 }
 
 // Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
+var experimentalEsplusFlushTestRunning = false;
+
 function runExperimentalEsplusFlushTest(testId) {
-  if (!DEBUG_MODE || window._activeStreamingEngine !== 'ESPLUSPLAYER') return;
+  if (!DEBUG_MODE || window._activeStreamingEngine !== 'ESPLUSPLAYER' ||
+      experimentalEsplusFlushTestRunning) return;
   var transport = window.ESPlusPlayerTransport;
   if (!transport || typeof transport.runExperimentalFlushTest !== 'function') {
     snackbarLogLong(t('ESPlus flush test %1$s failed (%2$s).', testId, 'test API unavailable'));
@@ -8538,8 +8541,11 @@ function runExperimentalEsplusFlushTest(testId) {
   }
 
   var cycles = testId === 'E' ? 50 : 1;
+  experimentalEsplusFlushTestRunning = true;
   snackbarLog(t('Running ESPlus flush test %1$s...', testId));
-  transport.runExperimentalFlushTest(testId, cycles, 5000).then(function(response) {
+  Promise.resolve().then(function() {
+    return transport.runExperimentalFlushTest(testId, cycles, 5000);
+  }).then(function(response) {
     var payload = response && response.payload;
     if (typeof payload === 'string') {
       try { payload = JSON.parse(payload); } catch (error) { payload = null; }
@@ -8549,8 +8555,10 @@ function runExperimentalEsplusFlushTest(testId) {
       var reason = payload && (payload.error || payload.nativeCode || payload.result);
       throw new Error(reason == null ? 'host rejected the test' : String(reason));
     }
+    experimentalEsplusFlushTestRunning = false;
     snackbarLog(t('ESPlus flush test %1$s completed.', testId));
   }).catch(function(error) {
+    experimentalEsplusFlushTestRunning = false;
     var reason = error && error.message ? error.message : String(error);
     console.error('[ESPlus flush test]', testId, error);
     snackbarLogLong(t('ESPlus flush test %1$s failed (%2$s).', testId, reason));

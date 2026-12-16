@@ -204,24 +204,6 @@ assert.ok(idrSuccessBlock.includes('entry.generation == observed_generation') &&
   idrSuccessBlock.includes('pthread_mutex_lock(&s_video_transport_mutex)') &&
   idrSuccessBlock.includes('esplus_take_need_idr()'),
   'only an IDR SUCCESS from the current, non-transitioning transport generation may clear recovery gates');
-assert.ok(engineApi.includes('return ml_avoc_cloud_game_mode_status();'),
-  'the host-visible Cloud Game Mode status must reflect the deferred session worker result');
-assert.ok(hostProtocol.includes('_engine.GetCloudGameModeStatus()') &&
-  hostProtocol.includes('"GameModeStatus: "') &&
-  hostProtocol.includes('cloudGameModeStatus >= 0') &&
-  hostProtocol.indexOf('"displayVideo"') < hostProtocol.indexOf('"GameModeStatus: "') &&
-  hostProtocol.includes('int nativeVideoReady = _engine.VideoReady();'),
-  'WMP must keep polling after VideoReady and publish confirmed Game Mode status asynchronously without delaying video reveal');
-const videoReadyFunction = engineApi.slice(
-  engineApi.indexOf('int ml_engine_video_ready(void)'),
-  engineApi.indexOf('int ml_engine_get_encryption_status(void)')
-);
-assert.ok(videoReadyFunction.includes('esplus_video_ready()') &&
-  videoReadyFunction.includes('ml_avoc_cloud_game_mode_on_video_ready_tick()') &&
-  videoReadyFunction.includes('g_video_ready_latched') &&
-  !videoReadyFunction.includes('ml_avoc_set_cloud_game_mode_with_retry'),
-  'VideoReady polling must schedule deferred activation without performing AVOC I/O or repeatedly querying ESPlus');
-
 assert.ok(!esplusPlayer.includes('nudge(') &&
   !esplusPlayer.includes('catchup_ms') &&
   !esplusPlayer.includes('STARTUP_SYNC_') &&
@@ -230,18 +212,6 @@ assert.ok(!esplusPlayer.includes('nudge(') &&
   !audioOpus.includes('AudEsplus_BeginCatchupSeek') &&
   !videoEsplus.includes('esplus_frame_pace'),
   'the ESPlus path must no longer contain nudge, catch-up, startup-sync or frame-pacing stages');
-const engineStopFunction = engineApi.slice(
-  engineApi.indexOf('void ml_engine_stop(void)'),
-  engineApi.indexOf('/* Copy for the session lifetime')
-);
-assert.ok(engineApi.indexOf('ml_avoc_cloud_game_mode_session_begin(game_mode)') <
-  engineApi.indexOf('int err = LiStartConnectionEx') &&
-  engineStopFunction.indexOf('LiStopConnection();') <
-    engineStopFunction.indexOf('ml_avoc_cloud_game_mode_session_end()'),
-  'AVOC session state must bracket native connection startup and player teardown');
-assert.ok(!engineApi.includes('g_avoc_cloud_game_mode_request_sent') &&
-  !engineApi.includes('g_avoc_cloud_game_mode_requested'),
-  'the old one-shot AVOC request flags must be removed');
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
@@ -366,7 +336,7 @@ const wmpStartupProperties = [
   'host', 'w', 'h', 'fps', 'bitrate', 'rikey', 'rikeyid', 'appVer',
   'gfeVer', 'rtspUrl', 'codecMode', 'debugMode',
   'audioEnabled', 'audioConfig', 'opticalOutputEnabled',
-  'videoCodec', 'hdr', 'fullRange', 'gameMode', 'disableWarnings',
+  'videoCodec', 'hdr', 'fullRange', 'disableWarnings',
   'performanceStats', 'sessionId'
 ];
 wmpStartupProperties.forEach(function(name) {
@@ -433,18 +403,6 @@ assert.ok(hostProtocol.includes('_statsEnabled = false;') &&
   hostProtocol.includes('_engine.SetPerformanceStatsEnabled(0);') &&
   !hostProtocol.includes('Event(appId, remotePort, "StatMsg: ", null);'),
   'WMP must announce only the saved preference at startup and keep all statistics collection disabled until JavaScript requests it');
-assert.ok(!engineApi.includes('ml_avoc_force_game_mode_off') &&
-  !engineAvoc.includes('avoc_set_game_mode') &&
-  !engineAvoc.includes('avoc_get_game_mode'),
-  'the active native integration must no longer use conventional Game Mode APIs');
-assert.ok(supervisor.includes('AvocSetCloudGameMode(0)'),
-  'the independent supervisor must disable Cloud Game Mode using its one-argument ABI');
-assert.ok(supervisor.includes('ForceCloudGameModeOff("WMP startup watchdog termination")'),
-  'the startup watchdog must disable Cloud Game Mode before force-killing WMP');
-assert.ok(supervisor.includes('ForceCloudGameModeOff("unexpected WMP process termination")'),
-  'unexpected WMP process death must trigger Cloud Game Mode cleanup in the supervisor');
-assert.ok(supervisor.includes('cleanupThread.Join(2500)') && supervisor.includes('cleanup.Join(5000)'),
-  'AVOC cleanup waits must be bounded so a stalled firmware call cannot block the WMP watchdog or supervisor exit');
 assert.ok(/case "get_logs":[\s\S]{0,220}SendNewNativeDiagnosticLogs\(appId, remotePort, id\)/.test(hostProtocol),
   'legacy get_logs must use the same incremental cursor as get_new_logs');
 assert.ok(!hostProtocol.includes('SendDiagnosticLogs('),
@@ -1014,21 +972,20 @@ vm.runInNewContext(source, transportContext);
   assert.ok(!handledEvents.includes('StatMsg: '),
     'enabling statistics must not emit an empty StatMsg before the first real sample');
   handledEvents.length = 0;
-  // GameModeStatus is a one-shot per-session state value, not a
-  // high-frequency performance sample. It is expected to retain normal
-  // transport diagnostics while being forwarded to the overlay.
-  const gameModeStatusEvent = 'GameModeStatus: 1';
+  // Generic native events remain transportable; Cloud Game Mode is no longer
+  // a WMP session event because its former AVOC control path was removed.
+  const diagnosticEvent = 'DiagnosticEvent: test';
   messageListener([
     {key: 'protocol', value: 'moonlight-wmp/1'},
     {key: 'type', value: 'event'},
-    {key: 'event', value: gameModeStatusEvent}
+    {key: 'event', value: diagnosticEvent}
   ]);
-  assert.ok(handledEvents.includes(gameModeStatusEvent),
-    'the one-shot GameModeStatus event must reach the WebApp overlay handler');
+  assert.ok(handledEvents.includes(diagnosticEvent),
+    'generic native events must still reach the WebApp event handler');
   assert.ok(debugEntries.some(function(entry) {
     return entry[1] === 'native event received' &&
-      entry[2] && entry[2].event === gameModeStatusEvent;
-  }), 'the one-shot GameModeStatus event must retain normal transport diagnostics');
+      entry[2] && entry[2].event === diagnosticEvent;
+  }), 'generic native events must retain normal transport diagnostics');
 
   const performanceSamples = [
     'StatMsg: sample',

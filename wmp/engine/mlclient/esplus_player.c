@@ -1976,6 +1976,11 @@ int esplus_experimental_set_low_latency_mode(int mode, int *raw_status)
     return result;
 }
 
+int esplus_opus_fallback_ready(void)
+{
+    return __atomic_load_n(&s_opus_fallback_ready, __ATOMIC_ACQUIRE);
+}
+
 static void *opus_recovery_worker(void *arg)
 {
     (void)arg;

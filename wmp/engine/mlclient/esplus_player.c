@@ -312,11 +312,6 @@ static void load_cfg(void)
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
 uint64_t esplus_mono_ms(void);
 
-int esplus_video_sync_status(void)
-{
-    return esplus_video_ready() ? 1 : 0;
-}
-
 int esplus_video_ready(void)
 {
 #ifdef WMP_ESPLUS_PACING_HARNESS

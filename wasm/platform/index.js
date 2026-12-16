@@ -8529,6 +8529,34 @@ function handleSurroundUpmixFailure(reason, stage, avError) {
 }
 
 // Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
+function runExperimentalEsplusFlushTest(testId) {
+  if (!DEBUG_MODE || window._activeStreamingEngine !== 'ESPLUSPLAYER') return;
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.runExperimentalFlushTest !== 'function') {
+    snackbarLogLong(t('ESPlus flush test %1$s failed (%2$s).', testId, 'test API unavailable'));
+    return;
+  }
+
+  var cycles = testId === 'E' ? 50 : 1;
+  snackbarLog(t('Running ESPlus flush test %1$s...', testId));
+  transport.runExperimentalFlushTest(testId, cycles, 5000).then(function(response) {
+    var payload = response && response.payload;
+    if (typeof payload === 'string') {
+      try { payload = JSON.parse(payload); } catch (error) { payload = null; }
+    }
+    if (!response || response.status !== 'ok' || !payload ||
+        payload.result !== 'success') {
+      var reason = payload && (payload.error || payload.nativeCode || payload.result);
+      throw new Error(reason == null ? 'host rejected the test' : String(reason));
+    }
+    snackbarLog(t('ESPlus flush test %1$s completed.', testId));
+  }).catch(function(error) {
+    var reason = error && error.message ? error.message : String(error);
+    console.error('[ESPlus flush test]', testId, error);
+    snackbarLogLong(t('ESPlus flush test %1$s failed (%2$s).', testId, reason));
+  });
+}
+
 function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
   if (surroundUpmixFailed) surroundStatus |= 16;
   var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
@@ -8536,6 +8564,28 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
     requestedAudioConfig === '71Surround';
   var showSurroundUpmix = isWmpEngine && requestedMultichannelAudio &&
     !!(surroundStatus & 1);
+  var flushTestOptions = DEBUG_MODE && isWmpEngine ? [
+    { group: 'diagnostics', icon: 'science', option: {
+      id: 'streamMenuFlushTestA', text: t('A — Video only'),
+      action: function() { runExperimentalEsplusFlushTest('A'); }
+    }},
+    { group: 'diagnostics', icon: 'science', option: {
+      id: 'streamMenuFlushTestB', text: t('B — Audio only'),
+      action: function() { runExperimentalEsplusFlushTest('B'); }
+    }},
+    { group: 'diagnostics', icon: 'science', option: {
+      id: 'streamMenuFlushTestC', text: t('C — Sequential video + audio'),
+      action: function() { runExperimentalEsplusFlushTest('C'); }
+    }},
+    { group: 'diagnostics', icon: 'science', option: {
+      id: 'streamMenuFlushTestD', text: t('D — Parallel video + audio'),
+      action: function() { runExperimentalEsplusFlushTest('D'); }
+    }},
+    { group: 'diagnostics', icon: 'science', option: {
+      id: 'streamMenuFlushTestE', text: t('E — 50 sequential cycles'),
+      action: function() { runExperimentalEsplusFlushTest('E'); }
+    }}
+  ] : [];
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8557,6 +8607,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         }
       }
     },
+    ].concat(flushTestOptions, [
     showSurroundUpmix ? {
       group: 'upmix',
       icon: 'spatial_tracking',
@@ -8591,7 +8642,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         }
       }
     },
-  ].filter(function(option) { return option !== null; });
+  ]).filter(function(option) { return option !== null; });
 }
 
 function getSurroundUpmixStatus() {
@@ -8731,10 +8782,10 @@ function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
       group = $('<div>', {
         class: 'stream-menu-group stream-menu-group--' + groupedOption.group
       }).appendTo(streamMenuDialogContent);
-      if (groupedOption.group === 'keys') {
+      if (groupedOption.group === 'keys' || groupedOption.group === 'diagnostics') {
         $('<div>', {
           class: 'stream-menu-group__title',
-          text: t('Send keystrokes')
+          text: t(groupedOption.group === 'keys' ? 'Send keystrokes' : 'ESPlus flush callback tests')
         }).appendTo(group);
       }
       streamMenuGroups[groupedOption.group] = group;

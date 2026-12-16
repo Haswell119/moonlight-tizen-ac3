@@ -115,6 +115,7 @@ for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_set_surround_upmix_callback \
          ml_engine_gamepad_arrival ml_engine_gamepad_state \
          wmp_esplus_probe wmp_esplus_probe_result_name wmp_esplus_family_name wmp_esplus_close \
+         ml_engine_experimental_run_flush_test \
          esplus_experimental_flush_set_enabled esplus_experimental_flush_and_wait \
          esplus_experimental_set_low_latency_mode; do
   "$NM" -D --defined-only "$OUT/libmlengine.so" | awk -v symbol="$s" '$NF == symbol { found=1 } END { exit !found }' || miss="$miss $s"

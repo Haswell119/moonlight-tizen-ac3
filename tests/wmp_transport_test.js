@@ -102,6 +102,14 @@ assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
   engineApi.includes('(long long)combined_decoded - (long long)combined_rendered'),
   'persistent pipeline telemetry must expose the signed decoded/rendered interval delta');
 
+assert.ok(messagesJs.includes("framePacing: args[12] === true || args[12] === 1 || args[12] === 'true'") &&
+  hostProtocol.includes('TryBool(framePacing, out value.FramePacing)') &&
+  hostProtocol.includes('nativeConfig.FramePacingEnabled = request.FramePacing') &&
+  engineApiCs.includes('public int FramePacingEnabled;') &&
+  engineApiHeader.includes('int32_t frame_pacing_enabled;') &&
+  engineApi.includes('VidEsplus_SetFramePacingEnabled(frame_pacing_enabled)'),
+  'the existing frame-pacing preference must cross the web, managed host and versioned native session ABI exactly once');
+
 assert.ok(videoEsplus.includes('video transport stop phase=begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_complete') &&
@@ -188,8 +196,12 @@ assert.ok(
   transportRetrySleep > transportRetryGuard &&
   transportTransitionOutcome > transportRetrySleep &&
   !transportConsumer.includes('esplus_video_pts_correction_snapshot(') &&
-  !transportConsumer.includes('esplus_frame_pace('),
-  'live video submit must be guarded by transport-state checks, retry BACKPRESSURE only while the transport remains active, and avoid PTS correction/frame pacing');
+  transportConsumer.includes('video_transport_wait_for_presentation_locked(&entry)') &&
+  transportConsumer.indexOf('video_transport_wait_for_presentation_locked(&entry)') <
+    transportConsumer.indexOf('s_video_transport_submit_inflight = 1;') &&
+  videoEsplus.includes('wmp_frame_pacer_plan') &&
+  videoEsplus.includes('entry.packet.pts_ns'),
+  'live video must pace the unchanged source PTS before reserving native submit, independently of NUDGE');
 const transportCleanupStart = transportConsumer.indexOf(
   'video_transport_release_slot();',
   transportTransitionOutcome
@@ -232,8 +244,9 @@ assert.ok(esplusPlayer.includes('esplus_startup_sync_tick') &&
   audioOpus.includes('if (esplus_low_latency_mode_active())') &&
   videoEsplus.includes('if (esplus_low_latency_mode_active())') &&
   videoEsplus.includes('esplus_startup_idr_accepted(entry.generation') &&
+  videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
   !videoEsplus.includes('esplus_frame_pace'),
-  'ordinary-preroll sessions must retain startup sync, NUDGE and catch-up while DisablePreroll remains isolated');
+  'ordinary-preroll sync corrections remain isolated from the independent video transport pacer');
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
@@ -314,10 +327,11 @@ assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
   'WMP capture-timing capability must be reported independently of overlay collection');
 
 assert.ok(videoEsplus.includes('esplus_submit_video(&entry.packet, &submit_diagnostic)') &&
-  !videoEsplus.includes('esplus_frame_pace(') &&
+  videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
+  videoEsplus.includes('wmp_frame_pacer_plan') &&
   !videoEsplus.includes('pacing_correction_us') &&
   videoEsplus.includes('frame_queue_delay_window_total_us'),
-  'WMP video packets must be submitted without frame pacing or PTS correction while retaining queue-residence telemetry');
+  'WMP video packets must use independent PTS pacing without PTS correction while retaining queue-residence telemetry');
 
 assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
   engineApiHeader.includes('uint32_t frame_queue_delay_sample_count;') &&

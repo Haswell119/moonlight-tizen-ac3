@@ -21,6 +21,7 @@
 #include "mldiag.h"
 #include "mltrace.h"
 #include "video_pts.h"
+#include "frame_pacer_runtime.h"
 
 
 #define VLOG(...) do { fprintf(stderr, "[video] " __VA_ARGS__); MLT("video: " __VA_ARGS__); } while (0)
@@ -114,6 +115,8 @@ static video_preroll_state_e s_video_preroll_state = VIDEO_PREROLL_COLLECTING;
 static video_preroll_state_e s_video_seek_previous_preroll_state = VIDEO_PREROLL_COLLECTING;
 #define VIDEO_PREROLL_MIN_ACCESS_UNITS 3u
 static volatile int s_video_transport_fatal;
+static volatile int s_video_frame_pacing_enabled;
+static wmp_frame_pacer_state_t s_video_frame_pacer_state;
 
 static int ensure_payload_capacity(video_payload_buffer_t *buffer, size_t need)
 {
@@ -208,6 +211,113 @@ static int video_transport_pop(video_transport_entry_t *entry)
     return 1;
 }
 
+static int video_transport_wait_for_presentation_locked(
+    const video_transport_entry_t *entry)
+{
+    wmp_frame_pacer_plan_t plan;
+    int plan_result;
+    uint64_t now_ns;
+
+    if (!entry || !__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE))
+        return 1;
+
+    now_ns = video_monotonic_ns();
+    if (!now_ns) {
+        __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
+        memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+        MLT("frame pacing disabled: CLOCK_MONOTONIC read failed; submitting without pacing");
+        return 1;
+    }
+
+    plan_result = wmp_frame_pacer_plan(&s_video_frame_pacer_state, 1,
+        entry->packet.pts_ns, now_ns, &plan);
+    if (plan_result < 0) {
+        __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
+        memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+        MLT("frame pacing disabled: invalid deadline; submitting without pacing");
+        return 1;
+    }
+
+    while (plan_result > 0) {
+        struct timespec deadline;
+        uint64_t wait_ns;
+        int wait_rc;
+
+        if (s_video_transport_stopping || s_video_transport_paused ||
+            s_video_transport_transitioning ||
+            entry->generation != s_video_transport_generation)
+            return 0;
+
+        now_ns = video_monotonic_ns();
+        if (!now_ns) {
+            __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
+            memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+            MLT("frame pacing disabled: monotonic clock failed during wait");
+            return 1;
+        }
+        wait_ns = wmp_frame_pacer_bounded_wait_ns(plan.deadline_ns, now_ns);
+        if (!wait_ns) {
+            s_video_frame_pacer_state = plan.next;
+            return 1;
+        }
+
+        /* s_video_transport_cond uses CLOCK_REALTIME. Convert only this
+         * bounded wait interval; the presentation deadline remains monotonic. */
+        if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) {
+            __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
+            memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+            MLT("frame pacing disabled: CLOCK_REALTIME read failed; submitting without pacing");
+            return 1;
+        }
+        deadline.tv_sec += (time_t)(wait_ns / 1000000000ull);
+        deadline.tv_nsec += (long)(wait_ns % 1000000000ull);
+        if (deadline.tv_nsec >= 1000000000L) {
+            ++deadline.tv_sec;
+            deadline.tv_nsec -= 1000000000L;
+        }
+
+        wait_rc = pthread_cond_timedwait(&s_video_transport_cond,
+            &s_video_transport_mutex, &deadline);
+        if (wait_rc != 0 && wait_rc != ETIMEDOUT) {
+            __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
+            memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+            MLT("frame pacing disabled: timed wait failed rc=%d; submitting without pacing",
+                wait_rc);
+            return 1;
+        }
+
+        if (s_video_transport_stopping || s_video_transport_paused ||
+            s_video_transport_transitioning ||
+            entry->generation != s_video_transport_generation)
+            return 0;
+
+        now_ns = video_monotonic_ns();
+        if (!now_ns) {
+            __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
+            memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+            MLT("frame pacing disabled: monotonic clock failed after wait");
+            return 1;
+        }
+        if (now_ns >= plan.deadline_ns) {
+            s_video_frame_pacer_state = plan.next;
+            return 1;
+        }
+    }
+
+    s_video_frame_pacer_state = plan.next;
+    return 1;
+}
+
+void VidEsplus_SetFramePacingEnabled(int enabled)
+{
+    pthread_mutex_lock(&s_video_transport_mutex);
+    __atomic_store_n(&s_video_frame_pacing_enabled, enabled != 0, __ATOMIC_RELEASE);
+    memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
+    pthread_cond_broadcast(&s_video_transport_cond);
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    MLT("video frame pacing %s", enabled ? "enabled" : "disabled");
+}
+
 static int video_transport_should_abort_submit(int *transition_aborted)
 {
     int abort_submit;
@@ -284,8 +394,12 @@ static void *video_transport_consumer(void *unused)
             __atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE)) {
             while (s_video_transport_producers != 0 && !s_video_transport_stopping)
                 pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
-            while (video_transport_pop(&entry))
-                video_transport_return_buffer_locked(entry.buffer_index);
+            /* A pause only cancels the wait; it does not consume queued entries.
+             * Fatal teardown still drains them so the pool can be reclaimed. */
+            if (__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE)) {
+                while (video_transport_pop(&entry))
+                    video_transport_return_buffer_locked(entry.buffer_index);
+            }
             s_video_transport_pause_ack = 1;
             pthread_cond_broadcast(&s_video_transport_cond);
             while ((s_video_transport_paused ||
@@ -323,7 +437,23 @@ static void *video_transport_consumer(void *unused)
                     1u, __ATOMIC_RELAXED);
             }
         }
-        /* The live path submits immediately. No PTS correction or frame pacing. */
+        /*
+         * Pace this exact queue head while retaining its ring slot and payload
+         * ownership. The transport mutex is released by cond_timedwait, allowing
+         * pause/seek/stop to cancel the wait and acquire the barrier.
+         */
+        if (!video_transport_wait_for_presentation_locked(&entry)) {
+            pthread_mutex_unlock(&s_video_transport_mutex);
+            continue;
+        }
+        /* The final generation/state check and submit reservation are atomic
+         * with respect to BeginSeek, pause, rebuild and stop. */
+        if (s_video_transport_stopping || s_video_transport_paused ||
+            s_video_transport_transitioning ||
+            entry.generation != s_video_transport_generation) {
+            pthread_mutex_unlock(&s_video_transport_mutex);
+            continue;
+        }
         s_video_transport_submit_inflight = 1;
         effective_pts_ns = entry.packet.pts_ns;
         pthread_mutex_unlock(&s_video_transport_mutex);
@@ -506,6 +636,7 @@ static int video_transport_start(void)
         s_video_free_stack[s_video_free_count++] = i;
     }
     s_video_transport_stopping = 0;
+    memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
     s_video_transport_transitioning = 0;
     s_video_transport_submit_inflight = 0;
     ++s_video_transport_generation;
@@ -748,9 +879,9 @@ static void video_transport_pause(void)
         return;
     }
     s_video_transport_transitioning = 1;
-    ++s_video_transport_generation;
     s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
     s_video_transport_paused = 1;
+    memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
     pthread_cond_broadcast(&s_video_transport_cond);
     pthread_mutex_unlock(&s_video_transport_mutex);
 
@@ -777,6 +908,7 @@ static void video_transport_resume(void)
         s_video_preroll_notified = 0;
         s_video_preroll_state = esplus_video_feed_enabled()
             ? VIDEO_PREROLL_FEED_ENABLED : VIDEO_PREROLL_COLLECTING;
+        memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
         s_video_transport_paused = 0;
         s_video_transport_transitioning = 0;
         s_video_transport_pause_ack = 0;
@@ -896,6 +1028,7 @@ void VidEsplus_EndSeek(int accepted)
             while (video_transport_pop(&entry))
                 video_transport_return_buffer_locked(entry.buffer_index);
             ++s_video_transport_generation;
+            memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
             s_video_preroll_generation = s_video_transport_generation;
             s_video_preroll_count = 0;
             s_video_preroll_has_idr = 0;

@@ -113,20 +113,6 @@ assert.ok(engineApi.includes('ESPlus pipeline: game_mode=%d depth_ms=%d avg_deco
 assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
   engineApi.includes('(long long)combined_decoded - (long long)combined_rendered'),
   'persistent pipeline telemetry must expose the signed decoded/rendered interval delta');
-assert.ok(esplusPlayer.includes('nudge sample active=1 video_depth_ms=%d audio_depth_ms=%d audio_depth_aligned_ms=%d') &&
-  esplusPlayer.includes('esplus_stats.audio_depth_ms') &&
-  esplusPlayer.includes('esplus_stats.audio_depth_aligned_ms'),
-  'periodic NUDGE diagnostics must log raw and NUDGE-aligned audio queue depths alongside video depth');
-assert.ok(esplusPlayer.includes('sat_consecutive_samples=%u') &&
-  esplusPlayer.includes('sat_duration_ms=%llu') &&
-  esplusPlayer.includes('sat_total_ms=%llu') &&
-  esplusPlayer.includes('s_nudge_sat_max_consecutive_samples') &&
-  esplusPlayer.includes('Count every sampler observation'),
-  'NUDGE telemetry must count every sampler observation and report consecutive samples, duration, cumulative time, and maximum run');
-assert.ok(esplusPlayer.includes('ESPlus close phase=adapter_stop_return status=%d raw=%d') &&
-  esplusPlayer.includes('ESPlus close phase=adapter_close_return status=%d raw=%d') &&
-  esplusPlayer.includes('nudge_sat_total_ms=%llu'),
-  'ESPlus close diagnostics must persist stop/close results and final NUDGE saturation totals');
 assert.ok(videoEsplus.includes('video transport stop phase=begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_complete') &&
@@ -252,98 +238,14 @@ assert.ok(videoReadyFunction.includes('esplus_video_ready()') &&
   !videoReadyFunction.includes('ml_avoc_set_cloud_game_mode_with_retry'),
   'VideoReady polling must schedule deferred activation without performing AVOC I/O or repeatedly querying ESPlus');
 
-const startupReadyFunction = esplusPlayer.slice(
-  esplusPlayer.indexOf('int esplus_video_ready(void)'),
-  esplusPlayer.indexOf('int esplus_session_active(void)')
-);
-const startupTick = esplusPlayer.slice(
-  esplusPlayer.indexOf('void esplus_sample_tick(uint64_t now_ms)'),
-  esplusPlayer.indexOf('static void on_seek_done(void *context)')
-);
-const startupSeekBlock = startupTick.slice(
-  startupTick.indexOf('if (do_startup_seek)'),
-  startupTick.indexOf('/* Consume diagnostic milestones')
-);
-const framePacingEnabled = esplusPlayer.slice(
-  esplusPlayer.indexOf('int esplus_frame_pacing_enabled(void)'),
-  esplusPlayer.indexOf('void esplus_frame_pacing_invalidate(void)')
-);
-const nudgePtsSnapshotStart = esplusPlayer.indexOf(
-  'void esplus_video_pts_correction_snapshot(int64_t *correction_us)'
-);
-const nudgePtsSnapshotEnd = esplusPlayer.indexOf(
-  '\nuint64_t esplus_video_pts_apply_correction',
-  nudgePtsSnapshotStart
-);
-const nudgePtsSnapshot = esplusPlayer.slice(
-  nudgePtsSnapshotStart,
-  nudgePtsSnapshotEnd
-);
-assert.ok(startupReadyFunction.includes('s_startup_seek_done') &&
-  startupReadyFunction.includes('s_startup_idr_ready') &&
-  startupReadyFunction.includes('s_native_seek_in_flight') &&
-  startupReadyFunction.includes('playing_ms > s_startup_clock_sample_ms') &&
-  startupReadyFunction.includes('AudEsplus_EndCatchupSeek(1)'),
-  'startup readiness must wait for seek completion, target-generation IDR and native clock advancement before reopening audio');
-assert.ok(startupSeekBlock.includes('AudEsplus_BeginCatchupSeek()') &&
-  startupSeekBlock.includes('startup_arm_seek_generation(prev_gen)') &&
-  !startupSeekBlock.includes('CATCHUP_') &&
-  !startupSeekBlock.includes('diag_arm_seek_generation'),
-  'the preliminary seek must use the native seek primitive without consuming or changing ordinary catch-up state');
-const nudgeConfigStart = esplusPlayer.indexOf('static void load_cfg(void)');
-const nudgeConfigEnd = esplusPlayer.indexOf('\nint esplus_lat_mode(void)', nudgeConfigStart);
-const nudgeConfig = esplusPlayer.slice(nudgeConfigStart, nudgeConfigEnd);
-const startupActivationStart = esplusPlayer.indexOf('if (started.status == WMP_ESPLUS_CALL_SUCCESS)');
-const startupActivationEnd = esplusPlayer.indexOf('\n            } else {\n                s_start_failed = 1;', startupActivationStart);
-const startupActivation = esplusPlayer.slice(startupActivationStart, startupActivationEnd);
-assert.ok(nudgeConfig.includes('esplus_cfg.latency_mode == ESPLUS_LAT_OFF') &&
-  nudgeConfig.includes('esplus_cfg.catchup_ms = 0;') &&
-  startupActivation.includes('esplus_cfg.latency_mode == ESPLUS_LAT_OFF') &&
-  startupActivation.includes('STARTUP_SYNCED') &&
-  startupActivation.includes('STARTUP_SYNC_IN_PROGRESS'),
-  'disabling NUDGE must disable catch-up and bypass the initial seek/synchronization phase while preserving normal startup readiness');
-
-assert.ok(startupTick.includes('s_session_active') &&
-  startupTick.includes('nudge(lead, now_ms)') &&
-  startupTick.includes('esplus_cfg.catchup_ms > 0') &&
-  nudgePtsSnapshotStart >= 0 &&
-  nudgePtsSnapshotEnd > nudgePtsSnapshotStart &&
-  nudgePtsSnapshot.includes('*correction_us = 0;') &&
-  nudgePtsSnapshot.includes('__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1') &&
-  nudgePtsSnapshot.includes('esplus_lat_mode() == ESPLUS_LAT_NUDGE') &&
-  nudgePtsSnapshot.includes('*correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);'),
-  'NUDGE calculation and catch-up must wait for session activation, and the PTS correction snapshot must return zero unless the active session uses NUDGE');
-const audioSyncActivation = audioOpus.slice(
-  audioOpus.indexOf('void AudEsplus_ActivateSessionAudioSync(void)'),
-  audioOpus.indexOf('static void audio_sync_diagnostic_begin(void)')
-);
-assert.ok(framePacingEnabled.includes('s_session_active') &&
-  audioOpus.includes('if (esplus_session_active() &&') &&
-  audioSyncActivation.includes('s_audio_pending_head') &&
-  audioSyncActivation.includes('entry->packet.duration_ns') &&
-  audioSyncActivation.includes('s_audio_sync_diag.estimated_end_ns'),
-  'frame pacing and audio-sync policy must remain inactive during startup and rebase from any local audio FIFO backlog at activation');
-assert.ok(!esplusPlayer.includes('STARTUP_FALLBACK_RELEASED') &&
-  !esplusPlayer.includes('STARTUP_SYNC_FALLBACK_MS'),
-  'startup must never release the transition through the old elapsed-time fallback');
-assert.ok(engineApi.includes('int ml_engine_transition_hidden(void)') &&
-  engineApiHeader.includes('int ml_engine_transition_hidden(void);') &&
-  buildEngineScript.includes('ml_engine_transition_hidden') &&
-  engineApiCs.includes('TransitionHidden = Bind<TransitionHiddenFn>(resolve, "ml_engine_transition_hidden")'),
-  'the native transition-hidden activation API must be declared, exported and bound by the managed host');
-assert.ok(hostProtocol.includes('case "transition_hidden":') &&
-  hostProtocol.includes('_activeSessionId != sessionId') &&
-  hostProtocol.includes('engine.TransitionHidden()') &&
-  hostProtocol.includes('StartupSyncDegradedMsg:'),
-  'the host must validate the acknowledgement against the active session and publish degraded startup status');
-assert.ok(messagesJs.includes('window._wmpActiveSessionId = Number(sessionId) || 0') &&
-  messagesJs.includes('StartupSyncDegradedMsg:') &&
-  settingsJs.indexOf('hideStreamTransitionBackground(function()') <
-    settingsJs.indexOf("request('transition_hidden'") &&
-  settingsJs.includes("Number(window._wmpActiveSessionId) !== wmpSessionId") &&
-  wmpTransport.includes("command === 'transition_hidden' ? 5000") &&
-  wmpTransport.includes("command === 'cancel_request' || command === 'transition_hidden'"),
-  'the WebApp must acknowledge the real transition-hide callback with the matching session ID and a bounded request timeout');
+assert.ok(!esplusPlayer.includes('nudge(') &&
+  !esplusPlayer.includes('catchup_ms') &&
+  !esplusPlayer.includes('STARTUP_SYNC_') &&
+  !esplusPlayer.includes('startup_arm_seek_generation') &&
+  !audioOpus.includes('audio_sync_update_locked') &&
+  !audioOpus.includes('AudEsplus_BeginCatchupSeek') &&
+  !videoEsplus.includes('esplus_frame_pace'),
+  'the ESPlus path must no longer contain nudge, catch-up, startup-sync or frame-pacing stages');
 const engineStopFunction = engineApi.slice(
   engineApi.indexOf('void ml_engine_stop(void)'),
   engineApi.indexOf('/* Copy for the session lifetime')
@@ -435,14 +337,11 @@ assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
   captureTimingApi.includes('out->supported = 1'),
   'WMP capture-timing capability must be reported independently of overlay collection');
 
-const queueDelayMeasurementStart = videoEsplus.indexOf('Measure residence at dequeue');
-const queueDelayMeasurementEnd = videoEsplus.indexOf('Snapshot the pacer cancellation epoch', queueDelayMeasurementStart);
-const queueDelayMeasurement = videoEsplus.slice(queueDelayMeasurementStart, queueDelayMeasurementEnd);
-assert.ok(queueDelayMeasurement.includes('entry.collect_stats') &&
-  queueDelayMeasurement.includes('video_pacing_now_ns()') &&
-  queueDelayMeasurement.includes('frame_queue_delay_window_total_us') &&
-  videoEsplus.includes('entry.enqueue_mono_ns = video_pacing_now_ns()'),
-  'WMP must measure transport-queue residence at dequeue, before frame pacing');
+assert.ok(videoEsplus.includes('esplus_submit_video(&entry.packet, &submit_diagnostic)') &&
+  !videoEsplus.includes('esplus_frame_pace(') &&
+  !videoEsplus.includes('pacing_correction_us') &&
+  videoEsplus.includes('frame_queue_delay_window_total_us'),
+  'WMP video packets must be submitted without frame pacing or PTS correction while retaining queue-residence telemetry');
 
 assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
   engineApiHeader.includes('uint32_t frame_queue_delay_sample_count;') &&
@@ -481,8 +380,8 @@ assert.ok(engineApiCs.includes('internal delegate int LastErrorFn([Out] byte[] b
 // couple this test to the positional layout of Moonlight's startRequest array.
 const wmpStartupProperties = [
   'host', 'w', 'h', 'fps', 'bitrate', 'rikey', 'rikeyid', 'appVer',
-  'gfeVer', 'rtspUrl', 'codecMode', 'framePacing', 'debugMode',
-  'audioEnabled', 'audioConfig', 'opticalOutputEnabled', 'audioSyncEnabled',
+  'gfeVer', 'rtspUrl', 'codecMode', 'debugMode',
+  'audioEnabled', 'audioConfig', 'opticalOutputEnabled',
   'videoCodec', 'hdr', 'fullRange', 'gameMode', 'disableWarnings',
   'performanceStats', 'sessionId'
 ];
@@ -506,51 +405,15 @@ assert.ok(wmpTransport.includes('requestParameters[key] = parameters[key]') &&
   wmpTransport.includes("return request('start_session', requestParameters)") &&
   wmpTransport.includes("if (key !== 'mouseEmulationStick')"),
   'the WMP transport must forward named startup properties while keeping mouseEmulationStick WebApp-local');
-assert.ok(hostProtocol.includes('internal int AudioSyncEnabled;') &&
-  hostProtocol.includes('internal int NudgeEnabled;') &&
-  hostProtocol.includes('TryBool(Arg(bundle, "nudgeEnabled"), out value.NudgeEnabled)') &&
-  hostProtocol.includes('nativeConfig.NudgeEnabled = request.NudgeEnabled;') &&
-  engineApiCs.includes('public int NudgeEnabled;') &&
-  engineApiHeader.includes('int32_t nudge_enabled;') &&
-  engineApi.includes('setenv("MLENGINE_LATENCY_MODE",') &&
-  engineApi.includes('nudge_enabled ? "nudge" : "off"') &&
-  hostProtocol.includes('Arg(bundle, "audioSyncEnabled")') &&
-  hostProtocol.includes('TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled)') &&
-  hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
-  hostProtocol.includes('_engine.StartConfiguredSession(ref nativeConfig)') &&
-  engineApi.includes('ml_engine_start_session_config(const ml_engine_session_config *config)') &&
-  engineApi.includes('config->debug_mode && config->audio_enabled && config->audio_sync_enabled') &&
-  engineApi.includes('setenv("MLENGINE_AUDIO_SYNC",') &&
-  engineApi.includes('config->audio_enabled && config->audio_sync_enabled ? "1" : "0"') &&
-  engineApi.includes('setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS"') &&
-  hostProtocol.includes('audio sync policy: ') &&
-  hostProtocol.includes('audio sync diagnostics: ') &&
-  !hostProtocol.includes('enabled (observe-only)'),
-  'WMP must parse the named audio-sync preference and apply native policy with diagnostics separately gated');
-
-assert.ok(settingsJs.includes("storeData('nudgeEnabled', enabled, null)") &&
-  settingsJs.includes('nudgeEnabled: boolValue(values.nudgeEnabled, true) ? 1 : 0') &&
-  messagesJs.includes('nudgeEnabled: args[37] == null ? true') &&
-  settingsJs.includes("$('#audioSyncOption').show();") &&
-  settingsJs.includes("$('#audioSyncNativeNote').show();") &&
-  settingsJs.includes("backend === 'EMSS' || backend === 'ESPLUSPLAYER'"),
-  'audio sync must remain visible and enabled for native WMP while staying hidden for Web Audio');
-
-const audioSyncSubmitStart = audioOpus.indexOf('static void audio_submit_or_queue(');
-const audioSyncSubmitEnd = audioOpus.indexOf('static uint64_t opus_monotonic_ns(', audioSyncSubmitStart);
-const audioSyncSubmit = audioOpus.slice(audioSyncSubmitStart, audioSyncSubmitEnd);
-assert.ok(audioOpus.includes('AUDIO_SYNC_MARGIN_NS 100000000ull') &&
-  audioOpus.includes('hypothetical_drops=%llu') &&
-  audioOpus.includes('policy_enabled=%d') &&
-  audioOpus.includes('getenv("MLENGINE_AUDIO_SYNC")') &&
-  audioOpus.includes('getenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS")') &&
-  audioOpus.includes('s_audio_sync_diag.policy_enabled') &&
-  audioOpus.includes('s_audio_sync_diag.diagnostics_enabled') &&
-  audioSyncSubmit.includes('audio_sync_update_locked(packet->duration_ns') &&
-  audioSyncSubmit.includes('if (sync_admit)') &&
-  audioSyncSubmit.includes('esplus_submit(&candidate)') &&
-  !audioSyncSubmit.includes('if (sync_report) return'),
-  'WMP must enforce the 100 ms virtual-input model, keep policy and diagnostics independently configurable, and preserve FIFO draining before optional admission of the new packet');
+assert.ok(!hostProtocol.includes('AudioSyncEnabled') &&
+  !hostProtocol.includes('NudgeEnabled') &&
+  !engineApiCs.includes('NudgeEnabled') &&
+  !engineApiHeader.includes('nudge_enabled') &&
+  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", "off", 1)') &&
+  engineApi.includes('setenv("MLENGINE_AUDIO_SYNC", "0", 1)') &&
+  !engineApi.includes('ml_engine_set_frame_pacing_enabled') &&
+  !audioOpus.includes('audio_sync_update_locked'),
+  'the WMP session ABI and native engine must not expose legacy latency-correction controls');
 assert.ok(hostProtocol.includes('_statsEnabled = false;') &&
   hostProtocol.includes('request.PerformanceStats != 0 ? "1" : "0"') &&
   hostProtocol.includes('_engine.SetPerformanceStatsEnabled(0);') &&
@@ -892,9 +755,6 @@ vm.runInNewContext(source, transportContext);
     gfeVer: '3.0',
     rtspUrl: 'rtsp://host/session',
     codecMode: 1,
-    framePacing: true,
-    audioSyncEnabled: true,
-    nudgeEnabled: false,
     audioEnabled: false,
     disableWarnings: true,
     mouseEmulation: true,
@@ -916,13 +776,7 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(startMessage.arg_host, '192.168.0.10');
   assert.strictEqual(startMessage.arg_rikey, '00112233445566778899aabbccddeeff');
   assert.strictEqual(startMessage.arg_videoCodec, 'H264');
-  assert.strictEqual(startMessage.arg_framePacing, 'true',
-    'the saved frame-pacing preference must reach the native WMP service');
   assert.strictEqual(startMessage.arg_audioEnabled, 'false');
-  assert.strictEqual(startMessage.arg_audioSyncEnabled, 'true',
-    'the saved audio-sync preference must reach the native WMP service by name');
-  assert.strictEqual(startMessage.arg_nudgeEnabled, 'false',
-    'the saved NUDGE preference must reach the native WMP service by name');
   assert.strictEqual(startMessage.arg_disableWarnings, 'true',
     'the native service must receive the saved connection-warning preference');
   assert.strictEqual(startMessage.arg_debugMode, 'true',
@@ -1388,8 +1242,6 @@ vm.runInNewContext(source, transportContext);
     'WMP failure cleanup must identify the engine from the current startup snapshot');
   assert.ok(!messagesSource.includes("getElementById('selectStreamingEngine')"),
     'WMP startup must not depend on reading the streaming-engine HTML control');
-  assert.ok(/\bframePacing\s*:/.test(messagesSource),
-    'the native WMP request must provide frame pacing by its contract property name');
 
 
   const htmlSource = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
@@ -1489,11 +1341,11 @@ vm.runInNewContext(source, transportContext);
     'the direct-launch engine selection must pass through the same audio shutdown barrier before WMP starts');
 
   assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
-    hostProtocol.includes('StartupSyncRecoveredMsg:') &&
-    hostProtocol.includes('StartupSyncDegradedMsg:') &&
-    hostProtocol.includes('case "transition_hidden":') &&
-    hostProtocol.includes('_activeSessionId != sessionId'),
-    'session termination, degraded/recovered synchronization notifications and transition acknowledgements must remain session-correlated');
+    !hostProtocol.includes('StartupSyncRecoveredMsg:') &&
+    !hostProtocol.includes('StartupSyncDegradedMsg:') &&
+    !hostProtocol.includes('case "transition_hidden":') &&
+    !hostProtocol.includes('VideoSyncStatus'),
+    'session termination remains correlated without the removed startup synchronization protocol');
 
   const nativeHttpStart = utilsJs.indexOf('_openUrlWithTimeout: function(');
   const nativeHttpEnd = utilsJs.indexOf('// Refreshes the server info', nativeHttpStart);

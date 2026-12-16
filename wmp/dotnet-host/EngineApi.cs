@@ -50,21 +50,6 @@ namespace MoonlightWmpHost
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        internal struct NudgeDiagnostic
-        {
-            public int StructSize;
-            public int State;
-            public int Severity;
-            public int Candidate;
-            public int ErrorMs;
-            public int CorrectionMs;
-            public uint WindowSecs;
-            public uint DroppedRecords;
-            public uint Epoch;
-            public uint CatchupCompleted;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
         internal struct StreamInfo
         {
             public int StructSize;
@@ -180,9 +165,6 @@ namespace MoonlightWmpHost
         internal delegate int TransitionHiddenFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int VideoSyncStatusFn();
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int VideoStartCompletedFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -241,9 +223,6 @@ namespace MoonlightWmpHost
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int GetStatsFn(ref Stats stats);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        internal delegate int GetNudgeDiagnosticFn(ref NudgeDiagnostic diagnostic);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int ExperimentalFlushTestFn(int testId, uint cycles, uint timeoutMs);
@@ -327,7 +306,6 @@ namespace MoonlightWmpHost
         internal readonly RunningFn Running;
         internal readonly VideoReadyFn VideoReady;
         internal readonly TransitionHiddenFn TransitionHidden;
-        internal readonly VideoSyncStatusFn VideoSyncStatus;
         internal readonly VideoStartCompletedFn VideoStartCompleted;
         internal readonly StopFn Stop;
         internal readonly SendKeyFn SendKey;
@@ -346,7 +324,6 @@ namespace MoonlightWmpHost
         internal readonly AudioQualityFn GetHostReportedAudioQuality;
         internal readonly TakeOpusSoftwareDecodeAverageUsFn TakeOpusSoftwareDecodeAverageUs;
         internal readonly GetStatsFn GetStats;
-        internal readonly GetNudgeDiagnosticFn GetNudgeDiagnostic;
         internal readonly ExperimentalFlushTestFn RunExperimentalFlushTest;
         internal readonly GetCloudGameModeStatusFn GetCloudGameModeStatus;
         internal readonly GetStreamInfoFn GetStreamInfo;
@@ -399,7 +376,6 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_cloud_game_mode_status");
             VideoReady = Bind<VideoReadyFn>(resolve, "ml_engine_video_ready");
             TransitionHidden = Bind<TransitionHiddenFn>(resolve, "ml_engine_transition_hidden");
-            VideoSyncStatus = Bind<VideoSyncStatusFn>(resolve, "ml_engine_video_sync_status");
             VideoStartCompleted = Bind<VideoStartCompletedFn>(resolve, "ml_engine_video_start_completed");
             Stop = Bind<StopFn>(resolve, "ml_engine_stop");
             SendKey = Bind<SendKeyFn>(resolve, "ml_engine_send_key");
@@ -429,8 +405,6 @@ namespace MoonlightWmpHost
             TakeOpusSoftwareDecodeAverageUs = Bind<TakeOpusSoftwareDecodeAverageUsFn>(
                 resolve, "ml_engine_take_opus_software_decode_average_us");
             GetStats = Bind<GetStatsFn>(resolve, "ml_engine_get_stats");
-            GetNudgeDiagnostic = Bind<GetNudgeDiagnosticFn>(
-                resolve, "ml_engine_get_nudge_diagnostic");
             RunExperimentalFlushTest = BindOptional<ExperimentalFlushTestFn>(
                 resolve, "ml_engine_experimental_run_flush_test");
             GetStreamInfo = Bind<GetStreamInfoFn>(resolve, "ml_engine_get_stream_info");

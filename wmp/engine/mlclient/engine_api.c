@@ -426,10 +426,6 @@ uint32_t ml_engine_take_opus_software_decode_average_us(void) {
 }
 
 
-int ml_engine_transition_hidden(void) {
-  /* Legacy startup synchronization activation has been removed. */
-  return 0;
-}
 
 int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsigned int timeout_ms) {
   int result = esplus_experimental_run_flush_test(test_id, cycles, timeout_ms);

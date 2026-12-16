@@ -1,3 +1,9 @@
+/* clock_gettime() is part of the POSIX.1-2008 interface. Define the
+ * feature-test level before any system header can include <features.h>. */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "wmp_esplus_adapter.h"
 
 #include <dlfcn.h>
@@ -961,7 +967,9 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     set_flush_fn flush_fn;
     struct timespec deadline;
     int raw, wait_rc = 0, callback_rc;
+#ifdef MLT_TRACE
     unsigned callbacks_received = 0, callbacks_expected = 0;
+#endif
     int native_stream;
     unsigned long request_generation;
 
@@ -993,9 +1001,11 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
 
     pthread_mutex_lock(&state->mutex);
     if (!state->enabled || state->pending || state->poisoned) {
+#ifdef MLT_TRACE
         int enabled = state->enabled;
         int pending = state->pending;
         int poisoned = state->poisoned;
+#endif
         pthread_mutex_unlock(&state->mutex);
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
         ABI_FAIL("SET flush rejected enabled=%d pending=%d poisoned=%d",
@@ -1084,8 +1094,12 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
         state->active_generation = 0;
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
+#ifdef MLT_TRACE
+#ifdef MLT_TRACE
     callbacks_received = state->received_callbacks;
+#endif
     callbacks_expected = state->expected_callbacks;
+#endif
     pthread_mutex_unlock(&state->mutex);
     if (result.status == WMP_ESPLUS_CALL_SUCCESS) {
         ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callbacks=%u/%u",
@@ -1109,7 +1123,9 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
     struct timespec deadline;
     unsigned long generation;
     int callback_rc, video_rc, audio_rc, wait_rc = 0;
+#ifdef MLT_TRACE
     unsigned callbacks_received = 0;
+#endif
 
     if (!adapter || !adapter->api ||
         adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
@@ -1123,7 +1139,9 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
     flush_fn = (set_flush_fn)adapter->api->flush;
     pthread_mutex_lock(&state->mutex);
     if (!state->enabled || state->pending || state->poisoned) {
+#ifdef MLT_TRACE
         int enabled = state->enabled, pending = state->pending, poisoned = state->poisoned;
+#endif
         pthread_mutex_unlock(&state->mutex);
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
         ABI_FAIL("SET parallel flush rejected enabled=%d pending=%d poisoned=%d", enabled, pending, poisoned);
@@ -1222,9 +1240,11 @@ int wmp_esplus_adapter_set_low_latency_mode(
         pthread_mutex_lock(&state->mutex);
         if (!state->enabled || state->pending || state->poisoned) {
             {
+#ifdef MLT_TRACE
                 int enabled = state->enabled;
                 int pending = state->pending;
                 int poisoned = state->poisoned;
+#endif
                 pthread_mutex_unlock(&state->mutex);
                 ABI_FAIL("SET low-latency request rejected enabled=%d flush_pending=%d channel_poisoned=%d",
                          enabled, pending, poisoned);

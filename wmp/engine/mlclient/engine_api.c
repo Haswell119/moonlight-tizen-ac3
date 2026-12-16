@@ -879,8 +879,11 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
 int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
-  int low_latency_mode = config->struct_size >= (int32_t)sizeof(*config)
+  int low_latency_mode = config->struct_size >=
+      (int32_t)offsetof(ml_engine_session_config, frame_pacing_enabled)
       ? config->low_latency_mode : 0;
+  int frame_pacing_enabled = config->struct_size >= (int32_t)sizeof(*config)
+      ? config->frame_pacing_enabled : 0;
   if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return GS_INVALID;
 
@@ -898,6 +901,7 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   ml_engine_set_dolby_passthrough_enabled(
       config->audio_enabled && config->dolby_passthrough_enabled);
   ml_engine_set_performance_stats_enabled(config->performance_stats_enabled);
+  VidEsplus_SetFramePacingEnabled(frame_pacing_enabled);
   ml_engine_set_connection_warnings_enabled(config->connection_warnings_enabled);
 
   return start_session_impl(

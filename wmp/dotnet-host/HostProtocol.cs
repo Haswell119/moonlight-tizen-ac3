@@ -2317,8 +2317,6 @@ namespace MoonlightWmpHost
             DateTime nextStatsMessage = DateTime.UtcNow;
             uint lastReportedPlayerErrors = 0;
             string lastSessionInfoMessage = null;
-            bool startupSyncDegradedObserved = false;
-            bool startupSyncRecoveryReported = false;
             int lastSessionRequestedAudioQuality = Int32.MinValue;
             int lastSessionHostReportedAudioQuality = Int32.MinValue;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
@@ -2335,33 +2333,6 @@ namespace MoonlightWmpHost
                     {
                         nextStatsMessage = DateTime.UtcNow;
                         continue;
-                    }
-                    try
-                    {
-                        lock (StatsCollectionGate)
-                        {
-                            if (_engine == null || _engine.Running() == 0) break;
-                            int syncStatus = _engine.VideoSyncStatus();
-                            if (syncStatus == 3) startupSyncDegradedObserved = true;
-                            // With the overlay hidden, consume NUDGE diagnostics only
-                            // while a degraded startup is awaiting recovery.
-                            if (startupSyncDegradedObserved && !startupSyncRecoveryReported)
-                            {
-                                var diagnostic = new EngineApi.NudgeDiagnostic();
-                                diagnostic.StructSize = Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
-                                diagnostic.CatchupCompleted = 0;
-                                if (_engine.GetNudgeDiagnostic(ref diagnostic) == 0 &&
-                                    diagnostic.State == 2)
-                                {
-                                    Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
-                                    startupSyncRecoveryReported = true;
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error("WMP startup synchronization observer failed: " + ex.Message);
                     }
                     nextStatsMessage = DateTime.UtcNow;
                     continue;
@@ -2393,34 +2364,6 @@ namespace MoonlightWmpHost
                         continue;
                     }
 
-                    // This is the sole native NUDGE-observer consumer. The native
-                    // getter drains the sampler's SPSC queue before evaluating once.
-                    var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
-                    nudgeDiagnostic.StructSize =
-                        Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
-                    nudgeDiagnostic.CatchupCompleted = 0;
-                    int syncStatusForRecovery = _engine.VideoSyncStatus();
-                    if (syncStatusForRecovery == 3) startupSyncDegradedObserved = true;
-                    if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
-                    {
-                        if (startupSyncDegradedObserved && !startupSyncRecoveryReported &&
-                            nudgeDiagnostic.State == 2)
-                        {
-                            Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
-                            startupSyncRecoveryReported = true;
-                        }
-                        string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
-                            nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
-                        SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
-                    }
 
                     lock (Gate) collectStats = _statsEnabled;
                     if (!collectStats) { nextStatsMessage = DateTime.UtcNow; continue; }

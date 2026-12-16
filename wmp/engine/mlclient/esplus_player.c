@@ -1127,21 +1127,117 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
     }
 }
 
+
 void esplus_sample_tick(uint64_t now_ms)
 {
     uint64_t play = 0;
+    uint64_t catchup_pts_ms = 0;
+    uint64_t catchup_seq = 0;
     int request_idr = 0;
+    int do_catchup_seek = 0;
+    int catchup_audio_enabled = 0;
 
     pthread_mutex_lock(&s_lock);
     esplus_stats.audio_depth_ms = INT32_MIN;
+    esplus_stats.audio_depth_aligned_ms = INT32_MIN;
 
     if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
-        if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) &&
-            wmp_esplus_adapter_get_playing_time(&s_adapter, &play)) {
+        int need_clock =
+            __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) ||
+            (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+             __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+             (esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE || esplus_cfg.catchup_ms > 0)) ||
+            __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) ==
+                STARTUP_SYNC_IN_PROGRESS;
+
+        if (need_clock && wmp_esplus_adapter_get_playing_time(&s_adapter, &play)) {
+            int64_t depth = (int64_t)s_last_video_pts_ms - (int64_t)play;
+            int32_t depth_ms = depth > INT32_MAX ? INT32_MAX :
+                depth < INT32_MIN + 1LL ? INT32_MIN + 1 : (int32_t)depth;
+
             esplus_stats.playing_ms = play > UINT32_MAX ? UINT32_MAX : (uint32_t)play;
-            esplus_stats.depth_ms = (int32_t)(s_last_video_pts_ms - play);
-            if (s_last_audio_pts_valid)
-                esplus_stats.audio_depth_ms = (int32_t)(s_last_audio_pts_ms - play);
+            esplus_stats.depth_ms = depth_ms;
+            if (s_last_audio_pts_valid) {
+                int64_t audio_depth = (int64_t)s_last_audio_pts_ms - (int64_t)play;
+                int64_t correction_ms =
+                    __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED) / 1000;
+                int64_t aligned;
+                if (audio_depth > INT32_MAX) audio_depth = INT32_MAX;
+                if (audio_depth < INT32_MIN + 1LL) audio_depth = INT32_MIN + 1;
+                esplus_stats.audio_depth_ms = (int32_t)audio_depth;
+                aligned = audio_depth - correction_ms;
+                if (aligned > INT32_MAX) aligned = INT32_MAX;
+                if (aligned < INT32_MIN + 1LL) aligned = INT32_MIN + 1;
+                esplus_stats.audio_depth_aligned_ms = (int32_t)aligned;
+            }
+
+            if (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1) {
+                uint64_t age_ms = s_last_video_t && now_ms >= s_last_video_t
+                    ? now_ms - s_last_video_t : UINT64_MAX;
+                int fresh = age_ms <= NUDGE_FRESH_MS;
+                int32_t lead = depth_ms;
+                int catchup_state =
+                    __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
+
+                if (fresh && age_ms <= INT32_MAX)
+                    lead = depth_ms + (int32_t)age_ms;
+
+                if (catchup_state == CATCHUP_COMPLETED &&
+                    !__atomic_exchange_n(&s_catchup_completion_handled, 1,
+                                         __ATOMIC_ACQ_REL)) {
+                    nudge_reset();
+                    s_tick_prev_ms = 0;
+                    MLT("catch-up completion handled; NUDGE baseline reset");
+                }
+
+                if (fresh && esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE &&
+                    !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
+                    catchup_state != CATCHUP_PENDING)
+                    nudge_update(lead, now_ms);
+
+                if (esplus_cfg.catchup_ms > 0 &&
+                    catchup_state == CATCHUP_IDLE &&
+                    !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {
+                    if (depth_ms > esplus_cfg.catchup_ms) {
+                        if (s_catchup_hits < 2)
+                            ++s_catchup_hits;
+                    } else {
+                        s_catchup_hits = 0;
+                    }
+                    if (s_catchup_hits >= 2 && s_last_video_pts_ms > 0) {
+                        catchup_seq = ++s_seek_seq;
+                        if (!catchup_seq) catchup_seq = ++s_seek_seq;
+                        s_active_seek_seq = catchup_seq;
+                        catchup_pts_ms = s_last_video_pts_ms;
+                        catchup_audio_enabled = s_audio_enabled;
+                        s_catchup_started_ms = now_ms;
+                        __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_catchup_state, CATCHUP_PENDING, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_CATCHUP, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_seq, catchup_seq, __ATOMIC_RELEASE);
+                        __atomic_store_n(&s_native_seek_in_flight, 1, __ATOMIC_RELEASE);
+                        s_seek_call_in_flight = 1;
+                        s_seek_callback_fired = 0;
+                        do_catchup_seek = 1;
+                        s_catchup_hits = 0;
+                        MLT("catch-up scheduled seq=%llu depth_ms=%d threshold_ms=%d",
+                            (unsigned long long)catchup_seq, depth_ms,
+                            esplus_cfg.catchup_ms);
+                    }
+                }
+
+                if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) ==
+                        CATCHUP_PENDING &&
+                    now_ms >= s_catchup_started_ms &&
+                    now_ms - s_catchup_started_ms >= CATCHUP_SEEK_TIMEOUT_MS) {
+                    __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
+                    s_active_seek_seq = 0;
+                    MLT("catch-up seek callback timeout after %u ms; retaining native callback correlation",
+                        CATCHUP_SEEK_TIMEOUT_MS);
+                }
+                s_tick_prev_ms = now_ms;
+            }
         }
 
         if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
@@ -1162,8 +1258,7 @@ void esplus_sample_tick(uint64_t now_ms)
         }
     }
 
-    /* Keep the initial keyframe request independent of all latency correction
-     * and seek machinery. No catch-up or startup seek is performed. */
+    /* Preserve the independent initial IDR request path. */
     if (s_pl && s_prepare_requested && s_video_tries == 0 && s_idr_n < IDR_MAX) {
         if (!s_idr_t0) s_idr_t0 = now_ms;
         else if (now_ms - s_idr_t0 >= IDR_FIRST_MS &&
@@ -1177,7 +1272,69 @@ void esplus_sample_tick(uint64_t now_ms)
     pthread_mutex_unlock(&s_lock);
 
     esplus_startup_sync_tick(now_ms);
-    if (request_idr) LiRequestIdrFrame();
+
+    if (do_catchup_seek) {
+        int audio_barrier = !catchup_audio_enabled || AudEsplus_BeginCatchupSeek();
+        int video_barrier = 0;
+        int accepted = 0;
+        int seek_raw = INT_MIN;
+
+        if (audio_barrier)
+            video_barrier = VidEsplus_BeginSeek();
+        if (audio_barrier && video_barrier && esplus_native_call_enter()) {
+            pthread_mutex_lock(&s_lock);
+            s_last_audio_pts_valid = 0;
+            pthread_mutex_unlock(&s_lock);
+            __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
+            accepted = wmp_esplus_adapter_seek(&s_adapter, catchup_pts_ms, &seek_raw);
+            esplus_native_call_leave();
+        }
+
+        if (accepted) {
+            VidEsplus_EndSeek(1);
+            if (catchup_audio_enabled)
+                AudEsplus_EndCatchupSeek(1);
+            pthread_mutex_lock(&s_lock);
+            s_seek_call_in_flight = 0;
+            if (s_seek_callback_fired &&
+                __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == catchup_seq) {
+                s_seek_callback_fired = 0;
+                s_active_seek_seq = 0;
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_catchup_completion_handled, 0, __ATOMIC_RELEASE);
+            }
+            pthread_mutex_unlock(&s_lock);
+            MLT("catch-up native seek accepted seq=%llu target_pts_ms=%llu; awaiting seek_done",
+                (unsigned long long)catchup_seq,
+                (unsigned long long)catchup_pts_ms);
+        } else {
+            if (video_barrier)
+                VidEsplus_EndSeek(0);
+            if (catchup_audio_enabled && audio_barrier)
+                AudEsplus_EndCatchupSeek(0);
+            pthread_mutex_lock(&s_lock);
+            s_seek_call_in_flight = 0;
+            s_seek_callback_fired = 0;
+            s_active_seek_seq = 0;
+            if (__atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == catchup_seq) {
+                __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+            }
+            __atomic_store_n(&s_catchup_state, CATCHUP_FAILED, __ATOMIC_RELEASE);
+            pthread_mutex_unlock(&s_lock);
+            MLT("catch-up seek aborted/rejected seq=%llu raw=%d audio_barrier=%d video_barrier=%d",
+                (unsigned long long)catchup_seq, seek_raw, audio_barrier, video_barrier);
+        }
+        if (accepted)
+            LiRequestIdrFrame();
+    }
+
+    if (request_idr)
+        LiRequestIdrFrame();
 }
 
 static void *sampler(void *arg)

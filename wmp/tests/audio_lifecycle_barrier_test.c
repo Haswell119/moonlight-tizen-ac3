@@ -1004,6 +1004,108 @@ static bool test_audio_pending_duration_limit(void)
     return ok;
 }
 
+static bool test_surround_upmix_completion_suppresses_success(void)
+{
+    const uint64_t request_id = 0x12345678ull;
+    int saved_dolby_software = s_dolby_software_active;
+    int saved_opus_ffmpeg = s_opus_ffmpeg_active;
+    int saved_enabled = __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE);
+    int saved_requested = __atomic_load_n(&s_surround_upmix_requested, __ATOMIC_ACQUIRE);
+    int saved_previous = __atomic_load_n(&s_surround_upmix_previous_enabled, __ATOMIC_ACQUIRE);
+    uint64_t saved_request = __atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE);
+    int saved_failure = g_stub_upmix_failure_code;
+    int saved_inject = g_inject_failure_on_getter;
+    unsigned saved_notify_count = g_upmix_notify_count;
+    uint64_t saved_notify_id = g_upmix_notify_request_id;
+    int saved_notify_enabled = g_upmix_notify_enabled;
+    int saved_notify_success = g_upmix_notify_success;
+    bool ok;
+
+    s_dolby_software_active = 1;
+    s_opus_ffmpeg_active = 0;
+    g_stub_upmix_failure_code = 0;
+    g_inject_failure_on_getter = 1;
+    __atomic_store_n(&s_surround_upmix_enabled, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_requested, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, request_id, __ATOMIC_RELEASE);
+    g_upmix_notify_count = 0;
+    g_upmix_notify_request_id = 0;
+    g_upmix_notify_enabled = -1;
+    g_upmix_notify_success = -1;
+
+    /* The failure is published by the getter during completion, after the
+     * request has been claimed. A stale success must not reach the host. */
+    audio_surround_upmix_complete(request_id, 1);
+    ok = g_stub_upmix_failure_code == 7 &&
+         __atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE) == 0 &&
+         __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE) == 0 &&
+         g_upmix_notify_count == 1 &&
+         g_upmix_notify_request_id == request_id &&
+         g_upmix_notify_enabled == 0 &&
+         g_upmix_notify_success == 0;
+
+    s_dolby_software_active = saved_dolby_software;
+    s_opus_ffmpeg_active = saved_opus_ffmpeg;
+    __atomic_store_n(&s_surround_upmix_enabled, saved_enabled, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_requested, saved_requested, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_previous_enabled, saved_previous, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, saved_request, __ATOMIC_RELEASE);
+    g_stub_upmix_failure_code = saved_failure;
+    g_inject_failure_on_getter = saved_inject;
+    g_upmix_notify_count = saved_notify_count;
+    g_upmix_notify_request_id = saved_notify_id;
+    g_upmix_notify_enabled = saved_notify_enabled;
+    g_upmix_notify_success = saved_notify_success;
+    return ok;
+}
+
+static bool test_surround_upmix_failed_status(void)
+{
+    int saved_dolby_software = s_dolby_software_active;
+    int saved_opus_ffmpeg = s_opus_ffmpeg_active;
+    int saved_accepting = s_audio_accepting;
+    int saved_rebuilding = s_audio_rebuilding;
+    int saved_closing = s_audio_closing;
+    int saved_channels = s_requested_channel_count;
+    int saved_enabled = __atomic_load_n(&s_surround_upmix_enabled, __ATOMIC_ACQUIRE);
+    uint64_t saved_request = __atomic_load_n(&s_surround_upmix_request_id, __ATOMIC_ACQUIRE);
+    int saved_failure = g_stub_upmix_failure_code;
+    int saved_inject = g_inject_failure_on_getter;
+    int failure_code = 0, failure_stage = -1, failure_av_error = -1;
+    int status;
+    bool ok;
+
+    s_dolby_software_active = 1;
+    s_opus_ffmpeg_active = 0;
+    s_audio_accepting = 1;
+    s_audio_rebuilding = 0;
+    s_audio_closing = 0;
+    s_requested_channel_count = 6;
+    g_stub_upmix_failure_code = 7;
+    g_inject_failure_on_getter = 0;
+    __atomic_store_n(&s_surround_upmix_enabled, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, 0, __ATOMIC_RELEASE);
+
+    status = AudEsplus_GetSurroundUpmixStatus();
+    ok = status == 17 &&
+         AudEsplus_GetSurroundUpmixFailureCode() == 7 &&
+         AudEsplus_GetSurroundUpmixFailureDiagnostic(
+             &failure_code, &failure_stage, &failure_av_error) == 0 &&
+         failure_code == 7 && failure_stage == 0 && failure_av_error == 0;
+
+    s_dolby_software_active = saved_dolby_software;
+    s_opus_ffmpeg_active = saved_opus_ffmpeg;
+    s_audio_accepting = saved_accepting;
+    s_audio_rebuilding = saved_rebuilding;
+    s_audio_closing = saved_closing;
+    s_requested_channel_count = saved_channels;
+    __atomic_store_n(&s_surround_upmix_enabled, saved_enabled, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_surround_upmix_request_id, saved_request, __ATOMIC_RELEASE);
+    g_stub_upmix_failure_code = saved_failure;
+    g_inject_failure_on_getter = saved_inject;
+    return ok;
+}
+
 static bool run_concurrency_suite(void)
 {
     if (!test_surround_upmix_completion_suppresses_success()) {

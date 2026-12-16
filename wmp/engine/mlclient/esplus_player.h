@@ -44,6 +44,7 @@ int esplus_opus_fallback_ready(void);
 int esplus_recover_opus_as_pcm(const wmp_esplus_audio_info_t *pcm_info);
 /* Shared monotonic PTS origin: set by the first video frame, read by audio. */
 void esplus_stream_clock_reset(void);
+void VidEsplus_SetFramePacingEnabled(int enabled);
 void esplus_stream_clock_start(void);
 uint64_t esplus_stream_clock_pts_ns(void);
 typedef struct {

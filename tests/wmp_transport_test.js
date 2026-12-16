@@ -129,7 +129,8 @@ assert.ok(framePacingWaitStart >= 0 &&
   framePacingWait.includes('entry->generation != s_video_transport_generation') &&
   framePacingWait.includes('wmp_frame_pacer_bounded_wait_ns') &&
   pauseBranchStart >= 0 && pauseBranchEnd > pauseBranchStart &&
-  !pauseBranch.includes('video_transport_pop(&entry)') &&
+  pauseBranch.includes('if (__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE))') &&
+  pauseBranch.includes('video_transport_pop(&entry)') &&
   interruptedSubmit.includes('s_video_transport_submit_inflight = 0;') &&
   !interruptedSubmit.includes('video_transport_release_slot();') &&
   seekEnd.includes('if (accepted)') &&

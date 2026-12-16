@@ -163,24 +163,6 @@ static void esplus_experimental_flush_configure_from_environment(void)
         MLT("wmp_esplusplayer experimental SET flush remains disabled (set WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 to opt in)");
     }
 }
-static NudgeObsTransport s_nudge_obs_transport;
-static NudgeSeekEvent s_nudge_seek_event;
-static int s_nudge_obs_transport_initialized;
-static int s_nudge_seek_event_initialized;
-
-/* Caller holds s_lock. Queue indices are initialized once and never reset
- * while the sampler producer or host consumer can be running. */
-static void nudge_observer_ensure_init_locked(void)
-{
-    if (!s_nudge_obs_transport_initialized) {
-        nudge_obs_transport_init(&s_nudge_obs_transport, NULL);
-        s_nudge_obs_transport_initialized = 1;
-    }
-    if (!s_nudge_seek_event_initialized) {
-        nudge_seek_event_init(&s_nudge_seek_event);
-        s_nudge_seek_event_initialized = 1;
-    }
-}
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);
@@ -392,16 +374,6 @@ static uint32_t s_fps_sub0;
 void esplus_set_performance_stats_enabled(int enabled)
 {
     pthread_mutex_lock(&s_lock);
-    nudge_observer_ensure_init_locked();
-#ifdef WMP_NUDGE_OBSERVER_ENABLE
-    /* The observer is needed by either the requested overlay or an unresolved
-     * degraded startup. In all other states it must remain off. */
-    int degraded_pending =
-        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_DEGRADED &&
-        !__atomic_load_n(&s_startup_sync_observer_recovered, __ATOMIC_ACQUIRE);
-    nudge_obs_transport_set_enabled(&s_nudge_obs_transport,
-                                    enabled != 0 || degraded_pending);
-#endif
     if (enabled) {
         s_fps_t0 = 0;
         s_fps_sub0 = __atomic_load_n(&esplus_stats.submitted, __ATOMIC_RELAXED);
@@ -422,9 +394,6 @@ void esplus_set_performance_stats_enabled(int enabled)
     __atomic_store_n(&esplus_performance_stats_enabled, enabled != 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_lock);
 }
-static int64_t s_corr_us;
-static uint64_t s_tick_prev_ms;
-static volatile uint32_t s_tick_seq;
 
 static pthread_t s_smp_th;
 static pthread_mutex_t s_smp_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -441,17 +410,6 @@ static int mlc_env_int(const char *name, int def)
     return *end || n < 0 ? def : (int)n;
 }
 
-static volatile int s_auto_nudge;
-static uint64_t s_diag_nudge_log_ms;
-static uint64_t s_diag_nudge_calc_log_ms;
-/* Session-scoped NUDGE upper-cap saturation telemetry; sampler-thread owned. */
-static uint64_t s_nudge_sat_since_ms, s_nudge_sat_last_ms, s_nudge_sat_total_ms;
-static uint64_t s_nudge_sat_events;
-static uint32_t s_nudge_sat_consecutive_samples, s_nudge_sat_max_consecutive_samples;
-#ifndef WMP_ESPLUS_PACING_HARNESS
-static uint64_t s_diag_nudge_pts_log_ms;
-#endif
-
 static void load_cfg(void)
 {
     memset(&esplus_cfg, 0, sizeof(esplus_cfg));
@@ -464,13 +422,7 @@ static void load_cfg(void)
         esplus_cfg.depth_poll_ms, wmp_esplus_family_name(s_api.selected_family));
 }
 
-int esplus_lat_mode(void)
-{
-    if (esplus_cfg.latency_mode == ESPLUS_LAT_OFF &&
-        __atomic_load_n(&s_auto_nudge, __ATOMIC_RELAXED))
-        return ESPLUS_LAT_NUDGE;
-    return esplus_cfg.latency_mode;
-}
+int esplus_lat_mode(void) { return ESPLUS_LAT_OFF; }
 
 #define NUDGE_FRESH_MS 100
 #define NUDGE_HYST_MS 10

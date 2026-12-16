@@ -558,18 +558,19 @@ int wmp_esplus_adapter_bind(
     }
     adapter->callbacks_registered = 1;
     if (api->selected_family == WMP_ESPLUS_FAMILY_SET &&
-        api->flush && api->set_flush_done_cb) {
+        (api->flush || api->set_flush_done_cb || api->set_low_latency_mode)) {
         set_flush_state_t *state = set_flush_state_create();
         if (state) {
             adapter->experimental_flush_state = state;
-            ABI_LOG("SET experimental flush capability detected; callback will be registered per request; disabled by default");
+            ABI_LOG("SET experimental capability state ready flush=%s callback=%s low_latency=%s; disabled by default",
+                    api->flush ? "present" : "missing",
+                    api->set_flush_done_cb ? "present" : "missing",
+                    api->set_low_latency_mode ? "present" : "missing");
         } else {
-            ABI_FAIL("SET flush state allocation failed player=%p", player);
+            ABI_FAIL("SET experimental capability state allocation failed player=%p", player);
         }
     } else if (api->selected_family == WMP_ESPLUS_FAMILY_SET) {
-        ABI_FAIL("SET flush capability unavailable flush_symbol=%s callback_symbol=%s",
-                 api->flush ? "present" : "missing",
-                 api->set_flush_done_cb ? "present" : "missing");
+        ABI_FAIL("SET experimental capabilities unavailable: flush, callback and low_latency symbols all missing");
     }
 
     ABI_LOG("adapter_bind COMPLETE family=%d callbacks_registered=1", (int)api->selected_family);

@@ -2443,7 +2443,7 @@ function handleMessage(msg) {
       msg.indexOf('GraphMsg: ') !== 0 &&
       msg.indexOf('HostLatencyMsg: ') !== 0 &&
       msg.indexOf('ProgressMsg: ') !== 0 &&
-      msg.indexOf('StatsSnapshotMsg: ') !== 0 &&
+      msg.indexOf('StatsSnapshotMsg: ') !== 0) {
     console.log('%c[messages.js, handleMessage]', 'color: gray;', 'Message data: ', msg);
   }
   // Native callbacks may already be queued when the stream stops. They must not

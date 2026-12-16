@@ -2647,7 +2647,6 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     int64_t correction_snapshot_us)
 {
     wmp_esplus_submit_result_t result;
-    wmp_esplus_packet_t adjusted_packet;
     const wmp_esplus_packet_t *submit_packet = packet;
     wmp_esplus_call_result_t started;
     uint64_t audio_clock_pts_ns = 0;
@@ -2764,38 +2763,8 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             MLT_DIAG("ESPlus start RETURN status=%d raw=%d", (int)started.status, started.raw_status);
             if (started.status == WMP_ESPLUS_CALL_SUCCESS) {
                 __atomic_store_n(&s_video_start_completed_ms, esplus_mono_ms(), __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
-                s_startup_clock_sample_ms = 0;
-                __atomic_store_n(&s_startup_seek_started, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_seek_required, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
-                s_startup_sync_deadline_ms = 0;
-                s_startup_seek_deadline_ms = 0;
-                s_startup_seek_attempts = 0;
-                __atomic_store_n(&s_startup_retry_requested, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
-                s_startup_sync_deadline_ms =
-                    __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE) +
-                    STARTUP_SYNC_BUDGET_MS;
-                __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_startup_audio_barrier_active, 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
-#ifdef WMP_NUDGE_OBSERVER_ENABLE
-                __atomic_store_n(&s_startup_sync_observer_recovered, 0, __ATOMIC_RELEASE);
-#endif
-                if (esplus_cfg.latency_mode == ESPLUS_LAT_OFF) {
-                    /* Without NUDGE, do not run the initial seek/synchronization
-                     * phase. Publish readiness immediately; esplus_video_ready()
-                     * will still perform the normal session/audio activation. */
-                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNCED, __ATOMIC_RELEASE);
-                    MLT("startup sync: disabled with NUDGE; no initial seek will be issued");
-                } else {
-                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_IN_PROGRESS, __ATOMIC_RELEASE);
-                }
                 __atomic_store_n(&s_started, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
                 pthread_cond_broadcast(&s_state_cv);
             } else {
                 s_start_failed = 1;
@@ -2835,31 +2804,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         return esplus_submit_finish(video_diagnostic, audio_diagnostic, result,
             submit_packet ? submit_packet->pts_ns : (packet ? packet->pts_ns : 0));
     }
-    if (packet && packet->type == WMP_ESPLUS_STREAM_VIDEO) {
-        int64_t correction_us = correction_is_snapshotted
-            ? correction_snapshot_us : 0;
-        if (!correction_is_snapshotted &&
-            __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
-            esplus_lat_mode() == ESPLUS_LAT_NUDGE)
-            correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
-        if (correction_us != 0) {
-            adjusted_packet = *packet;
-            adjusted_packet.pts_ns = esplus_video_pts_apply_correction(
-                packet->pts_ns, correction_us);
-            submit_packet = &adjusted_packet;
-            {
-                uint64_t log_now = esplus_mono_ms();
-                if (log_now >= s_diag_nudge_pts_log_ms &&
-                    log_now - s_diag_nudge_pts_log_ms >= 1000) {
-                    s_diag_nudge_pts_log_ms = log_now;
-                    MLT("nudge PTS applied raw_pts_ns=%llu effective_pts_ns=%llu correction_us=%lld",
-                        (unsigned long long)packet->pts_ns,
-                        (unsigned long long)adjusted_packet.pts_ns,
-                        (long long)correction_us);
-                }
-            }
-        }
-    }
+    /* Video PTS is passed through unchanged: no NUDGE correction. */
     if (audio_diagnostic) {
         audio_diagnostic->mono_native_enter_ms = esplus_mono_ms();
         audio_diagnostic->native_called = 1;

@@ -149,22 +149,19 @@ const transportAbortHelperStart = videoEsplus.indexOf('static int video_transpor
 const transportAbortHelperEnd = videoEsplus.indexOf('\n}', transportAbortHelperStart);
 const transportAbortHelper = videoEsplus.slice(transportAbortHelperStart, transportAbortHelperEnd);
 const transportSubmitCall = transportConsumer.indexOf(
-  'result = esplus_submit_video_with_correction(\n                &entry.packet, pacing_correction_us, &submit_diagnostic);'
+  'result = esplus_submit_video(&entry.packet, &submit_diagnostic);'
 );
-const transportRetryAbortChecks = [];
-let transportRetryAbortOffset = transportConsumer.indexOf(
-  'video_transport_should_abort_submit(&transition_aborted)'
+const transportSubmitGuard = transportConsumer.lastIndexOf(
+  'video_transport_should_abort_submit(&transition_aborted)',
+  transportSubmitCall
 );
-while (transportRetryAbortOffset >= 0) {
-  transportRetryAbortChecks.push(transportRetryAbortOffset);
-  transportRetryAbortOffset = transportConsumer.indexOf(
-    'video_transport_should_abort_submit(&transition_aborted)',
-    transportRetryAbortOffset + 1
-  );
-}
 const transportBackpressureBranch = transportConsumer.indexOf(
   'if (result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE)',
   transportSubmitCall
+);
+const transportRetryGuard = transportConsumer.indexOf(
+  'video_transport_should_abort_submit(&transition_aborted)',
+  transportBackpressureBranch
 );
 const transportRetrySleep = transportConsumer.indexOf('nanosleep(&delay, NULL)', transportSubmitCall);
 const transportTransitionOutcome = transportConsumer.indexOf('if (transition_aborted) {', transportSubmitCall);
@@ -177,17 +174,16 @@ assert.ok(
   transportAbortHelper.includes('s_video_transport_fatal') &&
   transportConsumer.includes('int transition_aborted = 0;') &&
   transportSubmitCall >= 0 &&
-  transportConsumer.includes('esplus_video_pts_correction_snapshot(&pacing_correction_us);') &&
-  transportConsumer.includes('esplus_frame_pace(effective_packet.pts_ns, pacing_generation);') &&
-  transportRetryAbortChecks.length >= 2 &&
-  transportRetryAbortChecks[0] < transportSubmitCall &&
+  transportSubmitGuard >= 0 &&
+  transportSubmitGuard < transportSubmitCall &&
   transportBackpressureBranch > transportSubmitCall &&
-  transportRetryAbortChecks[1] > transportBackpressureBranch &&
-  transportRetryAbortChecks[1] < transportRetrySleep &&
-  transportRetrySleep > transportRetryAbortChecks[1] &&
-  transportConsumer.includes('result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE') &&
-  transportTransitionOutcome > transportRetrySleep,
-  'each native submit must be guarded by a transport-state check, and BACKPRESSURE must recheck the transition before sleeping/retrying');
+  transportRetryGuard > transportBackpressureBranch &&
+  transportRetryGuard < transportRetrySleep &&
+  transportRetrySleep > transportRetryGuard &&
+  transportTransitionOutcome > transportRetrySleep &&
+  !transportConsumer.includes('esplus_video_pts_correction_snapshot(') &&
+  !transportConsumer.includes('esplus_frame_pace('),
+  'live video submit must be guarded by transport-state checks, retry BACKPRESSURE only while the transport remains active, and avoid PTS correction/frame pacing');
 const transportCleanupStart = transportConsumer.indexOf(
   'video_transport_release_slot();',
   transportTransitionOutcome

@@ -222,14 +222,15 @@ assert.ok(idrSuccessBlock.includes('entry.generation == observed_generation') &&
   idrSuccessBlock.includes('pthread_mutex_lock(&s_video_transport_mutex)') &&
   idrSuccessBlock.includes('esplus_take_need_idr()'),
   'only an IDR SUCCESS from the current, non-transitioning transport generation may clear recovery gates');
-assert.ok(!esplusPlayer.includes('nudge(') &&
-  !esplusPlayer.includes('catchup_ms') &&
-  !esplusPlayer.includes('STARTUP_SYNC_') &&
-  !esplusPlayer.includes('startup_arm_seek_generation') &&
-  !audioOpus.includes('audio_sync_update_locked') &&
-  !audioOpus.includes('AudEsplus_BeginCatchupSeek') &&
+assert.ok(esplusPlayer.includes('esplus_startup_sync_tick') &&
+  esplusPlayer.includes('nudge_update') &&
+  esplusPlayer.includes('CATCHUP_PENDING') &&
+  esplusPlayer.includes('s_disable_preroll') &&
+  esplusPlayer.includes('!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)') &&
+  audioOpus.includes('AudEsplus_BeginCatchupSeek') &&
+  videoEsplus.includes('VidEsplus_BeginSeek') &&
   !videoEsplus.includes('esplus_frame_pace'),
-  'the ESPlus path must no longer contain nudge, catch-up, startup-sync or frame-pacing stages');
+  'ordinary-preroll sessions must retain startup sync, NUDGE and catch-up while DisablePreroll remains isolated');
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
@@ -452,11 +453,11 @@ assert.ok(!hostProtocol.includes('AudioSyncEnabled') &&
   !hostProtocol.includes('NudgeEnabled') &&
   !engineApiCs.includes('NudgeEnabled') &&
   !engineApiHeader.includes('nudge_enabled') &&
-  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", "off", 1)') &&
+  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", "nudge", 1)') &&
   engineApi.includes('setenv("MLENGINE_AUDIO_SYNC", "0", 1)') &&
   !engineApi.includes('ml_engine_set_frame_pacing_enabled') &&
   !audioOpus.includes('audio_sync_update_locked'),
-  'the WMP session ABI and native engine must not expose legacy latency-correction controls');
+  'the WMP ABI must keep correction policy internal while enabling ordinary NUDGE in the native engine');
 assert.ok(hostProtocol.includes('_statsEnabled = false;') &&
   hostProtocol.includes('request.PerformanceStats != 0 ? "1" : "0"') &&
   hostProtocol.includes('_engine.SetPerformanceStatsEnabled(0);') &&

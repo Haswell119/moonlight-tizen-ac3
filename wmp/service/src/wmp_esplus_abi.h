@@ -50,6 +50,10 @@ typedef struct {
     void *set_display_mode;
     void *get_playing_time; /* optional playback clock; available in SET and ADD builds */
     void *seek; /* optional seek to an absolute playback time in milliseconds */
+    /* Experimental SET-only APIs; never called through ADD. */
+    void *flush;
+    void *set_flush_done_cb;
+    void *set_low_latency_mode;
     void *get_error_string; /* optional; esplusplayer_get_error_string(int) */
     /* The complete SET or ADD pair selects the stream-registration ABI. */
     void *set_video_stream_info;

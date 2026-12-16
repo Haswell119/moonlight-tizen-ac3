@@ -774,7 +774,7 @@ int AudEsplus_BeginCatchupSeek(void)
 
     /* Retire old-epoch packets and rebase the FIFO to the shared stream clock
      * on its next submission; do not replace the FIFO/lifecycle machinery. */
-    audio_pending_clear("audio_catchup_seek", 1);
+    audio_pending_clear("esplus_seek_epoch", 1);
 
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     if (s_audio_closing || s_audio_rebuilding || !s_audio_seek_paused) {

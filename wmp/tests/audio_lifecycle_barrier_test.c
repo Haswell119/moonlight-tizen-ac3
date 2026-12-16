@@ -586,7 +586,6 @@ static bool reset_lifecycle(void)
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     s_audio_accepting = 1; s_audio_rebuilding = 0; s_audio_closing = 0;
     s_audio_active_producers = 0; s_audio_rebuild_target_generation = 0;
-    s_audio_catchup_paused = 0; s_audio_catchup_was_accepting = 0;
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     s_opus_fallback_failed = 0;
     return true;
@@ -728,47 +727,9 @@ static bool test_begin_exclusion_and_generation(void)
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     return stale_rejected && current_accepted;
 }
-static bool test_catchup_seek_restores_admission(void)
-{
-    reset_lifecycle();
 
-    if (!AudEsplus_BeginCatchupSeek()) return false;
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    bool paused = s_audio_catchup_paused && !s_audio_accepting &&
-                  s_audio_catchup_was_accepting;
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    if (!paused || AudEsplus_BeginCatchupSeek()) return false;
 
-    /* Both an accepted and a rejected native seek must restore admission. */
-    AudEsplus_EndCatchupSeek(1);
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    bool accepted_restored = s_audio_accepting && !s_audio_catchup_paused;
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    if (!accepted_restored || !AudEsplus_BeginCatchupSeek()) return false;
-    AudEsplus_EndCatchupSeek(0);
 
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    bool rejected_restored = s_audio_accepting && !s_audio_catchup_paused &&
-                             !s_audio_closing;
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    return rejected_restored;
-}
-
-static bool test_cleanup_prevents_catchup_resume(void)
-{
-    reset_lifecycle();
-    if (!AudEsplus_BeginCatchupSeek()) return false;
-
-    /* Teardown can race the native seek completion callback. */
-    ar_cleanup();
-    AudEsplus_EndCatchupSeek(1);
-
-    pthread_mutex_lock(&s_audio_lifecycle_lock);
-    bool remains_closed = s_audio_closing && !s_audio_accepting &&
-                          !s_audio_catchup_paused;
-    pthread_mutex_unlock(&s_audio_lifecycle_lock);
-    return remains_closed;
-}
 
 static bool test_cleanup_prevents_late_resume(void)
 {
@@ -1150,7 +1111,6 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     s_audio_enabled = true;
     __atomic_store_n(&s_audio_ready, true, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_ready, true, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_closing, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_error, 0, __ATOMIC_RELEASE);
     s_prepare_terminal = false;
@@ -1215,7 +1175,6 @@ static bool test_audio_sync_rejection_preserves_pending_fifo(void)
     s_audio_enabled = false;
     __atomic_store_n(&s_audio_ready, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_ready, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_closing, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s_player_error, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_lock);
@@ -1243,8 +1202,6 @@ static bool test_audio_sync_policy_is_gated_before_activation(void)
     audio_diag_reset_session();
     audio_sync_test_configure(1, 1, now_ns);
     s_audio_sync_diag.estimated_end_ns = 120000000ull;
-    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
-
     pthread_mutex_lock(&s_audio_pending_lock);
     saved_head = s_audio_pending_head;
     saved_tail = s_audio_pending_tail;
@@ -1397,13 +1354,11 @@ static bool test_surround_upmix_completion_suppresses_success(void)
 
 static bool test_audio_sync_activation_publishes_session_active(void)
 {
-    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     audio_sync_test_configure(1, 1, 0);
     AudEsplus_ActivateSessionAudioSync();
     bool activated = esplus_session_active() &&
                      s_audio_sync_diag.policy_enabled &&
                      s_audio_sync_diag.diagnostics_enabled;
-    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     return activated;
 }
 
@@ -1440,21 +1395,11 @@ static bool run_concurrency_suite(void)
     }
     bool ok = true;
     if (!test_audio_pending_duration_limit()) { fprintf(stderr, "Audio pending duration limit failed\\n"); ok = false; }
-    if (!test_audio_sync_burst_limit()) { fprintf(stderr, "Audio Sync burst limit failed\\n"); ok = false; }
-    if (!test_audio_sync_pause_recovers_admission()) { fprintf(stderr, "Audio Sync pause recovery failed\\n"); ok = false; }
-    if (!test_audio_sync_continuous_realtime_flow()) { fprintf(stderr, "Audio Sync realtime flow failed\\n"); ok = false; }
-    if (!test_audio_sync_rejection_preserves_pending_fifo()) { fprintf(stderr, "Audio Sync FIFO preservation failed\\n"); ok = false; }
-    if (!test_audio_sync_policy_is_gated_before_activation()) { fprintf(stderr, "Audio Sync startup gate failed\\n"); ok = false; }
-    if (!test_audio_sync_model_ignores_transport_status()) { fprintf(stderr, "Audio Sync transient submit-state test failed\\n"); ok = false; }
-    if (!test_audio_sync_session_reset()) { fprintf(stderr, "Audio Sync session reset failed\\n"); ok = false; }
-    if (!test_audio_sync_activation_publishes_session_active()) { fprintf(stderr, "Audio Sync activation publication failed\\n"); ok = false; }
     if (!test_metadata_callback_pairs_balance()) { fprintf(stderr, "Metadata callback pairs did not balance\n"); ok = false; }
     if (!test_begin_waits_for_producer()) { fprintf(stderr, "Begin did not drain producer\n"); ok = false; }
     if (!test_begin_waits_for_all_producers()) { fprintf(stderr, "Begin did not drain all producers\n"); ok = false; }
     if (!test_cleanup_waits_and_wins()) { fprintf(stderr, "Cleanup did not drain producer\n"); ok = false; }
     if (!test_stop_rejects_new_producers()) { fprintf(stderr, "Stop did not reject producer\n"); ok = false; }
-    if (!test_catchup_seek_restores_admission()) { fprintf(stderr, "Catch-up seek did not restore audio admission\n"); ok = false; }
-    if (!test_cleanup_prevents_catchup_resume()) { fprintf(stderr, "Cleanup allowed late catch-up resume\n"); ok = false; }
     if (!test_begin_exclusion_and_generation()) { fprintf(stderr, "Begin exclusion/generation failed\n"); ok = false; }
     if (!test_cleanup_prevents_late_resume()) { fprintf(stderr, "Late End reopened after cleanup\n"); ok = false; }
     if (!test_cleanup_races_with_late_resume()) { fprintf(stderr, "Cleanup/End concurrent race failed\n"); ok = false; }

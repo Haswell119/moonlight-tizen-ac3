@@ -222,6 +222,8 @@ int wmp_esplus_adapter_enable_experimental_flush(wmp_esplus_adapter_t *adapter, 
 int wmp_esplus_adapter_has_experimental_flush(const wmp_esplus_adapter_t *adapter);
 wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     wmp_esplus_adapter_t *adapter, wmp_esplus_stream_e stream, unsigned timeout_ms);
+wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
+    wmp_esplus_adapter_t *adapter, unsigned timeout_ms);
 int wmp_esplus_adapter_set_low_latency_mode(
     wmp_esplus_adapter_t *adapter, int mode, int *raw_status);
 

@@ -152,6 +152,16 @@ void EsplusDiag_RecordFirstGenIdr(
     uint64_t gen,
     int64_t pts_ms,
     uint64_t accepted_mono_ms);
+/*
+ * SET-only experimental ESPlus controls for the TV validation harness.
+ * They are disabled unless WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 is present in the
+ * native service environment. These controls do not alter normal startup.
+ */
+int esplus_experimental_flush_set_enabled(int enabled);
+wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
+    wmp_esplus_stream_e stream, unsigned timeout_ms);
+int esplus_experimental_set_low_latency_mode(int mode, int *raw_status);
+
 void esplus_close(void);
 
 #endif

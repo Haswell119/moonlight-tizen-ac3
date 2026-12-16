@@ -481,142 +481,12 @@ static int s_base_n;
 static int32_t s_base_min;
 static volatile int32_t s_lead0;
 
-static void nudge_reset(void)
-{
-    uint64_t now_ms = esplus_mono_ms();
-    if (s_nudge_sat_consecutive_samples && s_nudge_sat_last_ms &&
-        now_ms >= s_nudge_sat_last_ms)
-        s_nudge_sat_total_ms += now_ms - s_nudge_sat_last_ms;
-    s_nudge_sat_since_ms = 0;
-    s_nudge_sat_last_ms = 0;
-    s_nudge_sat_consecutive_samples = 0;
-    __atomic_store_n(&s_corr_us, 0, __ATOMIC_RELAXED);
-    s_base_n = 0;
-    s_base_min = 0;
-    s_lead0 = 0;
-}
-
-static void nudge(int32_t lead, uint64_t now_ms)
-{
-    int64_t err, step, cap, correction_us, previous_correction_us;
-    int target = esplus_cfg.target_depth_ms;
-
-    if (esplus_lat_mode() != ESPLUS_LAT_NUDGE) return;
-    if (s_base_n < NUDGE_BASE_TICKS) {
-        if (!s_base_n || lead < s_base_min) s_base_min = lead;
-        if (++s_base_n < NUDGE_BASE_TICKS) return;
-        s_lead0 = s_base_min > 0 ? s_base_min : 1;
-        MLT("nudge: baseline lead=%dms target=%dms", s_lead0, target);
-    }
-    if (!s_tick_prev_ms) return;
-
-    err = (int64_t)lead - target;
-    step = (int64_t)esplus_cfg.nudge_max_ms_per_s *
-           (int64_t)(now_ms - s_tick_prev_ms);
-    correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
-    previous_correction_us = correction_us;
-    if (err > NUDGE_HYST_MS)
-        correction_us += err * 1000 < step ? err * 1000 : step;
-    else if (err < -NUDGE_HYST_MS)
-        correction_us -= -err * 1000 < step * NUDGE_BACKOFF
-            ? -err * 1000 : step * NUDGE_BACKOFF;
-
-    cap = ((int64_t)s_lead0 - target) * 1000;
-    if (cap < 0) cap = 0;
-    if (correction_us > cap) correction_us = cap;
-    if (correction_us > 1000000) correction_us = 1000000;
-    if (correction_us < -1000000) correction_us = -1000000;
-    __atomic_store_n(&s_corr_us, correction_us, __ATOMIC_RELAXED);
-    if (correction_us != previous_correction_us &&
-        now_ms >= s_diag_nudge_calc_log_ms &&
-        now_ms - s_diag_nudge_calc_log_ms >= 1000) {
-        s_diag_nudge_calc_log_ms = now_ms;
-        MLT("nudge correction calculated lead_ms=%d target_ms=%d elapsed_ms=%llu previous_corr_us=%lld new_corr_us=%lld delta_us=%lld",
-            lead, target, (unsigned long long)(now_ms - s_tick_prev_ms),
-            (long long)previous_correction_us, (long long)correction_us,
-            (long long)(correction_us - previous_correction_us));
-    }
-}
-
-int64_t esplus_correction_us(void)
-{
-    return __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
-}
-
-void esplus_video_pts_correction_snapshot(int64_t *correction_us)
-{
-    if (!correction_us) return;
-    *correction_us = 0;
-    if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
-        esplus_lat_mode() == ESPLUS_LAT_NUDGE)
-        *correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
-}
-
-uint64_t esplus_video_pts_apply_correction(uint64_t pts_ns, int64_t correction_us)
-{
-    uint64_t magnitude_us, correction_ns;
-    if (correction_us == 0) return pts_ns;
-    magnitude_us = correction_us < 0
-        ? (uint64_t)(-(correction_us + 1)) + 1u
-        : (uint64_t)correction_us;
-    correction_ns = magnitude_us > UINT64_MAX / 1000ull
-        ? UINT64_MAX : magnitude_us * 1000ull;
-    if (correction_us > 0)
-        return pts_ns > correction_ns ? pts_ns - correction_ns : 0;
-    return UINT64_MAX - pts_ns < correction_ns
-        ? UINT64_MAX : pts_ns + correction_ns;
-}
-
-#ifdef WMP_ESPLUS_PACING_HARNESS
-void esplus_nudge_test_set_state(int session_active, int64_t correction_us)
-{
-    esplus_cfg.latency_mode = session_active ? ESPLUS_LAT_NUDGE : ESPLUS_LAT_OFF;
-    __atomic_store_n(&s_session_active, session_active != 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_corr_us, correction_us, __ATOMIC_RELAXED);
-}
-#endif
-int esplus_catchup_completed(void)
-{
-    return __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_COMPLETED;
-}
-
-int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
-{
-    if (!out) return -1;
-#ifndef WMP_NUDGE_OBSERVER_ENABLE
-    memset(out, 0, sizeof(*out));
-    out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
-    out->diagnostic.severity = NUDGE_SEVERITY_NONE;
-    out->candidate = NUDGE_DIAG_UNAVAILABLE;
-    return 0;
-#else
-    if (!nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
-        memset(out, 0, sizeof(*out));
-        out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
-        out->diagnostic.severity = NUDGE_SEVERITY_NONE;
-        out->candidate = NUDGE_DIAG_UNAVAILABLE;
-        return 0;
-    }
-    nudge_obs_transport_consume(
-        &s_nudge_obs_transport, esplus_mono_ms(), out);
-    if (out->diagnostic.state == NUDGE_DIAG_OPTIMAL &&
-        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_DEGRADED) {
-        __atomic_store_n(&s_startup_sync_observer_recovered, 1, __ATOMIC_RELEASE);
-        if (!__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE))
-            nudge_obs_transport_set_enabled(&s_nudge_obs_transport, false);
-    }
-    return 0;
-#endif
-}
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
 uint64_t esplus_mono_ms(void);
+
 int esplus_video_sync_status(void)
 {
-    int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
-    if (state == STARTUP_SYNC_IN_PROGRESS) return 0;
-    if (state == STARTUP_SYNCED) return 1;
-    if (state == STARTUP_SYNC_DEGRADED) return 3;
-    return __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) ? 2 : 4;
+    return esplus_video_ready() ? 1 : 0;
 }
 
 int esplus_video_ready(void)
@@ -626,92 +496,12 @@ int esplus_video_ready(void)
     if (test_override >= 0)
         return test_override;
 #endif
-    uint64_t playing_ms = 0;
-    int ready = 0;
-    int release_startup_audio = 0;
-
+    int ready;
     pthread_mutex_lock(&s_lock);
-    if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
-        int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
-        uint64_t now_ms = esplus_mono_ms();
-        int startup_video_evidence =
-            __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0 &&
-            __atomic_load_n(&s_startup_idr_ready, __ATOMIC_ACQUIRE);
-        int startup_seek_timeout =
-            __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE) == NATIVE_SEEK_OWNER_STARTUP &&
-            __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
-            s_startup_seek_deadline_ms && now_ms >= s_startup_seek_deadline_ms;
-        int startup_budget_timeout =
-            s_startup_sync_deadline_ms && now_ms >= s_startup_sync_deadline_ms;
-        if (state == STARTUP_SYNC_IN_PROGRESS && startup_video_evidence &&
-            (startup_seek_timeout || startup_budget_timeout)) {
-            __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
-            state = STARTUP_SYNC_DEGRADED;
-            if (startup_seek_timeout)
-                MLT("startup sync: seek callback timeout after %u ms; DEGRADED; NUDGE/catchup remain gated until callback pending=%d owner=%d",
-                    STARTUP_SEEK_TIMEOUT_MS,
-                    __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE),
-                    __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE));
-            if (startup_budget_timeout)
-                MLT("startup sync: global budget expired after %u ms; DEGRADED; NUDGE/catchup remain gated until callback pending=%d owner=%d",
-                    STARTUP_SYNC_BUDGET_MS,
-                    __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE),
-                    __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE));
-        }
-        if (state == STARTUP_SYNC_IN_PROGRESS &&
-            __atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE) &&
-            __atomic_load_n(&s_startup_seek_done, __ATOMIC_ACQUIRE) &&
-            __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0 &&
-            __atomic_load_n(&s_startup_idr_ready, __ATOMIC_ACQUIRE) &&
-            !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
-            wmp_esplus_adapter_get_playing_time(&s_adapter, &playing_ms)) {
-            if (!__atomic_load_n(&s_startup_clock_sample_valid, __ATOMIC_ACQUIRE)) {
-                s_startup_clock_sample_ms = playing_ms;
-                __atomic_store_n(&s_startup_clock_sample_valid, 1, __ATOMIC_RELEASE);
-            } else if (playing_ms > s_startup_clock_sample_ms) {
-                int64_t residual = (int64_t)s_last_video_pts_ms - (int64_t)playing_ms;
-                uint64_t residual_abs = residual < 0 ? (uint64_t)(-residual) : (uint64_t)residual;
-                if (residual_abs <= STARTUP_SYNC_THRESHOLD_MS) {
-                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNCED, __ATOMIC_RELEASE);
-                    if (__atomic_exchange_n(&s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL))
-                        release_startup_audio = 1;
-                    MLT("startup sync: residual_depth_ms=%lld within inclusive threshold_ms=%u; SYNCED",
-                        (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
-                    state = STARTUP_SYNCED;
-                } else if (s_startup_sync_deadline_ms && now_ms < s_startup_sync_deadline_ms &&
-                           !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {
-                    __atomic_store_n(&s_startup_retry_requested, 1, __ATOMIC_RELEASE);
-                    __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
-                    MLT("startup sync: residual_depth_ms=%lld exceeds threshold_ms=%u; retry requested",
-                        (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
-                } else {
-                    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
-                    if (__atomic_exchange_n(&s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL))
-                        release_startup_audio = 1;
-                    MLT("startup sync: residual_depth_ms=%lld exceeds threshold_ms=%u; no retry budget remains, DEGRADED",
-                        (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
-                    state = STARTUP_SYNC_DEGRADED;
-                }
-            }
-        }
-        ready = state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
-    }
-#ifdef WMP_NUDGE_OBSERVER_ENABLE
-    if (__atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) == STARTUP_SYNC_DEGRADED &&
-        !__atomic_load_n(&s_startup_sync_observer_recovered, __ATOMIC_ACQUIRE)) {
-        nudge_observer_ensure_init_locked();
-        nudge_obs_transport_set_enabled(&s_nudge_obs_transport, true);
-    }
-#endif
+    ready = s_pl != NULL &&
+        __atomic_load_n(&s_started, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0;
     pthread_mutex_unlock(&s_lock);
-    if (release_startup_audio)
-        AudEsplus_EndCatchupSeek(1);
-    if (ready && __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 0) {
-        int activation_result = esplus_session_activate();
-        if (activation_result != 0)
-            MLT("startup sync: automatic ordinary-policy activation returned %d",
-                activation_result);
-    }
     return ready;
 }
 
@@ -720,8 +510,6 @@ int esplus_session_active(void)
     return __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1;
 }
 
-/* Called while audio_opus.c holds s_audio_pending_lock, making the policy
- * baseline reset and the first active-session audio admission one boundary. */
 void esplus_session_mark_active(void)
 {
     __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
@@ -729,35 +517,9 @@ void esplus_session_mark_active(void)
 
 int esplus_session_activate(void)
 {
-    int expected = 0;
-    int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
-
-    if (state != STARTUP_SYNCED && state != STARTUP_SYNC_DEGRADED) {
-        MLT("session activation rejected: startup sync state=%d", state);
+    if (!__atomic_load_n(&s_started, __ATOMIC_ACQUIRE))
         return -1;
-    }
-    if (!__atomic_compare_exchange_n(&s_session_active, &expected, 2, 0,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-        return expected == 1 ? 0 : -1;
-
-    pthread_mutex_lock(&s_lock);
-    if (__atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) != CATCHUP_IDLE) {
-        __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
-        pthread_mutex_unlock(&s_lock);
-        MLT("session activation rejected: ordinary catchup state was not idle");
-        return -1;
-    }
-    nudge_reset();
-    s_tick_prev_ms = 0;
-    s_catchup_hits = 0;
-    pthread_mutex_unlock(&s_lock);
-
-    esplus_frame_pacing_invalidate();
-    AudEsplus_ActivateSessionAudioSync();
-    /* Keep this idempotent for harnesses and alternate audio stubs. The
-     * production audio backend publishes active while holding its FIFO lock. */
     __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
-    MLT("startup sync: ordinary session policies enabled");
     return 0;
 }
 

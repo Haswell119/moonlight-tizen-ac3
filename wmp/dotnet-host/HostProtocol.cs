@@ -214,7 +214,7 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int PerformanceStats;
-            internal int GameMode;
+            internal int LowLatencyMode;
             internal int DisableWarnings;
             internal int DebugMode;
             internal int DeferExitUntilReleased;
@@ -558,8 +558,6 @@ namespace MoonlightWmpHost
                 invalidField = "opticalOutputEnabled";
             else if (!TryBool(Arg(bundle, "performanceStats"), out value.PerformanceStats))
                 invalidField = "performanceStats";
-            else if (!TryBool(Arg(bundle, "gameMode"), out value.GameMode))
-                invalidField = "gameMode";
             else if (value.Width <= 0) invalidField = "w";
             else if (value.Height <= 0) invalidField = "h";
             else if (value.Fps <= 0) invalidField = "fps";
@@ -569,6 +567,15 @@ namespace MoonlightWmpHost
                      value.VideoCodec != "AV1") invalidField = "videoCodec";
             else if (value.AudioConfig != "Stereo" && value.AudioConfig != "51Surround" &&
                      value.AudioConfig != "71Surround") invalidField = "audioConfig";
+
+            if (invalidField == null)
+            {
+                string lowLatencyMode = Arg(bundle, "lowLatencyMode");
+                if (!String.IsNullOrEmpty(lowLatencyMode) &&
+                    (!TryInt(lowLatencyMode, out value.LowLatencyMode) ||
+                     (value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310)))
+                    invalidField = "lowLatencyMode";
+            }
 
             if (invalidField == null)
             {
@@ -1863,7 +1870,7 @@ namespace MoonlightWmpHost
                 ", codecMode=" + DiagnosticArgument(bundle, "codecMode", false) +
                 ", hdr=" + DiagnosticArgument(bundle, "hdr", false) +
                 ", fullRange=" + DiagnosticArgument(bundle, "fullRange", false) +
-                ", gameMode=" + DiagnosticArgument(bundle, "gameMode", false) +
+                ", lowLatencyMode=" + DiagnosticArgument(bundle, "lowLatencyMode", false) +
                 ", opticalOutputEnabled=" + DiagnosticArgument(bundle, "opticalOutputEnabled", false) +
                 ", audioPlaybackMode=" + DiagnosticArgument(bundle, "audioPlaybackMode", false) +
                 ", debugMode=" + DiagnosticArgument(bundle, "debugMode", false) +
@@ -2448,7 +2455,6 @@ namespace MoonlightWmpHost
             int result = -1;
             bool videoReady = false;
             bool startupWatchdogRearmedAtVideoStart = false;
-            bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
@@ -2501,12 +2507,12 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioConfig = request.AudioConfig;
                 nativeConfig.FullRange = request.FullRange;
                 nativeConfig.AudioEnabled = request.AudioEnabled;
-                nativeConfig.GameMode = request.GameMode;
                 nativeConfig.DebugMode = request.DebugMode;
                 nativeConfig.DolbyPassthroughEnabled = request.OpticalOutputEnabled;
                 nativeConfig.PerformanceStatsEnabled = 0;
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
+                nativeConfig.LowLatencyMode = request.LowLatencyMode;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));
@@ -2787,16 +2793,6 @@ namespace MoonlightWmpHost
                     }
 
 
-                    if (videoReady && !gameModeStatusPublished)
-                    {
-                        int cloudGameModeStatus = _engine.GetCloudGameModeStatus();
-                        if (cloudGameModeStatus >= 0)
-                        {
-                            Event(appId, remotePort, "GameModeStatus: " +
-                                (cloudGameModeStatus != 0 ? "1" : "0"), null);
-                            gameModeStatusPublished = true;
-                        }
-                    }
                     if (DateTime.UtcNow >= nextStatsMessage)
                     {
                         // Encryption status belongs to the stream transition, not to

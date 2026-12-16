@@ -122,7 +122,8 @@ typedef enum {
     WMP_ESPLUS_CALL_NATIVE_FAILURE,
     WMP_ESPLUS_CALL_INVALID_ARGUMENT,
     WMP_ESPLUS_CALL_MISSING_FUNCTION,
-    WMP_ESPLUS_CALL_UNCLASSIFIED
+    WMP_ESPLUS_CALL_UNCLASSIFIED,
+    WMP_ESPLUS_CALL_NOT_SUPPORTED
 } wmp_esplus_call_status_e;
 
 typedef struct {
@@ -224,7 +225,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     wmp_esplus_adapter_t *adapter, wmp_esplus_stream_e stream, unsigned timeout_ms);
 wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
     wmp_esplus_adapter_t *adapter, unsigned timeout_ms);
-int wmp_esplus_adapter_set_low_latency_mode(
+wmp_esplus_call_result_t wmp_esplus_adapter_set_low_latency_mode(
     wmp_esplus_adapter_t *adapter, int mode, int *raw_status);
 
 void wmp_esplus_adapter_unbind(wmp_esplus_adapter_t *adapter);

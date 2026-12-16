@@ -18,7 +18,6 @@
 #include "errors.h"
 #include "esplus_stats.h"
 #include "esplus_player.h"
-#include "engine_avoc.h"
 #include "mlengine.h"
 #include "mldiag.h"
 #include "mltrace.h"
@@ -230,7 +229,7 @@ static void cl_stageComplete(int stage) {
 
 /* Shared tail of both start paths: callbacks, LiStartConnection, input.
    Uses g_sc/g_si. Returns 0 or 1 (LiStartConnection failed). */
-static int start_connection(int game_mode) {
+static int start_connection(void) {
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   g_stream_info_last_time_ms = 0;  /* First poll establishes the post-handshake baseline. */
   g_stream_info_last_video_bytes = 0;
@@ -327,9 +326,6 @@ static int start_connection(int game_mode) {
                     (const unsigned char *)g_sc.remoteInputAesKey, 0, rtspscheme };
   { unsigned id; memcpy(&id, g_sc.remoteInputAesIv, 4); dc.rikeyid = (int)ntohl(id); }   /* rikeyid is the IV's first 4 bytes, big-endian */
   mldiag_reset(&dc);
-  /* Initialize AVOC session state before Common C can start renderer callbacks. */
-  ml_avoc_cloud_game_mode_session_begin(game_mode);
-
   /* Publish the active state before Common C starts its worker threads.
    * connectionTerminated may be called from a renderer callback as soon as
    * LiStartConnectionEx starts processing. Setting g_running after the call
@@ -339,7 +335,6 @@ static int start_connection(int game_mode) {
                                 g_audio_enabled);
   if (err != 0) {
     __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
-    ml_avoc_cloud_game_mode_session_end();
     fprintf(stderr, "[ml] LiStartConnectionEx failed: %d\n", err);
     MLT("start_connection -> 1 (LiStartConnectionEx %d)", err);
     return 1;
@@ -451,8 +446,6 @@ int ml_engine_video_ready(void) {
     if (ready)
       __atomic_store_n(&g_video_ready_latched, 1, __ATOMIC_RELEASE);
   }
-  if (ready)
-    ml_avoc_cloud_game_mode_on_video_ready_tick();
   return ready;
 }
 
@@ -635,13 +628,8 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
       ? (uint32_t)(combined_render_us / combined_rendered) : 0;
 
 #ifdef MLT_TRACE
-  /*
-   * Compare actual ESPlus pipeline behaviour with the accepted Cloud Game
-   * Mode state. These rolling averages come from total_decode_us /
-   * total_render_us deltas; depth_ms is the current playback-queue depth.
-   */
-  MLT("ESPlus pipeline: game_mode=%d depth_ms=%d avg_decode_us=%u avg_render_us=%u decoded=%llu rendered=%llu decoded_rendered_delta=%lld window_ms=%llu",
-      ml_avoc_cloud_game_mode_status(),
+  /* Correlate ESPlus decode/render throughput with the native playback queue. */
+  MLT("ESPlus pipeline: depth_ms=%d avg_decode_us=%u avg_render_us=%u decoded=%llu rendered=%llu decoded_rendered_delta=%lld window_ms=%llu",
       __atomic_load_n(&esplus_stats.depth_ms, __ATOMIC_RELAXED),
       out->average_decode_us, out->average_render_us,
       (unsigned long long)combined_decoded,
@@ -731,10 +719,6 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out) {
 
 int ml_engine_last_error(char *buf, int len) { return mldiag_last(buf, len); }
 
-int ml_engine_get_cloud_game_mode_status(void) {
-  return ml_avoc_cloud_game_mode_status();
-}
-
 int ml_engine_running(void) {   /* polled every 500 ms by the host: trace only changes */
   static int last = -1; int r = __atomic_load_n(&g_running, __ATOMIC_ACQUIRE);
   if (r != last) { MLT("ml_engine_running -> %d", r); last = r; }
@@ -765,11 +749,6 @@ void ml_engine_stop(void) {
   } else {
     MLT("ml_engine_stop phase=connection_stop_skipped reason=no_active_connection");
   }
-  /*
-   * End the AVOC session only after ESPlus releases the player. The AVOC
-   * module serializes this OFF against any in-flight activation or rollback.
-   */
-  ml_avoc_cloud_game_mode_session_end();
   MLT("ml_engine_stop phase=complete");
 }
 
@@ -803,7 +782,11 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               const char *gfe_version, const char *rtsp_url,
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
-                              int game_mode) {
+                              int game_mode, int low_latency_mode) {
+  (void)game_mode;
+  if (low_latency_mode != 0 && low_latency_mode != 0x310)
+    return invalid_settings(width, height, fps, bitrate_kbps, "unsupported low-latency mask");
+  esplus_configure_low_latency_mode_for_next_player(low_latency_mode);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
@@ -869,7 +852,7 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
   g_si.rtspSessionUrl = g_sess_rtsp[0] ? g_sess_rtsp : NULL;
   g_si.serverCodecModeSupport = server_codec_mode_support ? server_codec_mode_support : SCM_H264;
 
-  int rc = start_connection(game_mode != 0);
+  int rc = start_connection();
   MLT("ml_engine_start_session -> %d", rc);
   return rc;
 }
@@ -881,7 +864,7 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *audio_config) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, 0, 1, 0);
+                            audio_config, 0, 1, 0, 0);
 }
 
 int ml_engine_start_session_v2(const char *host, int width, int height, int fps, int bitrate_kbps,
@@ -892,11 +875,15 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
                                int game_mode) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, full_range, audio_enabled, game_mode);
+                            audio_config, full_range, audio_enabled, game_mode, 0);
 }
 
 int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
+    return GS_INVALID;
+  int low_latency_mode = config->struct_size >= (int32_t)sizeof(*config)
+      ? config->low_latency_mode : 0;
+  if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return GS_INVALID;
 
   /* The experimental live path does not run the legacy correction stages.
@@ -906,17 +893,18 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);
-  AudEsplus_SetAudioPlaybackMode(config->struct_size >= (int32_t)sizeof(*config)
+  AudEsplus_SetAudioPlaybackMode(config->struct_size >=
+      (int32_t)offsetof(ml_engine_session_config, low_latency_mode)
       ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
   ml_engine_set_dolby_passthrough_enabled(
       config->audio_enabled && config->dolby_passthrough_enabled);
   ml_engine_set_performance_stats_enabled(config->performance_stats_enabled);
   ml_engine_set_connection_warnings_enabled(config->connection_warnings_enabled);
 
-  return ml_engine_start_session_v2(
+  return start_session_impl(
       config->host, config->width, config->height, config->fps, config->bitrate_kbps,
       config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
       config->rtsp_url, config->server_codec_mode_support, config->video_codec,
       config->hdr, config->audio_config, config->full_range, config->audio_enabled,
-      config->game_mode);
+      0, low_latency_mode);
 }

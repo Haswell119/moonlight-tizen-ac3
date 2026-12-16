@@ -19,9 +19,6 @@ typedef enum ml_engine_audio_playback_mode {
 
 /* 1 while a session is active, 0 once it has ended (host drop / error / stop). */
 int  ml_engine_running(void);
-/* -1 while an enabled request is pending; 1 after ON succeeds; 0 otherwise. */
-int  ml_engine_get_cloud_game_mode_status(void);
-
 /* Block until the session ends or ml_engine_stop() is called. */
 void ml_engine_wait(void);
 
@@ -196,6 +193,8 @@ typedef struct ml_engine_session_config {
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
+  /* Optional WMP/ESPlus SET mask: 0 (default) or 0x310 (device validation). */
+  int32_t low_latency_mode;
 
 } ml_engine_session_config;
 int ml_engine_start_session_config(const ml_engine_session_config *config);

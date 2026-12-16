@@ -90,7 +90,8 @@ function startESPlusPlayerSession(args, sessionId) {
     videoCodec: args[25],
     hdr: args[26],
     fullRange: args[27],
-    gameMode: !!args[28],
+    // Default remains zero. Set this to 0x310 only for the controlled WMP device test.
+    lowLatencyMode: window.WMP_ESPLUS_LOW_LATENCY_MODE === 0x310 ? 0x310 : 0,
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
     hardwareMetricsUrl: hardwareMetricsSupported

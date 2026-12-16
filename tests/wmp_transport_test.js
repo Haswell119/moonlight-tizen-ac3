@@ -12,7 +12,6 @@ const errorEntries = [];
 const manifest = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/tizen-manifest.xml'), 'utf8');
 const hostProtocol = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/HostProtocol.cs'), 'utf8');
 const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/EngineApi.cs'), 'utf8');
-const engineAvoc = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_avoc.c'), 'utf8');
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
 const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
@@ -32,7 +31,6 @@ assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") 
   commonJs.includes("typeof canvas.getContext !== 'function'") &&
   commonJs.includes('canvas: canvas,'),
   'Emscripten SDL/WebGL must receive the existing HTML canvas explicitly through Module.canvas');
-const avocInvestigation = fs.readFileSync(path.join(__dirname, '../wmp/AVOC-TIZEN60-INVESTIGATION.md'), 'utf8');
 // EMSS terminal notification is a teardown-complete signal, not a stop request.
 const emssStopHandler = emssMain.slice(
   emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'),
@@ -93,54 +91,43 @@ assert.ok(emssStartupFailure.includes('if (!me->m_ConnectionCancelled)') &&
   !emssStartupFailure.includes('std::to_string(me->m_ConnectionCancelled ? 0 : err)'),
   'failed setup must close EMSS before notification, while cancellation leaves teardown to the stop worker');
 
-assert.ok(/typedef int \(\*avoc_set_cloud_game_mode_fn\)\(int onoff\)/.test(engineAvoc) &&
-  engineAvoc.includes('s_set_cloud_game_mode(enabled)') &&
-  engineAvoc.includes('ml_avoc_set_cloud_game_mode_with_retry(int on, int max_retries)'),
-  'Cloud Game Mode setter must use the confirmed one-argument C ABI and retry wrapper');
-assert.ok(/typedef int \(\*avoc_get_cloud_game_mode_fn\)\(int \*onoff\)/.test(engineAvoc) &&
-  engineAvoc.includes('s_get_cloud_game_mode(&observed_onoff)') &&
-  engineAvoc.includes('phase=%s avoc_get_cloud_game_mode() rc=%d onoff=%d'),
-  'trace-only Cloud Game Mode getter must log its return code and observed state');
-assert.ok(!engineAvoc.includes('avoc_get_low_input_lag_status') &&
-  !engineAvoc.includes('s_get_low_input_lag_status'),
-  'the unhelpful AVE Low Input Lag getter must not be resolved or called');
-assert.ok(engineApi.includes('ESPlus pipeline: game_mode=%d depth_ms=%d avg_decode_us=%u avg_render_us=%u') &&
-  engineApi.includes('ml_avoc_cloud_game_mode_status()') &&
+assert.ok(engineApi.includes('ESPlus pipeline: depth_ms=%d avg_decode_us=%u avg_render_us=%u') &&
   engineApi.includes('out->average_decode_us') &&
   engineApi.includes('out->average_render_us') &&
   engineApi.includes('__atomic_load_n(&esplus_stats.depth_ms'),
-  'Debug traces must compare ESPlus decode/render averages and queue depth against confirmed Cloud Game Mode state');
+  'Debug traces must correlate ESPlus decode/render averages with queue depth');
+
 assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
   engineApi.includes('(long long)combined_decoded - (long long)combined_rendered'),
   'persistent pipeline telemetry must expose the signed decoded/rendered interval delta');
+
 assert.ok(videoEsplus.includes('video transport stop phase=begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_complete') &&
   videoEsplus.includes('video transport stop phase=complete'),
   'video transport shutdown diagnostics must expose each join and completion phase');
+
 assert.ok(hostProtocol.includes('session_stop_requested reason=stop_session_command') &&
   hostProtocol.includes('PersistDiagnosticLines("NATIVE"') &&
   hostProtocol.includes('PersistDiagnosticLines("ESPLUS"'),
   'the explicit stop reason and native/ESPlus diagnostic streams must use the existing asynchronous persistent writer');
-assert.ok(engineAvoc.includes('log_avoc_state(phase)') &&
-  engineAvoc.includes('attempt %d/%d returned rc=%d') &&
-  engineAvoc.includes('avoc_set_cloud_game_mode_locked(1, CGM_SET_MAX_RETRIES)'),
-  'AVOC traces must retain setter retries and the deferred worker must use the shared locked setter');
-assert.ok(engineAvoc.includes('sleep(1)') &&
-  engineAvoc.indexOf('sleep(1)') < engineAvoc.indexOf('log_avoc_state("START/ENABLE")'),
-  'deferred AVOC diagnostics must retain the one-second post-setter delay');
-assert.ok(engineAvoc.includes('s_cgm_gen') &&
-  engineAvoc.includes('s_cgm_needs_off') &&
-  engineAvoc.includes('need_rollback') &&
-  engineAvoc.includes('avoc_set_cloud_game_mode_locked(0, CGM_SET_MAX_RETRIES)') &&
-  engineAvoc.includes('pthread_detach'),
-  'generation-checked activation and rollback must run in a detached worker serialized by s_lock');
-assert.ok(!avocInvestigation.includes('typedef int (*avoc_get_game_mode_fn)(int reserved, int save_type, int *mode);') &&
-  !avocInvestigation.includes('typedef int (*avoc_set_game_mode_fn)(int save_type, int mode, int'),
-  'AVOC investigation must not describe obsolete or three-argument prototypes');
-assert.ok(engineApi.includes('ml_avoc_cloud_game_mode_session_begin(game_mode)') &&
-  engineApi.includes('ml_avoc_cloud_game_mode_session_end()'),
-  'WMP must initialize and end AVOC session state around the native connection lifecycle');
+
+assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGameModeStatus') &&
+  !hostProtocol.includes('GetCloudGameModeStatus') && !supervisor.includes('libavoc.so') &&
+  !buildEngineScript.includes('engine_avoc'),
+  'WMP Cloud Game Mode must no longer call or link the AVOC route');
+
+assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
+  esplusPlayer.includes('phase=post_open_pre_prepare') &&
+  esplusPlayer.includes('s_requested_low_latency_mode'),
+  'low-latency mode must be configured on the shared ESPlus player after open and independently of flush');
+
+assert.ok(hostProtocol.includes('value.LowLatencyMode != 0x310') &&
+  hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode') &&
+  engineApiHeader.includes('int32_t low_latency_mode;') &&
+  engineApiCs.includes('public int LowLatencyMode;') &&
+  messagesJs.includes('WMP_ESPLUS_LOW_LATENCY_MODE === 0x310 ? 0x310 : 0'),
+  'the optional WMP session mask must be validated and default to zero across the WGT/host/native ABI');
 
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);

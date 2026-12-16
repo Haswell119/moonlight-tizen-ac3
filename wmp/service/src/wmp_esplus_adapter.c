@@ -569,19 +569,18 @@ int wmp_esplus_adapter_bind(
     }
     adapter->callbacks_registered = 1;
     if (api->selected_family == WMP_ESPLUS_FAMILY_SET &&
-        (api->flush || api->set_flush_done_cb || api->set_low_latency_mode)) {
+        (api->flush || api->set_flush_done_cb)) {
         set_flush_state_t *state = set_flush_state_create();
         if (state) {
             adapter->experimental_flush_state = state;
-            ABI_LOG("SET experimental capability state ready flush=%s callback=%s low_latency=%s; disabled by default",
+            ABI_LOG("SET experimental flush capability state ready flush=%s callback=%s; disabled by default",
                     api->flush ? "present" : "missing",
-                    api->set_flush_done_cb ? "present" : "missing",
-                    api->set_low_latency_mode ? "present" : "missing");
+                    api->set_flush_done_cb ? "present" : "missing");
         } else {
             ABI_FAIL("SET experimental capability state allocation failed player=%p", player);
         }
     } else if (api->selected_family == WMP_ESPLUS_FAMILY_SET) {
-        ABI_FAIL("SET experimental capabilities unavailable: flush, callback and low_latency symbols all missing");
+        ABI_LOG("SET experimental flush capabilities unavailable: flush and callback symbols missing");
     }
 
     ABI_LOG("adapter_bind COMPLETE family=%d callbacks_registered=1", (int)api->selected_family);
@@ -1219,49 +1218,36 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
 }
 
 
-int wmp_esplus_adapter_set_low_latency_mode(
+wmp_esplus_call_result_t wmp_esplus_adapter_set_low_latency_mode(
     wmp_esplus_adapter_t *adapter, int mode, int *raw_status)
 {
     set_low_latency_fn fn;
     int raw;
     if (raw_status) *raw_status = INT_MIN;
-    if (!adapter || !adapter->api ||
-        adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
-        !adapter->experimental_flush_state) {
-        ABI_FAIL("SET low-latency request rejected: invalid adapter or non-SET family");
-        return 0;
+    wmp_esplus_call_result_t result;
+    if (raw_status) *raw_status = INT_MIN;
+    if (!adapter || !adapter->api || !adapter->player) {
+        ABI_FAIL("SET low-latency request rejected: invalid adapter/player");
+        return stream_local_error(WMP_ESPLUS_CALL_INVALID_ARGUMENT);
     }
-    if (!adapter->api->set_low_latency_mode) {
-        ABI_FAIL("SET low-latency capability unavailable: symbol missing");
-        return 0;
-    }
-    {
-        set_flush_state_t *state = (set_flush_state_t *)adapter->experimental_flush_state;
-        pthread_mutex_lock(&state->mutex);
-        if (!state->enabled || state->pending || state->poisoned) {
-            {
-#ifdef MLT_TRACE
-                int enabled = state->enabled;
-                int pending = state->pending;
-                int poisoned = state->poisoned;
-#endif
-                pthread_mutex_unlock(&state->mutex);
-                ABI_FAIL("SET low-latency request rejected enabled=%d flush_pending=%d channel_poisoned=%d",
-                         enabled, pending, poisoned);
-            }
-            return 0;
-        }
-        pthread_mutex_unlock(&state->mutex);
+    if (adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET) {
+        ABI_LOG("low-latency mode NOT_SUPPORTED abi=%d (SET required)",
+                (int)adapter->api->selected_family);
+        return stream_local_error(WMP_ESPLUS_CALL_NOT_SUPPORTED);
     }
     fn = (set_low_latency_fn)adapter->api->set_low_latency_mode;
-    ABI_LOG("SET low_latency_mode ENTER mode=0x%x player=%p", (unsigned)mode, adapter->player);
+    if (!fn) {
+        ABI_LOG("SET low-latency mode NOT_SUPPORTED: native symbol missing");
+        return stream_local_error(WMP_ESPLUS_CALL_MISSING_FUNCTION);
+    }
+    ABI_LOG("SET low_latency_mode ENTER mode=0x%x player=%p abi=SET",
+            (unsigned)mode, adapter->player);
     raw = fn(adapter->player, mode);
     if (raw_status) *raw_status = raw;
-    if (raw == 0)
-        ABI_LOG("SET low_latency_mode RETURN mode=0x%x raw=%d", (unsigned)mode, raw);
-    else
-        ABI_FAIL("SET low_latency_mode failed mode=0x%x raw=%d", (unsigned)mode, raw);
-    return raw == 0;
+    result = wmp_esplus_normalize_lifecycle_result(WMP_ESPLUS_FAMILY_SET, raw);
+    ABI_LOG("SET low_latency_mode RETURN mode=0x%x call_status=%d raw=%d",
+            (unsigned)mode, (int)result.status, raw);
+    return result;
 }
 
 

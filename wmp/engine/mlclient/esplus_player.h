@@ -8,6 +8,7 @@
 #include "esplus_idr_gate.h"
 
 int esplus_detect_abi_family(void);
+void esplus_configure_low_latency_mode_for_next_player(int mode);
 int esplus_create_open(void);
 int esplus_set_video_info(const wmp_esplus_video_info_t *info);
 int esplus_set_audio_info(const wmp_esplus_audio_info_t *info);
@@ -104,7 +105,6 @@ int esplus_experimental_flush_set_enabled(int enabled);
 int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms);
 wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
     wmp_esplus_stream_e stream, unsigned timeout_ms);
-int esplus_experimental_set_low_latency_mode(int mode, int *raw_status);
 
 void esplus_close(void);
 

@@ -142,10 +142,23 @@ static void ecore_runtime_unload(void)
 
 static wmp_esplus_api_t s_api;
 static wmp_esplus_adapter_t s_adapter;
+static int s_requested_low_latency_mode;
 static void *s_pl;
 static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void esplus_configure_low_latency_mode_for_next_player(int mode)
+{
+    if (mode != 0 && mode != 0x310) {
+        MLT_DIAG("ESPlus low-latency configuration rejected mode=0x%x", (unsigned)mode);
+        mode = 0;
+    }
+    pthread_mutex_lock(&s_lock);
+    s_requested_low_latency_mode = mode;
+    pthread_mutex_unlock(&s_lock);
+    MLT_DIAG("ESPlus low-latency session configuration mode=0x%x", (unsigned)mode);
+}
 
 /*
  * Native-call lifetime gate. This is deliberately independent of s_lock:
@@ -1242,6 +1255,22 @@ int esplus_create_open(void)
     }
 
 
+    if (s_requested_low_latency_mode != 0) {
+        int raw_status = INT_MIN;
+        wmp_esplus_call_result_t low_latency =
+            wmp_esplus_adapter_set_low_latency_mode(
+                &s_adapter, s_requested_low_latency_mode, &raw_status);
+        MLT_DIAG("ESPlus low-latency apply phase=post_open_pre_prepare abi=%s mode=0x%x call_status=%d raw=%d player_state=pre-prepare",
+                 wmp_esplus_family_name(s_api.selected_family),
+                 (unsigned)s_requested_low_latency_mode,
+                 (int)low_latency.status, raw_status);
+        if (low_latency.status != WMP_ESPLUS_CALL_SUCCESS)
+            MLT_DIAG("ESPlus low-latency NOT_SUPPORTED_OR_FAILED abi=%s mode=0x%x call_status=%d raw=%d",
+                     wmp_esplus_family_name(s_api.selected_family),
+                     (unsigned)s_requested_low_latency_mode, (int)low_latency.status, raw_status);
+    } else {
+        MLT("ESPlus low-latency disabled for session (mask=0)");
+    }
     esplus_native_calls_enable();
     pthread_mutex_unlock(&s_lock);
     return 1;
@@ -2170,18 +2199,6 @@ wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
     if (result.status != WMP_ESPLUS_CALL_SUCCESS)
         MLT_DIAG("wmp_esplusplayer experimental SET flush failed stream=%d status=%d raw=%d timeout_ms=%u",
                  (int)stream, (int)result.status, result.raw_status, timeout_ms);
-    return result;
-}
-
-int esplus_experimental_set_low_latency_mode(int mode, int *raw_status)
-{
-    int result;
-    if (!esplus_native_call_enter()) return 0;
-    result = wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, raw_status);
-    esplus_native_call_leave();
-    if (!result)
-        MLT_DIAG("wmp_esplusplayer experimental SET low-latency operation failed mode=0x%x raw=%d",
-                 (unsigned)mode, raw_status ? *raw_status : INT_MIN);
     return result;
 }
 

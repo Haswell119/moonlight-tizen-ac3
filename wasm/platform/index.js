@@ -7900,7 +7900,10 @@ function startGame(host, appID, appDetails, startupContext) {
   });
   startupPreparation = startupPreparation.catch(function(nativePreparationError) {
     if (!nativeServicePreparationStarted) throw nativePreparationError;
-    if (!isStreamStartupCurrent(startupGeneration)) return null;
+    if (!isStreamStartupCurrent(startupGeneration)) {
+      await abortPreparedNativeService();
+      return null;
+    }
     console.error('%c[index.js, startGame]', 'color: red;', 'Could not initialize the native WMP service before host negotiation:', nativePreparationError);
     var nativeServiceErrorDetail = nativePreparationError && nativePreparationError.message
       ? nativePreparationError.message : String(nativePreparationError);

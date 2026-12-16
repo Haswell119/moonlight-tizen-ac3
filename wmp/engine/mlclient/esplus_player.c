@@ -4136,6 +4136,72 @@ static void esplus_close_internal(void)
     }
 }
 
+
+int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms)
+{
+    wmp_esplus_call_result_t result;
+    unsigned i, completed = 0;
+    int enabled;
+
+    if (test_id < 1 || test_id > 5 || timeout_ms == 0 || timeout_ms > 30000u)
+        return -1;
+    if (test_id == 5) {
+        if (cycles == 0) cycles = 50;
+        if (cycles > 50) return -1;
+    } else {
+        cycles = 1;
+    }
+
+    pthread_mutex_lock(&s_lock);
+    if (!s_adapter.player || !s_adapter.api ||
+        s_adapter.api->selected_family != WMP_ESPLUS_FAMILY_SET) {
+        pthread_mutex_unlock(&s_lock);
+        MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=no_active_SET_player test=%d", test_id);
+        return -2;
+    }
+    enabled = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
+    if (!enabled) {
+        pthread_mutex_unlock(&s_lock);
+        MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=capability_unavailable_or_channel_busy test=%d", test_id);
+        return -3;
+    }
+
+    MLT_DIAG("wmp_esplusplayer flush-test BEGIN test=%c cycles=%u timeout_ms=%u",
+             'A' + test_id - 1, cycles, timeout_ms);
+    for (i = 0; i < cycles; ++i) {
+        if (test_id == 1) {
+            result = wmp_esplus_adapter_flush_and_wait(
+                &s_adapter, WMP_ESPLUS_STREAM_VIDEO, timeout_ms);
+        } else if (test_id == 2) {
+            result = wmp_esplus_adapter_flush_and_wait(
+                &s_adapter, WMP_ESPLUS_STREAM_AUDIO, timeout_ms);
+        } else if (test_id == 4) {
+            result = wmp_esplus_adapter_flush_both_parallel_and_wait(
+                &s_adapter, timeout_ms);
+        } else {
+            result = wmp_esplus_adapter_flush_and_wait(
+                &s_adapter, WMP_ESPLUS_STREAM_VIDEO, timeout_ms);
+            if (result.status == WMP_ESPLUS_CALL_SUCCESS)
+                result = wmp_esplus_adapter_flush_and_wait(
+                    &s_adapter, WMP_ESPLUS_STREAM_AUDIO, timeout_ms);
+        }
+        if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
+            MLT_DIAG("wmp_esplusplayer flush-test FAIL test=%c cycle=%u/%u status=%d raw=%d",
+                     'A' + test_id - 1, i + 1, cycles,
+                     (int)result.status, result.raw_status);
+            break;
+        }
+        ++completed;
+        MLT_DIAG("wmp_esplusplayer flush-test cycle COMPLETE test=%c cycle=%u/%u",
+                 'A' + test_id - 1, i + 1, cycles);
+    }
+    MLT_DIAG("wmp_esplusplayer flush-test END test=%c completed=%u requested=%u result=%s",
+             'A' + test_id - 1, completed, cycles,
+             completed == cycles ? "success" : "failure");
+    pthread_mutex_unlock(&s_lock);
+    return completed == cycles ? 0 : -4;
+}
+
 int esplus_experimental_flush_set_enabled(int enabled)
 {
     int result;

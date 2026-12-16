@@ -2125,7 +2125,7 @@
         return Promise.reject(makeError('testId must be A, B, C, D or E (or 1 through 5)'));
       return request('run_experimental_flush_test', {
         test: testId,
-        cycles: cycles === undefined ? 50 : Number(cycles),
+        cycles: cycles === undefined ? (testId === 5 ? 50 : 1) : Number(cycles),
         timeoutMs: timeoutMs === undefined ? 5000 : Number(timeoutMs)
       });
     },

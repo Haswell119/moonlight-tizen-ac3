@@ -1279,6 +1279,9 @@ void esplus_sample_tick(uint64_t now_ms)
     pthread_mutex_unlock(&s_lock);
 
     esplus_startup_sync_tick(now_ms);
+    /* Drive startup synchronization from the sampler even if the host only
+     * polls video-ready once; the host latch remains a separate consumer. */
+    (void)esplus_video_ready();
 
     if (do_catchup_seek) {
         int audio_barrier = !catchup_audio_enabled || AudEsplus_BeginCatchupSeek();

@@ -1738,6 +1738,8 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     uint64_t completed_ms, start_enter_ns = 0, start_return_ns = 0;
     int start_player = 0, report_start_failure = 0;
     int log_first_video = 0, log_first_audio = 0;
+    int prepared_state = 0, prepare_ok_state = 0;
+    int start_tried_state = 0, start_failed_state = 0;
 
     if (video_diagnostic) {
         memset(video_diagnostic, 0, sizeof(*video_diagnostic));
@@ -1790,13 +1792,17 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
         int log_prestart_audio = !s_first_audio_prestart_logged;
         if (log_prestart_audio) s_first_audio_prestart_logged = 1;
+        prepared_state = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
+        prepare_ok_state = s_prepare_ok;
+        start_tried_state = s_start_tried;
+        start_failed_state = s_start_failed;
         result.status = WMP_ESPLUS_SUBMIT_REJECTED;
         pthread_mutex_unlock(&s_lock);
         if (log_prestart_audio)
             MLT_DIAG("ESPlus pre-start audio discarded pts_ns=%llu prepared=%d prepare_ok=%d start_tried=%d start_failed=%d",
                      (unsigned long long)packet->pts_ns,
-                     __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE),
-                     s_prepare_ok, s_start_tried, s_start_failed);
+                     prepared_state, prepare_ok_state,
+                     start_tried_state, start_failed_state);
         if (audio_diagnostic) audio_diagnostic->status = result.status;
         return result;
     }
@@ -1806,11 +1812,13 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         int log_prestart_video = packet->type == WMP_ESPLUS_STREAM_VIDEO &&
                                  !s_first_video_prestart_logged;
         if (log_prestart_video) s_first_video_prestart_logged = 1;
+        prepared_state = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
+        prepare_ok_state = s_prepare_ok;
         pthread_mutex_unlock(&s_lock);
         if (log_prestart_video)
             MLT_DIAG("ESPlus pre-prepare video discarded pts_ns=%llu prepared=%d prepare_ok=%d",
                      (unsigned long long)packet->pts_ns,
-                     __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE), s_prepare_ok);
+                     prepared_state, prepare_ok_state);
         if (video_diagnostic) video_diagnostic->submit_result = result;
         if (audio_diagnostic) audio_diagnostic->status = result.status;
         return result;

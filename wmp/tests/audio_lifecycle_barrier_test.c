@@ -629,6 +629,7 @@ static bool test_live_feed_during_prepare(void)
     wmp_esplus_submit_result_t video_before_prepare;
     wmp_esplus_submit_result_t audio_before_prepare;
     wmp_esplus_submit_result_t video_after_prepare;
+    unsigned starts_before_prepare_callback;
     bool ok;
 
     reset_lifecycle();
@@ -666,6 +667,7 @@ static bool test_live_feed_during_prepare(void)
     packet.pts_ns = 1000000ull;
     packet.duration_ns = 20000000ull;
     audio_before_prepare = esplus_submit_internal(&packet, NULL, NULL);
+    starts_before_prepare_callback = g_stub_start_calls;
 
     /* The callback, not packet arrival, is what unlocks start(). */
     on_prepared(true, NULL);
@@ -676,6 +678,7 @@ static bool test_live_feed_during_prepare(void)
     ok = video_before_prepare.status == WMP_ESPLUS_SUBMIT_SUCCESS &&
          audio_before_prepare.status == WMP_ESPLUS_SUBMIT_SUCCESS &&
          video_after_prepare.status == WMP_ESPLUS_SUBMIT_SUCCESS &&
+         starts_before_prepare_callback == 0 &&
          g_stub_submit_calls == 3 &&
          g_stub_start_calls == 1 &&
          __atomic_load_n(&s_started, __ATOMIC_ACQUIRE) &&

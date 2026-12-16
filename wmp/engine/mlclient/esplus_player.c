@@ -1740,6 +1740,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     uint64_t completed_ms, start_enter_ns = 0, start_return_ns = 0;
     int start_player = 0, report_start_failure = 0;
     int log_first_video = 0, log_first_audio = 0;
+    int log_start_video_accepted = 0;
     int prepared_state = 0, prepare_ok_state = 0;
     int start_tried_state = 0, start_failed_state = 0;
 
@@ -1946,8 +1947,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             __atomic_fetch_add(&esplus_stats.submitted, 1, __ATOMIC_RELAXED);
             if (s_start_submit_inflight) {
                 s_start_submit_inflight = 0;
-                MLT_DIAG("ESPlus first video packet accepted; audio submission gate released pts_ns=%llu",
-                         (unsigned long long)packet->pts_ns);
+                log_start_video_accepted = 1;
             }
         } else if (packet->type == WMP_ESPLUS_STREAM_AUDIO) {
             s_last_audio_pts_ms = packet->pts_ns / 1000000ull;
@@ -1960,6 +1960,10 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         s_start_submit_inflight = 0;
     }
     pthread_mutex_unlock(&s_lock);
+
+    if (log_start_video_accepted)
+        MLT_DIAG("ESPlus first video packet accepted; audio submission gate released pts_ns=%llu",
+                 (unsigned long long)packet->pts_ns);
 
     esplus_native_call_leave();
     if (__atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE))

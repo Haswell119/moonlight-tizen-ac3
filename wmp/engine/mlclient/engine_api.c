@@ -884,10 +884,11 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return GS_INVALID;
 
-  /* The experimental live path does not run the legacy correction stages.
-   * Keep the old ABI fields readable for compatibility, but force every
-   * latency/synchronization correction off in this branch. */
-  setenv("MLENGINE_LATENCY_MODE", "off", 1);
+  /* Normal preroll sessions retain the bounded legacy NUDGE policy.
+   * ESPlusPlayer gates it on the effective DisablePreroll state, not this
+   * requested preference, so a rejected low-latency activation falls back
+   * to the ordinary synchronization path. */
+  setenv("MLENGINE_LATENCY_MODE", "nudge", 1);
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);

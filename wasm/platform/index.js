@@ -7898,7 +7898,7 @@ function startGame(host, appID, appDetails, startupContext) {
     }
     return streamSettings;
   });
-  startupPreparation = startupPreparation.catch(function(nativePreparationError) {
+  startupPreparation = startupPreparation.catch(async function(nativePreparationError) {
     if (!nativeServicePreparationStarted) throw nativePreparationError;
     if (!isStreamStartupCurrent(startupGeneration)) {
       await abortPreparedNativeService();

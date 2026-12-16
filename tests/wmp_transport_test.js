@@ -396,7 +396,7 @@ assert.ok(hostProtocol.includes('_engine.GetLowLatencyModeActive() != 0') &&
   messagesJs.includes("msg.indexOf('GameModeStatus: ') === 0"),
   'the WMP overlay Game Mode indicator must use the low-latency state accepted by ESPlus, not the requested preference');
 
-const earlyNativePreparationStart = settingsJs.indexOf('startupPreparation = startupPreparation.catch(function(nativePreparationError)');
+const earlyNativePreparationStart = settingsJs.indexOf('startupPreparation = startupPreparation.catch(async function(nativePreparationError)');
 const earlyNativePreparationEnd = settingsJs.indexOf('// App-card launches use the host state already maintained by background polling.', earlyNativePreparationStart);
 const earlyNativePreparationCatch = settingsJs.slice(earlyNativePreparationStart, earlyNativePreparationEnd);
 assert.ok(earlyNativePreparationCatch.includes('nativeServicePreparationStarted') &&

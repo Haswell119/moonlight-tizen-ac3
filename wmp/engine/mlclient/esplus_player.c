@@ -234,6 +234,46 @@ static pthread_t s_opus_recovery_thread;
 static int s_opus_recovery_thread_started;
 static unsigned s_player_generation;
 
+/* Generation-scoped legacy seek coordination; never active with DisablePreroll. */
+typedef enum {
+    STARTUP_SYNC_CLOSED = 0,
+    STARTUP_SYNC_IN_PROGRESS,
+    STARTUP_SYNCED,
+    STARTUP_SYNC_DEGRADED,
+    STARTUP_SYNC_FAILED
+} startup_sync_state_e;
+
+enum {
+    NATIVE_SEEK_OWNER_NONE = 0,
+    NATIVE_SEEK_OWNER_STARTUP = 1,
+    NATIVE_SEEK_OWNER_CATCHUP = 2
+};
+enum {
+    CATCHUP_IDLE = 0,
+    CATCHUP_PENDING,
+    CATCHUP_COMPLETED,
+    CATCHUP_FAILED
+};
+
+static volatile int s_startup_sync_state = STARTUP_SYNC_CLOSED;
+static volatile int s_session_active;
+static uint64_t s_startup_expected_gen;
+static volatile int s_startup_idr_ready;
+static volatile int s_startup_clock_sample_valid;
+static uint64_t s_startup_clock_sample_ms;
+static volatile int s_startup_seek_done;
+static volatile int s_startup_seek_call_in_flight;
+static volatile int s_startup_seek_callback_fired;
+static uint64_t s_startup_sync_deadline_ms, s_startup_seek_deadline_ms;
+static uint64_t s_startup_seek_attempts;
+static volatile int s_native_seek_owner = NATIVE_SEEK_OWNER_NONE;
+static volatile int s_native_seek_in_flight;
+static uint64_t s_native_seek_seq;
+static uint64_t s_seek_seq, s_active_seek_seq;
+static int s_seek_call_in_flight, s_seek_callback_fired;
+static volatile int s_catchup_state = CATCHUP_IDLE;
+
+
 #define ESPLUS_AUDIO_BUFFER_TRACE_CAPACITY 128u
 typedef struct {
     uint32_t sequence;
@@ -1114,6 +1154,69 @@ static void on_buffer(wmp_esplus_stream_e stream, wmp_esplus_buffer_status_e sta
     }
 }
 
+
+static void on_seek_done(void *context)
+{
+    uint64_t seek_seq;
+
+    if (context && (unsigned)(uintptr_t)context !=
+        __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE)) {
+        MLT_DIAG("ignoring seek_done callback from retired ESPlus instance");
+        return;
+    }
+    /* Hard isolation, including callbacks arriving after a mode transition. */
+    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)) {
+        MLT_DIAG("ignoring seek_done callback while DisablePreroll is active");
+        return;
+    }
+
+    pthread_mutex_lock(&s_lock);
+    seek_seq = __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE);
+    if (!__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) ||
+        seek_seq == 0) {
+        MLT_DIAG("ignoring unowned seek_done callback generation=%u",
+            (unsigned)(uintptr_t)context);
+        pthread_mutex_unlock(&s_lock);
+        return;
+    }
+
+    if (__atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE) ==
+        NATIVE_SEEK_OWNER_STARTUP) {
+        if (__atomic_load_n(&s_startup_seek_call_in_flight, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&s_startup_seek_callback_fired, 1, __ATOMIC_RELEASE);
+            MLT_DIAG("startup seek_done callback arrived synchronously seq=%llu",
+                (unsigned long long)seek_seq);
+        } else {
+            __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+            s_startup_seek_deadline_ms = 0;
+            MLT("startup seek completed seq=%llu; awaiting transport resynchronization",
+                (unsigned long long)seek_seq);
+        }
+    } else if (__atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE) ==
+               NATIVE_SEEK_OWNER_CATCHUP) {
+        if (s_seek_call_in_flight) {
+            s_seek_callback_fired = 1;
+            MLT_DIAG("catch-up seek_done callback arrived synchronously seq=%llu",
+                (unsigned long long)seek_seq);
+        } else {
+            __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+            s_active_seek_seq = 0;
+            __atomic_store_n(&s_catchup_state, CATCHUP_COMPLETED, __ATOMIC_RELEASE);
+            MLT("catch-up seek completed seq=%llu", (unsigned long long)seek_seq);
+        }
+    } else {
+        MLT_DIAG("ignoring seek_done callback with unknown owner=%d seq=%llu",
+            __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE),
+            (unsigned long long)seek_seq);
+    }
+    pthread_cond_broadcast(&s_state_cv);
+    pthread_mutex_unlock(&s_lock);
+}
+
 static void on_conflict(void *context)
 {
     if (context && (unsigned)(uintptr_t)context != __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE))
@@ -1213,6 +1316,24 @@ int esplus_create_open(void)
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
 
+    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+    s_startup_clock_sample_ms = 0;
+    __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
+    s_startup_sync_deadline_ms = s_startup_seek_deadline_ms = 0;
+    s_startup_seek_attempts = 0;
+    __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+    s_seek_seq = s_active_seek_seq = 0;
+    s_seek_call_in_flight = s_seek_callback_fired = 0;
+    __atomic_store_n(&s_catchup_state, CATCHUP_IDLE, __ATOMIC_RELEASE);
+
     s_pl = wmp_esplus_adapter_create(&s_api);
     if (!s_pl) {
         wmp_esplus_close(&s_api);
@@ -1225,6 +1346,7 @@ int esplus_create_open(void)
     callbacks.buffer_status = on_buffer;
     callbacks.resource_conflicted = on_conflict;
     callbacks.eos = on_eos;
+    callbacks.seek_done = on_seek_done;
     callbacks.ready_to_prepare = on_ready;
     callbacks.prepare_async_done = on_prepared;
     __atomic_add_fetch(&s_player_generation, 1, __ATOMIC_ACQ_REL);
@@ -2351,6 +2473,24 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_opus_fallback_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
+
+    __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+    s_startup_clock_sample_ms = 0;
+    __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
+    s_startup_sync_deadline_ms = s_startup_seek_deadline_ms = 0;
+    s_startup_seek_attempts = 0;
+    __atomic_store_n(&s_native_seek_owner, NATIVE_SEEK_OWNER_NONE, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_native_seek_in_flight, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_native_seek_seq, 0, __ATOMIC_RELEASE);
+    s_seek_seq = s_active_seek_seq = 0;
+    s_seek_call_in_flight = s_seek_callback_fired = 0;
+    __atomic_store_n(&s_catchup_state, CATCHUP_IDLE, __ATOMIC_RELEASE);
     s_start_tried = 0;
     s_start_submit_inflight = 0;
     s_first_video_submit_logged = 0;

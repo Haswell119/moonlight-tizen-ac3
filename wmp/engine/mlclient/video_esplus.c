@@ -245,6 +245,7 @@ static int video_transport_wait_for_presentation_locked(
 
         if (s_video_transport_stopping || s_video_transport_paused ||
             s_video_transport_transitioning ||
+            __atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE) ||
             entry->generation != s_video_transport_generation)
             return 0;
 

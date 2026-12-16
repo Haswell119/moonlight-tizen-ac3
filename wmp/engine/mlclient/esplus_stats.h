@@ -51,9 +51,7 @@ typedef struct {
   volatile uint32_t frame_queue_delay_window_count;
 } esplus_stats_t;
 
-enum { ESPLUS_LAT_OFF, ESPLUS_LAT_NUDGE, ESPLUS_LAT_ARRIVAL };
-typedef struct { int latency_mode, target_depth_ms, nudge_max_ms_per_s, drop_after_ms,
-                 depth_poll_ms, catchup_ms; } esplus_cfg_t;
+typedef struct { int depth_poll_ms; } esplus_cfg_t;
 
 extern esplus_stats_t esplus_stats;   /* counters: update with __atomic_fetch_add(..., __ATOMIC_RELAXED) */
 extern volatile int esplus_performance_stats_enabled;
@@ -64,10 +62,6 @@ extern esplus_cfg_t esplus_cfg;       /* read once per session in esplus_create_
  * depth_poll_ms; the host test calls it with a fake clock. */
 void esplus_sample_tick(uint64_t now_ms);
 
-/* Effective latency mode: explicit setting, or automatic 60 fps default. */
-int esplus_lat_mode(void);
-/* Latency nudge (mode nudge): ms the video sink subtracts from each PTS. Lock-free. */
-int32_t esplus_correction_ms(void);
 /* Sampler sequence retained for legacy diagnostics; Stage 1 does not shed late frames. */
 uint32_t esplus_sample_seq(void);
 /* Persistent catch-up seek IDR gate accessors are defined by esplus_idr_gate.h. */

@@ -1141,8 +1141,7 @@
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'transition_hidden' ? 5000 :
-      (command === 'open_url' ? 30000 :
+    var commandTimeoutMs = command === 'open_url' ? 30000 :
       (command === 'pair' ? 60000 :
       (command === 'release_session' ? 60000 :
       (command === 'run_experimental_flush_test' ? 300000 :
@@ -1166,7 +1165,7 @@
       var engineCommands = command === 'start_session' ||
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request' || command === 'transition_hidden' ||
+        command === 'cancel_request' ||
         command === 'run_experimental_flush_test' ||
         command === 'get_surround_upmix_status' ||
         command === 'set_surround_upmix_enabled';

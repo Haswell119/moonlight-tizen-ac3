@@ -147,6 +147,54 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * Native-call lifetime gate. This is deliberately independent of s_lock:
+ * concurrent audio/video submissions may enter ESPlus together, while close
+ * prevents new entries and waits for every admitted call to return.
+ */
+static pthread_mutex_t s_lifecycle_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_lifecycle_cond = PTHREAD_COND_INITIALIZER;
+static unsigned s_lifecycle_active_calls;
+static int s_lifecycle_accepting;
+
+static int esplus_native_call_enter(void)
+{
+    int accepted;
+    pthread_mutex_lock(&s_lifecycle_lock);
+    accepted = s_lifecycle_accepting;
+    if (accepted)
+        ++s_lifecycle_active_calls;
+    pthread_mutex_unlock(&s_lifecycle_lock);
+    return accepted;
+}
+
+static void esplus_native_call_leave(void)
+{
+    pthread_mutex_lock(&s_lifecycle_lock);
+    if (s_lifecycle_active_calls > 0)
+        --s_lifecycle_active_calls;
+    if (s_lifecycle_active_calls == 0)
+        pthread_cond_broadcast(&s_lifecycle_cond);
+    pthread_mutex_unlock(&s_lifecycle_lock);
+}
+
+static void esplus_native_calls_enable(void)
+{
+    pthread_mutex_lock(&s_lifecycle_lock);
+    s_lifecycle_accepting = 1;
+    pthread_mutex_unlock(&s_lifecycle_lock);
+}
+
+static void esplus_native_calls_disable_and_wait(void)
+{
+    pthread_mutex_lock(&s_lifecycle_lock);
+    s_lifecycle_accepting = 0;
+    while (s_lifecycle_active_calls != 0)
+        pthread_cond_wait(&s_lifecycle_cond, &s_lifecycle_lock);
+    pthread_mutex_unlock(&s_lifecycle_lock);
+}
+
+
 /* Opt-in only: normal streaming startup never issues an experimental flush. */
 static void esplus_experimental_flush_configure_from_environment(void)
 {
@@ -167,6 +215,15 @@ static void drain_audio_buffer_status_events(void);
 static uint64_t esplus_mono_ns(void);
 static void esplus_audio_rebuild_maybe_resume_locked(void);
 static int prepare_watchdog_worker_start(void);
+int esplus_set_window(int width, int height)
+{
+    int result;
+    if (!esplus_native_call_enter()) return -1;
+    result = esplus_set_window_internal(width, height);
+    esplus_native_call_leave();
+    return result;
+}
+
 static int esplus_start_prepare_if_ready(void);
 static void esplus_prepare_watchdog_arm_locked(int stage, uint32_t timeout_ms);
 static void esplus_prepare_watchdog_disarm_locked(void);
@@ -834,8 +891,9 @@ static void on_error(int error, void *context)
         return;
     }
 
-    description = wmp_esplus_adapter_get_error_string(&s_adapter, error);
-    (void)description;
+    description = esplus_native_call_enter()
+        ? wmp_esplus_adapter_get_error_string(&s_adapter, error) : NULL;
+    if (description) esplus_native_call_leave();
     if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
         __atomic_fetch_add(&esplus_stats.errors, 1, __ATOMIC_RELAXED);
         __atomic_store_n(&esplus_stats.last_error, (uint32_t)error, __ATOMIC_RELAXED);
@@ -1169,6 +1227,7 @@ int esplus_create_open(void)
     }
 
 
+    esplus_native_calls_enable();
     pthread_mutex_unlock(&s_lock);
     return 1;
 }
@@ -1184,9 +1243,11 @@ static int result_to_int(wmp_esplus_call_result_t result)
 int esplus_set_video_info(const wmp_esplus_video_info_t *info)
 {
     wmp_esplus_call_result_t result;
+    if (!esplus_native_call_enter()) return -1;
     result = wmp_esplus_adapter_set_video_info(&s_adapter, info);
     if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
         MLT("video stream registration failed status=%d raw=%d", (int)result.status, result.raw_status);
+        esplus_native_call_leave();
         return result_to_int(result);
     }
 
@@ -1211,6 +1272,7 @@ int esplus_set_video_info(const wmp_esplus_video_info_t *info)
                 s_cached_video_info_valid = 0;
                 pthread_mutex_unlock(&s_lock);
                 MLT("cannot cache video codec data for player recovery");
+                esplus_native_call_leave();
                 return -1;
             }
             memcpy(codec_copy, info->codec_data, info->codec_data_size);
@@ -1224,12 +1286,14 @@ int esplus_set_video_info(const wmp_esplus_video_info_t *info)
         s_cached_video_info_valid = 1;
         pthread_mutex_unlock(&s_lock);
     }
+    esplus_native_call_leave();
     return 0;
 }
 
 int esplus_set_audio_info(const wmp_esplus_audio_info_t *info)
 {
     wmp_esplus_call_result_t result;
+    if (!esplus_native_call_enter()) return -1;
     uint32_t registered_codec = 0;
     if (info && info->mime_type == WMP_ESPLUS_AUDIO_MIME_OPUS) {
         pthread_mutex_lock(&s_lock);
@@ -1244,6 +1308,7 @@ int esplus_set_audio_info(const wmp_esplus_audio_info_t *info)
     result = wmp_esplus_adapter_set_audio_info(&s_adapter, info);
     if (result.status != WMP_ESPLUS_CALL_SUCCESS) {
         MLT("audio stream registration failed status=%d raw=%d", (int)result.status, result.raw_status);
+        esplus_native_call_leave();
         return result_to_int(result);
     }
 
@@ -1261,6 +1326,7 @@ int esplus_set_audio_info(const wmp_esplus_audio_info_t *info)
         __atomic_store_n(&esplus_stats.audio_channels, info->channels, __ATOMIC_RELAXED);
         __atomic_store_n(&esplus_stats.audio_sample_rate, info->sample_rate, __ATOMIC_RELAXED);
     }
+    esplus_native_call_leave();
     return result_to_int(result);
 }
 
@@ -1294,12 +1360,17 @@ static void *window_reveal_main(void *arg)
 
 void esplus_reveal_window(void)
 {
-    if (!s_win || !p_ecore_wl2_window_alpha_set) return;
+    if (!esplus_native_call_enter()) return;
+    if (!s_win || !p_ecore_wl2_window_alpha_set) {
+        esplus_native_call_leave();
+        return;
+    }
     if (__atomic_exchange_n(&s_window_reveal_requested, 1, __ATOMIC_ACQ_REL)) return;
     if (ecore_main_loop_thread_safe_call_sync)
         ecore_main_loop_thread_safe_call_sync(window_reveal_main, NULL);
     else
         __atomic_store_n(&s_window_reveal_requested, 0, __ATOMIC_RELEASE);
+    esplus_native_call_leave();
 }
 
 struct win_req { int w, h, rc; };
@@ -1428,7 +1499,7 @@ static void *win_destroy_main(void *arg)
     return NULL;
 }
 
-int esplus_set_window(int width, int height)
+static int esplus_set_window_internal(int width, int height)
 {
     struct win_req req;
     int n;
@@ -1515,6 +1586,10 @@ static int esplus_start_prepare_if_ready(void)
     }
     if (s_prepare_watchdog_stage == ESPLUS_WATCHDOG_STAGE_AUDIO_PREROLL)
         esplus_prepare_watchdog_disarm_locked();
+    if (!esplus_native_call_enter()) {
+        pthread_mutex_unlock(&s_lock);
+        return -1;
+    }
     __atomic_store_n(&s_prepare_started, 1, __ATOMIC_RELEASE); /* exactly once, before dropping the lock */
     s_prepare_call_inflight = 1;
     esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_PREPARE, ESPLUS_PREPARE_TIMEOUT_MS);
@@ -1536,6 +1611,7 @@ static int esplus_start_prepare_if_ready(void)
     mldiag_player("prep", result.raw_status);
     if (result.status == WMP_ESPLUS_CALL_SUCCESS)
         sampler_start();
+    esplus_native_call_leave();
 
     pthread_mutex_lock(&s_lock);
     s_prepare_call_inflight = 0;
@@ -1595,53 +1671,49 @@ int esplus_prepare(void)
     int already_requested;
 
     pthread_mutex_lock(&s_lock);
-    s_prepare_called = 1;
+    if (!s_pl || __atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE) ||
+        s_prepare_terminal) {
+        pthread_mutex_unlock(&s_lock);
+        return -1;
+    }
     already_requested = s_prepare_requested;
     if (!already_requested) {
-        /*
-         * Initialize the preparation state only once per player/session.
-         * Renderer and stream-registration paths may both request prepare;
-         * a duplicate request must not erase ready callbacks or audio
-         * registration that arrived after the first request.
-         */
         __atomic_store_n(&s_prepared, 0, __ATOMIC_RELEASE);
         s_prepare_ok = 0;
         __atomic_store_n(&s_video_ready, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_audio_ready, !s_audio_enabled, __ATOMIC_RELEASE);
-        s_prepare_failed = s_start_failed = 0;
+        s_prepare_failed = 0;
+        s_start_failed = 0;
         s_start_tried = 0;
         s_prepare_requested = 1;
         __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
-        if (!s_video_preroll_ready)
-            esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_PREROLL, ESPLUS_PREROLL_TIMEOUT_MS);
-        else if (s_audio_enabled && !s_audio_registration_done)
-            esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION, ESPLUS_AUDIO_REGISTRATION_TIMEOUT_MS);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-            s_start_tried = 0;
-    s_prepare_called = 0;
-    s_idr_t0 = s_idr_last = 0;
-    s_idr_n = s_video_tries = 0;
-    s_last_video_pts_ms = s_last_audio_pts_ms = 0;
-    s_last_audio_pts_valid = 0;
-    s_last_video_t = 0;
-    __atomic_store_n(&s_need_idr, 0, __ATOMIC_RELEASE);
-    s_fps_t0 = 0;
-    /* Serialize dlclose with a possible next esplus_create_open(). */
-    wmp_esplus_close(&s_api);
-    if (!s_prepare_terminal)
-        __atomic_store_n(&s_player_closing, 0, __ATOMIC_RELEASE);
-    pthread_cond_broadcast(&s_state_cv);
-    pthread_mutex_unlock(&s_lock);
-    if (s_win || s_disp || s_ecore) {
-        ecore_main_loop_thread_safe_call_sync(win_destroy_main, NULL);
-        ecore_shutdown();
-        ecore_runtime_unload();
-    } else {
-        ecore_runtime_unload();
+        s_prepare_called = 1;
+        if (!s_video_preroll_ready)
+            esplus_prepare_watchdog_arm_locked(
+                ESPLUS_WATCHDOG_STAGE_PREROLL, ESPLUS_PREROLL_TIMEOUT_MS);
+        else if (s_audio_enabled && !s_audio_registration_done)
+            esplus_prepare_watchdog_arm_locked(
+                ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION,
+                ESPLUS_AUDIO_REGISTRATION_TIMEOUT_MS);
+        s_idr_t0 = s_idr_last = 0;
+        s_idr_n = s_video_tries = 0;
+        s_last_video_pts_ms = s_last_audio_pts_ms = 0;
+        s_last_audio_pts_valid = 0;
+        s_last_video_t = 0;
+        __atomic_store_n(&s_need_idr, 0, __ATOMIC_RELEASE);
+        s_fps_t0 = 0;
     }
-}
+    pthread_mutex_unlock(&s_lock);
 
+    if (already_requested) {
+        MLT_DIAG("esplus_prepare duplicate request ignored");
+    } else {
+        MLT_DIAG("esplus_prepare state initialized; evaluating prepare_async");
+    }
+    return esplus_start_prepare_if_ready();
+}
 
 int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms)
 {
@@ -1668,6 +1740,11 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
         pthread_mutex_unlock(&s_lock);
         pthread_mutex_unlock(&s_recovery_lock);
         MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=no_active_SET_player test=%d", test_id);
+        return -2;
+    }
+    if (!esplus_native_call_enter()) {
+        pthread_mutex_unlock(&s_lock);
+        pthread_mutex_unlock(&s_recovery_lock);
         return -2;
     }
     enabled = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
@@ -1710,6 +1787,7 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
     MLT_DIAG("wmp_esplusplayer flush-test END test=%c completed=%u requested=%u result=%s",
              'A' + test_id - 1, completed, cycles,
              completed == cycles ? "success" : "failure");
+    esplus_native_call_leave();
     pthread_mutex_unlock(&s_recovery_lock);
     return completed == cycles ? 0 : -4;
 }
@@ -1717,9 +1795,9 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
 int esplus_experimental_flush_set_enabled(int enabled)
 {
     int result;
-    pthread_mutex_lock(&s_lock);
+    if (!esplus_native_call_enter()) return 0;
     result = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, enabled);
-    pthread_mutex_unlock(&s_lock);
+    esplus_native_call_leave();
     MLT_DIAG("wmp_esplusplayer experimental SET flush enabled_request=%d result=%d",
              enabled != 0, result);
     return result;
@@ -1729,9 +1807,13 @@ wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
     wmp_esplus_stream_e stream, unsigned timeout_ms)
 {
     wmp_esplus_call_result_t result;
-    pthread_mutex_lock(&s_lock);
+    if (!esplus_native_call_enter()) {
+        result.status = WMP_ESPLUS_CALL_INVALID_ARGUMENT;
+        result.raw_status = INT_MIN;
+        return result;
+    }
     result = wmp_esplus_adapter_flush_and_wait(&s_adapter, stream, timeout_ms);
-    pthread_mutex_unlock(&s_lock);
+    esplus_native_call_leave();
     if (result.status != WMP_ESPLUS_CALL_SUCCESS)
         MLT_DIAG("wmp_esplusplayer experimental SET flush failed stream=%d status=%d raw=%d timeout_ms=%u",
                  (int)stream, (int)result.status, result.raw_status, timeout_ms);
@@ -1741,13 +1823,268 @@ wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
 int esplus_experimental_set_low_latency_mode(int mode, int *raw_status)
 {
     int result;
-    pthread_mutex_lock(&s_lock);
+    if (!esplus_native_call_enter()) return 0;
     result = wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, raw_status);
-    pthread_mutex_unlock(&s_lock);
+    esplus_native_call_leave();
     if (!result)
         MLT_DIAG("wmp_esplusplayer experimental SET low-latency operation failed mode=0x%x raw=%d",
                  (unsigned)mode, raw_status ? *raw_status : INT_MIN);
     return result;
+}
+
+static void *opus_recovery_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        wmp_esplus_audio_info_t pcm_info;
+        int have_pcm;
+        pthread_mutex_lock(&s_lock);
+        while (!__atomic_load_n(&s_opus_fallback_error, __ATOMIC_ACQUIRE)) {
+            struct timespec wake;
+            clock_gettime(CLOCK_REALTIME, &wake);
+            wake.tv_nsec += 100000000L;
+            if (wake.tv_nsec >= 1000000000L) {
+                ++wake.tv_sec;
+                wake.tv_nsec -= 1000000000L;
+            }
+            (void)pthread_cond_timedwait(&s_state_cv, &s_lock, &wake);
+        }
+        pcm_info = s_cached_opus_pcm_info;
+        have_pcm = s_cached_opus_pcm_info_valid;
+        pthread_mutex_unlock(&s_lock);
+        if (!have_pcm) {
+            MLT("OPUS fallback cannot start: PCM parameters were not cached before preroll");
+            if (!__atomic_exchange_n(&s_player_error, 1, __ATOMIC_ACQ_REL))
+                LiReportVideoRendererError();
+            pthread_mutex_lock(&s_lock);
+            while (__atomic_load_n(&s_opus_fallback_error, __ATOMIC_ACQUIRE))
+                pthread_cond_wait(&s_state_cv, &s_lock);
+            pthread_mutex_unlock(&s_lock);
+            continue;
+        }
+        MLT("OPUS fallback worker starting full ESPlus rebuild without waiting for another callback");
+        if (esplus_recover_opus_as_pcm(&pcm_info) != 0) {
+            /* A failed attempt is terminal for this player. Wait for its normal
+             * teardown to clear the request instead of retrying in a hot loop. */
+            pthread_mutex_lock(&s_lock);
+            while (__atomic_load_n(&s_opus_fallback_error, __ATOMIC_ACQUIRE))
+                pthread_cond_wait(&s_state_cv, &s_lock);
+            pthread_mutex_unlock(&s_lock);
+        }
+    }
+    return NULL;
+}
+
+static int opus_recovery_worker_start(void)
+{
+    if (s_opus_recovery_thread_started) return 0;
+    if (pthread_create(&s_opus_recovery_thread, NULL, opus_recovery_worker, NULL) != 0) {
+        MLT("cannot create OPUS recovery worker");
+        return -1;
+    }
+    pthread_detach(s_opus_recovery_thread);
+    s_opus_recovery_thread_started = 1;
+    return 0;
+}
+
+extern void VidEsplus_BeginPlayerRebuild(void);
+extern void VidEsplus_CancelPlayerRebuild(void);
+extern void VidEsplus_ResetAfterPlayerRebuild(void);
+extern void VidEsplus_CompletePlayerRebuild(void);
+
+int esplus_recover_opus_as_pcm(const wmp_esplus_audio_info_t *pcm_info)
+{
+    int width, height, have_video_config, failure_already_reported;
+    wmp_esplus_video_info_t video_info;
+
+    if (!pcm_info || pcm_info->mime_type != WMP_ESPLUS_AUDIO_MIME_PCM_S16LE ||
+        !__atomic_load_n(&s_opus_fallback_error, __ATOMIC_ACQUIRE))
+        return -1;
+
+    pthread_mutex_lock(&s_recovery_lock);
+    if (s_opus_fallback_attempted) {
+        pthread_mutex_unlock(&s_recovery_lock);
+        LiReportVideoRendererError();
+        return -1;
+    }
+    s_opus_fallback_attempted = 1;
+
+    pthread_mutex_lock(&s_lock);
+    width = s_cached_window_width;
+    height = s_cached_window_height;
+    video_info = s_cached_video_info;
+    if (s_cached_video_codec_data)
+        video_info.codec_data = s_cached_video_codec_data;
+    have_video_config = s_cached_video_info_valid && width > 0 && height > 0;
+    pthread_mutex_unlock(&s_lock);
+
+    if (!have_video_config) {
+        MLT("OPUS fallback cannot rebuild ESPlus: cached video configuration unavailable");
+        pthread_mutex_unlock(&s_recovery_lock);
+        LiReportVideoRendererError();
+        return -1;
+    }
+
+    MLT("rebuilding ESPlus player after OPUS preroll rejection");
+    if (!AudEsplus_BeginAudioRebuild()) {
+        MLT("OPUS fallback: audio lifecycle is already closing or rebuilding");
+        pthread_mutex_unlock(&s_recovery_lock);
+        LiReportVideoRendererError();
+        return -1;
+    }
+    VidEsplus_BeginPlayerRebuild();
+    esplus_close_internal();
+    if (!esplus_create_open()) {
+        MLT("OPUS fallback: ESPlus player create/open failed");
+        VidEsplus_CancelPlayerRebuild();
+        pthread_mutex_unlock(&s_recovery_lock);
+        LiReportVideoRendererError();
+        return -1;
+    }
+    VidEsplus_ResetAfterPlayerRebuild();
+    /* The failed OPUS registration is not the replacement track's metadata. */
+    __atomic_store_n(&esplus_stats.audio_codec, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.audio_channels, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.audio_sample_rate, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_need_idr, 1, __ATOMIC_RELEASE);
+    if (esplus_set_window(width, height) != 0) {
+        MLT("OPUS fallback: video window recreation failed");
+        goto fail_player;
+    }
+    if (esplus_set_video_info(&video_info) != 0) {
+        MLT("OPUS fallback: video stream re-registration failed");
+        goto fail_player;
+    }
+    if (esplus_set_audio_info(pcm_info) != 0) {
+        MLT("OPUS fallback: PCM stream registration failed");
+        goto fail_player;
+    }
+
+    esplus_audio_registration_complete(1);
+    if (esplus_prepare() != 0) {
+        MLT("OPUS fallback: prepare request failed");
+        goto fail_player;
+    }
+    VidEsplus_CompletePlayerRebuild();
+    LiRequestIdrFrame();
+    __atomic_store_n(&s_opus_fallback_ready, 1, __ATOMIC_RELEASE);
+    MLT("OPUS fallback: new ESPlus instance registered for PCM_S16LE");
+    pthread_mutex_unlock(&s_recovery_lock);
+    return 0;
+
+fail_player:
+    VidEsplus_CancelPlayerRebuild();
+    failure_already_reported =
+        __atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE) != 0;
+    esplus_close_internal();
+    pthread_mutex_unlock(&s_recovery_lock);
+    if (!failure_already_reported)
+        LiReportVideoRendererError();
+    return -1;
+}
+
+
+static void esplus_close_internal(void)
+{
+    wmp_esplus_call_result_t stopped = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
+    wmp_esplus_call_result_t closed = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
+
+    /*
+     * Lock order is s_lock -> lifecycle_lock. Closing the admission gate while
+     * holding s_lock makes this the linearization point: calls admitted before
+     * it are counted; calls arriving after it cannot enter the native object.
+     */
+    pthread_mutex_lock(&s_lock);
+    pthread_mutex_lock(&s_lifecycle_lock);
+    s_lifecycle_accepting = 0;
+    __atomic_add_fetch(&s_player_generation, 1, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&s_player_closing, 1, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&s_lifecycle_lock);
+    pthread_cond_broadcast(&s_state_cv);
+    while (s_prepare_call_inflight) {
+        MLT_DIAG("player close waiting for in-flight native prepare_async call");
+        s_prepare_close_waiting = 1;
+        pthread_cond_wait(&s_state_cv, &s_lock);
+    }
+    s_prepare_close_waiting = 0;
+    pthread_mutex_unlock(&s_lock);
+
+    /* No new API call can enter; wait for every previously admitted call. */
+    pthread_mutex_lock(&s_lifecycle_lock);
+    while (s_lifecycle_active_calls != 0)
+        pthread_cond_wait(&s_lifecycle_cond, &s_lifecycle_lock);
+    pthread_mutex_unlock(&s_lifecycle_lock);
+
+    /* The sampler has its own lifetime: join it before stopping/destroying ESPlus. */
+    MLT("ESPlus close phase=sampler_stop_begin");
+    sampler_stop();
+    MLT("ESPlus close phase=sampler_stop_complete");
+
+    if (s_pl) {
+        MLT("ESPlus close phase=adapter_stop_begin");
+        stopped = wmp_esplus_adapter_stop(&s_adapter);
+        MLT("ESPlus close phase=adapter_stop_return status=%d raw=%d",
+            (int)stopped.status, stopped.raw_status);
+        MLT("ESPlus close phase=adapter_close_begin");
+        closed = wmp_esplus_adapter_close(&s_adapter);
+        MLT("ESPlus close phase=adapter_close_return status=%d raw=%d",
+            (int)closed.status, closed.raw_status);
+        if (stopped.status != WMP_ESPLUS_CALL_SUCCESS ||
+            closed.status != WMP_ESPLUS_CALL_SUCCESS)
+            MLT("ESPlus teardown warning: stop status=%d raw=%d close status=%d raw=%d",
+                (int)stopped.status, stopped.raw_status,
+                (int)closed.status, closed.raw_status);
+        wmp_esplus_adapter_unbind(&s_adapter);
+    }
+
+    drain_audio_buffer_status_events();
+
+    pthread_mutex_lock(&s_lock);
+    s_pl = NULL;
+    esplus_prepare_watchdog_disarm_locked();
+    s_video_preroll_ready = 0;
+    __atomic_store_n(&s_prepared, 0, __ATOMIC_RELEASE);
+    s_prepare_ok = 0;
+    __atomic_store_n(&s_video_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_audio_ready, !s_audio_enabled, __ATOMIC_RELEASE);
+    s_prepare_failed = 0;
+    s_start_failed = 0;
+    s_prepare_requested = 0;
+    __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
+    s_prepare_call_inflight = 0;
+    s_prepare_close_waiting = 0;
+    s_audio_registration_done = 0;
+    __atomic_store_n(&s_player_error, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_opus_fallback_error, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_opus_fallback_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
+    s_start_tried = 0;
+    s_prepare_called = 0;
+    s_idr_t0 = s_idr_last = 0;
+    s_idr_n = s_video_tries = 0;
+    s_last_video_pts_ms = s_last_audio_pts_ms = 0;
+    s_last_audio_pts_valid = 0;
+    s_last_video_t = 0;
+    __atomic_store_n(&s_need_idr, 0, __ATOMIC_RELEASE);
+    s_fps_t0 = 0;
+    /* dlclose is serialized with create_open by s_lock. */
+    wmp_esplus_close(&s_api);
+    memset(&s_adapter, 0, sizeof(s_adapter));
+    if (!s_prepare_terminal)
+        __atomic_store_n(&s_player_closing, 0, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&s_state_cv);
+    pthread_mutex_unlock(&s_lock);
+
+    if (s_win || s_disp || s_ecore) {
+        if (ecore_main_loop_thread_safe_call_sync)
+            ecore_main_loop_thread_safe_call_sync(win_destroy_main, NULL);
+        if (p_ecore_shutdown && s_ecore_lib)
+            ecore_shutdown();
+        ecore_runtime_unload();
+    } else {
+        ecore_runtime_unload();
+    }
 }
 
 void esplus_close(void)

@@ -1753,6 +1753,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     int log_start_video_accepted = 0;
     int prepared_state = 0, prepare_ok_state = 0;
     int start_tried_state = 0, start_failed_state = 0;
+    int start_submit_inflight_state = 0;
 
     if (video_diagnostic) {
         memset(video_diagnostic, 0, sizeof(*video_diagnostic));
@@ -1834,6 +1835,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         prepare_ok_state = s_prepare_ok;
         start_tried_state = s_start_tried;
         start_failed_state = s_start_failed;
+        start_submit_inflight_state = s_start_submit_inflight;
         result.status = WMP_ESPLUS_SUBMIT_REJECTED;
         pthread_mutex_unlock(&s_lock);
         if (log_prestart_audio)
@@ -1841,7 +1843,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
                      (unsigned long long)packet->pts_ns,
                      __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE),
                      (unsigned long long)audio_clock_pts_ns,
-                     s_start_submit_inflight,
+                     start_submit_inflight_state,
                      prepared_state, prepare_ok_state,
                      start_tried_state, start_failed_state);
         if (audio_diagnostic) audio_diagnostic->status = result.status;

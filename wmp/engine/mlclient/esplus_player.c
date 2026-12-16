@@ -1953,11 +1953,6 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             s_last_audio_pts_ms = packet->pts_ns / 1000000ull;
             s_last_audio_pts_valid = 1;
         }
-    } else if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
-               s_start_submit_inflight &&
-               result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE &&
-               result.status != WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
-        s_start_submit_inflight = 0;
     }
     pthread_mutex_unlock(&s_lock);
 

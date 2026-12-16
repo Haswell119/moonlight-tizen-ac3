@@ -147,6 +147,7 @@ typedef struct {
     wmp_esplus_callbacks_t callbacks;
     void *context;
     int callbacks_registered;
+    void *experimental_flush_state; /* private SET-only state; disabled by default */
 } wmp_esplus_adapter_t;
 
 /* Lifecycle and display calls preserve each family's native return convention. */
@@ -211,6 +212,18 @@ int wmp_esplus_adapter_validate_video_packet_abi(wmp_esplus_adapter_t *adapter);
 uint64_t wmp_esplus_ns_to_ms(uint64_t nanoseconds);
 wmp_esplus_submit_result_t wmp_esplus_normalize_submit_result(
     wmp_esplus_family_e family, int raw_status);
+
+/*
+ * Experimental SET-only controls. Flush is disabled until explicitly enabled.
+ * A timeout poisons the flush channel: no subsequent flush is accepted on that
+ * player, preventing a late callback from completing a later request.
+ */
+int wmp_esplus_adapter_enable_experimental_flush(wmp_esplus_adapter_t *adapter, int enabled);
+int wmp_esplus_adapter_has_experimental_flush(const wmp_esplus_adapter_t *adapter);
+wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
+    wmp_esplus_adapter_t *adapter, wmp_esplus_stream_e stream, unsigned timeout_ms);
+int wmp_esplus_adapter_set_low_latency_mode(
+    wmp_esplus_adapter_t *adapter, int mode, int *raw_status);
 
 void wmp_esplus_adapter_unbind(wmp_esplus_adapter_t *adapter);
 

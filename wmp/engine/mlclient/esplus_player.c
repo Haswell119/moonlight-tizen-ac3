@@ -259,7 +259,6 @@ static uint64_t s_last_video_pts_ms, s_last_audio_pts_ms;
 static int s_last_audio_pts_valid; /* Protected by s_lock. */
 static uint64_t s_last_video_t; /* monotonic time of newest accepted video packet */
 volatile int s_need_idr;
-static volatile int s_session_active;
 static uint64_t s_stream_clock_origin_ns;
 static uint64_t s_fps_t0;
 static uint32_t s_fps_sub0;
@@ -332,24 +331,6 @@ int esplus_video_ready(void)
         __atomic_load_n(&esplus_stats.submitted, __ATOMIC_ACQUIRE) > 0;
     pthread_mutex_unlock(&s_lock);
     return ready;
-}
-
-int esplus_session_active(void)
-{
-    return __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1;
-}
-
-void esplus_session_mark_active(void)
-{
-    __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
-}
-
-int esplus_session_activate(void)
-{
-    if (!__atomic_load_n(&s_started, __ATOMIC_ACQUIRE))
-        return -1;
-    __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
-    return 0;
 }
 
 static uint64_t esplus_mono_ns(void)
@@ -1644,8 +1625,7 @@ int esplus_prepare(void)
             esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION, ESPLUS_AUDIO_REGISTRATION_TIMEOUT_MS);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-            __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
-    s_start_tried = 0;
+            s_start_tried = 0;
     s_prepare_called = 0;
     s_idr_t0 = s_idr_last = 0;
     s_idr_n = s_video_tries = 0;

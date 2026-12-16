@@ -99,7 +99,6 @@ static uint32_t s_video_transport_producers;
 static uint64_t s_video_transport_generation = 1;
 static int s_video_transport_transitioning;
 static int s_video_transport_submit_inflight;
-static video_preroll_state_e s_video_seek_previous_preroll_state = VIDEO_PREROLL_COLLECTING;
 static uint32_t s_video_preroll_count;
 static int s_video_preroll_has_idr, s_video_preroll_notified;
 static uint64_t s_video_preroll_generation;
@@ -112,6 +111,7 @@ typedef enum {
     VIDEO_PREROLL_CANCELLED
 } video_preroll_state_e;
 static video_preroll_state_e s_video_preroll_state = VIDEO_PREROLL_COLLECTING;
+static video_preroll_state_e s_video_seek_previous_preroll_state = VIDEO_PREROLL_COLLECTING;
 #define VIDEO_PREROLL_MIN_ACCESS_UNITS 3u
 static volatile int s_video_transport_fatal;
 

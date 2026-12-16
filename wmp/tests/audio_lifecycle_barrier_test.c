@@ -241,6 +241,8 @@ void esplus_audio_preroll_record(uint32_t bytes, uint32_t codec)
 
 int esplus_opus_fallback_ready(void) { return 0; }
 void LiReportVideoRendererError(void) {}
+/* The lifecycle harness does not link the video feed implementation. */
+void VidEsplus_NotifyVideoReady(void) {}
 
 #include "../engine/mlclient/dolby_pcm_decoder.h"
 #include "../engine/mlclient/engine_pulseaudio.h"

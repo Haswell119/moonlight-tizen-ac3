@@ -589,7 +589,9 @@ int esplus_video_ready(void)
     }
     {
         int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
-        ready = state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
+        ready = s_pl != NULL &&
+            __atomic_load_n(&s_started, __ATOMIC_ACQUIRE) &&
+            (state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED);
     }
     if (ready)
         __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);

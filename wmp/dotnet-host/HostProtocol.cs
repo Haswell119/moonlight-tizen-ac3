@@ -101,6 +101,7 @@ namespace MoonlightWmpHost
         private static string _activeSessionAppId;
         private static string _activeSessionRemotePort;
         private static uint _activeSessionId;
+        private static bool _activeDebugMode;
 
         // Native callbacks only enqueue bounded records. This file is written by
         // the managed diagnostic dispatcher, never from a packet/native callback.
@@ -1098,6 +1099,9 @@ namespace MoonlightWmpHost
                         // must not hold the request response behind MessagePort sends.
                         SendNewNativeDiagnosticLogs(appId, remotePort, id);
                         return;
+                    case "run_experimental_flush_test":
+                        RunExperimentalFlushTest(bundle, appId, remotePort, id);
+                        return;
                     case "toggle_stats":
                         ToggleStats(appId, remotePort, id);
                         return;
@@ -1501,6 +1505,70 @@ namespace MoonlightWmpHost
                 });
         }
 
+
+        private static void RunExperimentalFlushTest(Bundle bundle, string appId,
+                                                       string remotePort, string id)
+        {
+            int testId, cyclesValue, timeoutValue;
+            uint cycles, timeoutMs;
+            if (!_activeDebugMode)
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"debug_mode_required\"}");
+                return;
+            }
+            if (_engine == null || !_workerActive || _activeSessionId == 0)
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"active_stream_required\"}");
+                return;
+            }
+            if (!TryInt(Arg(bundle, "test"), out testId) || testId < 1 || testId > 5)
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"invalid_test_id\"}");
+                return;
+            }
+            cycles = 50;
+            if (TryInt(Arg(bundle, "cycles"), out cyclesValue) && cyclesValue > 0)
+                cycles = (uint)cyclesValue;
+            timeoutMs = 5000;
+            if (TryInt(Arg(bundle, "timeoutMs"), out timeoutValue) && timeoutValue > 0)
+                timeoutMs = (uint)timeoutValue;
+            if (timeoutMs > 30000 || cycles > 50)
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"test_limits_exceeded\"}");
+                return;
+            }
+
+            Log.Info("WMP_ESPLUS_TEST request test=" + testId.ToString(CultureInfo.InvariantCulture) +
+                " cycles=" + cycles.ToString(CultureInfo.InvariantCulture) +
+                " timeout_ms=" + timeoutMs.ToString(CultureInfo.InvariantCulture));
+            try
+            {
+                int result = _engine.RunFlushTest(testId, cycles, timeoutMs);
+                Log.Info("WMP_ESPLUS_TEST complete test=" + testId.ToString(CultureInfo.InvariantCulture) +
+                    " result=" + result.ToString(CultureInfo.InvariantCulture));
+                if (result == 0)
+                    Respond(appId, remotePort, id, "ok",
+                        "{\"test\":" + testId.ToString(CultureInfo.InvariantCulture) +
+                        ",\"cycles\":" + cycles.ToString(CultureInfo.InvariantCulture) +
+                        ",\"result\":\"success\"}");
+                else
+                    Respond(appId, remotePort, id, "error",
+                        "{\"test\":" + testId.ToString(CultureInfo.InvariantCulture) +
+                        ",\"result\":\"failed\",\"nativeCode\":" +
+                        result.ToString(CultureInfo.InvariantCulture) + "}");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WMP_ESPLUS_TEST exception: " + ex);
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"native_test_exception\"}");
+            }
+        }
+
         private static void ToggleStats(string appId, string remotePort, string id)
         {
             bool enabled;
@@ -1874,6 +1942,7 @@ namespace MoonlightWmpHost
                 _workerActive = true;
                 SurroundUpmixFailure.Reset();
                 _activeSessionId = request.SessionId;
+                _activeDebugMode = request.DebugMode != 0;
                 _stopRequested = false;
                 _statsEnabled = false;
                 _statsSnapshotPending = false;

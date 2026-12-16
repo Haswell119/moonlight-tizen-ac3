@@ -880,9 +880,12 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
   int low_latency_mode = config->struct_size >=
-      (int32_t)offsetof(ml_engine_session_config, frame_pacing_enabled)
+      (int32_t)(offsetof(ml_engine_session_config, low_latency_mode) +
+                sizeof(config->low_latency_mode))
       ? config->low_latency_mode : 0;
-  int frame_pacing_enabled = config->struct_size >= (int32_t)sizeof(*config)
+  int frame_pacing_enabled = config->struct_size >=
+      (int32_t)(offsetof(ml_engine_session_config, frame_pacing_enabled) +
+                sizeof(config->frame_pacing_enabled))
       ? config->frame_pacing_enabled : 0;
   if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return GS_INVALID;

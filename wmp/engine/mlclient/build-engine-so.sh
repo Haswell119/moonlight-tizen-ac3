@@ -114,7 +114,9 @@ for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_set_surround_upmix_enabled \
          ml_engine_set_surround_upmix_callback \
          ml_engine_gamepad_arrival ml_engine_gamepad_state \
-         wmp_esplus_probe wmp_esplus_probe_result_name wmp_esplus_family_name wmp_esplus_close; do
+         wmp_esplus_probe wmp_esplus_probe_result_name wmp_esplus_family_name wmp_esplus_close \
+         esplus_experimental_flush_set_enabled esplus_experimental_flush_and_wait \
+         esplus_experimental_set_low_latency_mode; do
   "$NM" -D --defined-only "$OUT/libmlengine.so" | awk -v symbol="$s" '$NF == symbol { found=1 } END { exit !found }' || miss="$miss $s"
 done
 [ -z "$miss" ] && echo "ABI exported: ml_engine_* OK" || { echo "MISSING ABI:$miss"; exit 1; }

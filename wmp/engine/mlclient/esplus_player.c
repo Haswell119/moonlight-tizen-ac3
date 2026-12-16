@@ -2011,6 +2011,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     (void)prepare_ok_state;
     (void)start_tried_state;
     (void)start_failed_state;
+    (void)start_submit_inflight_state;
     return result;
 }
 

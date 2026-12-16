@@ -32,6 +32,29 @@ The player, video renderer and audio renderer use the neutral contract for playe
 
 The SET lifecycle/display return convention (zero success, -22/-38 native failure) is confirmed in the target TV's ARM32 disassembly. The ADD playing-time query remains optional and ADD-only: its SET return contract has not been independently verified. Depth sampling/nudge metrics are therefore not enabled for SET. The display-mode call is optional; the Ecore overlay attachment is required for the video path.
 
+
+## Experimental SET flush tests
+
+The experimental flush capability is disabled during normal startup. In a debug-mode application session using the SET ABI, the WebApp transport exposes a test-only command:
+
+```javascript
+await window.ESPlusPlayerTransport.runExperimentalFlushTest('A');
+await window.ESPlusPlayerTransport.runExperimentalFlushTest('B');
+await window.ESPlusPlayerTransport.runExperimentalFlushTest('C');
+await window.ESPlusPlayerTransport.runExperimentalFlushTest('D');
+await window.ESPlusPlayerTransport.runExperimentalFlushTest('E', 50, 5000);
+```
+
+- A flushes video (stream type 1) and waits for exactly one callback.
+- B flushes audio (stream type 0) and waits for exactly one callback.
+- C flushes video, waits, then flushes audio and waits.
+- D issues both flush requests before waiting and requires exactly two callbacks.
+- E repeats the sequential video/audio pair. The default is 50 cycles; no `start()` call is issued between cycles.
+
+The command requires an active, started SET player and debug mode. Each wait defaults to 5000 ms; the caller may pass a different timeout up to 30000 ms. A native immediate error or timeout aborts the test and poisons that player's experimental flush channel, because the callback ABI does not carry an operation ID. The test runner serializes against player close/rebuild without holding the media submission lock.
+
+Results are written to the native diagnostic log with the `wmp_esplusplayer` prefix. These tests do not invoke flush from the normal playback startup path and do not change the low-latency mode.
+
 ## Runtime constraints
 
 Select exactly one ABI family for a session. Never mix ADD and SET symbols, callback conventions, stream-info layouts or packet layouts. Display capability discovery is independent of ABI family detection.

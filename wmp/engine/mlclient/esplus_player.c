@@ -754,7 +754,7 @@ void esplus_sample_tick(uint64_t now_ms)
 
     /* Keep the initial keyframe request independent of all latency correction
      * and seek machinery. No catch-up or startup seek is performed. */
-    if (s_pl && s_prepare_called && s_video_tries == 0 && s_idr_n < IDR_MAX) {
+    if (s_pl && s_prepare_requested && s_video_tries == 0 && s_idr_n < IDR_MAX) {
         if (!s_idr_t0) s_idr_t0 = now_ms;
         else if (now_ms - s_idr_t0 >= IDR_FIRST_MS &&
                  (!s_idr_last || now_ms - s_idr_last >= IDR_EVERY_MS)) {

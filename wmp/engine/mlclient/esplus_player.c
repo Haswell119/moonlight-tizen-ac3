@@ -4154,6 +4154,7 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
 
     pthread_mutex_lock(&s_lock);
     if (!s_adapter.player || !s_adapter.api ||
+        !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE) ||
         s_adapter.api->selected_family != WMP_ESPLUS_FAMILY_SET) {
         pthread_mutex_unlock(&s_lock);
         MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=no_active_SET_player test=%d", test_id);

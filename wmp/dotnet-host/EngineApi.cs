@@ -126,6 +126,11 @@ namespace MoonlightWmpHost
             public IntPtr SetDisplayMode;
             public IntPtr GetPlayingTime;
             public IntPtr Seek;
+            // Keep every optional native field, including SET-only controls,
+            // even though managed code treats these function pointers as opaque.
+            public IntPtr Flush;
+            public IntPtr SetFlushDoneCb;
+            public IntPtr SetLowLatencyMode;
             public IntPtr GetErrorString;
             public IntPtr SetVideoStreamInfo;
             public IntPtr SetAudioStreamInfo;
@@ -446,6 +451,7 @@ namespace MoonlightWmpHost
             // playback, so release this temporary discovery handle immediately.
             if (!_esplusProbeCached)
             {
+                ValidateEsplusApiLayout();
                 var bytes = new byte[2048];
                 try
                 {
@@ -466,6 +472,28 @@ namespace MoonlightWmpHost
             family = _esplusFamily;
             report = _esplusReport;
             return PtrString(_esplusProbeResultName(_esplusProbeResult));
+        }
+
+        private static void ValidateEsplusApiLayout()
+        {
+            // wmp_esplus_api_t contains 25 pointers followed by its family enum.
+            // Check both the enum offset and the final padded size before native
+            // code writes the structure through ref EsplusApi.
+            int expectedFamilyOffset = 25 * IntPtr.Size;
+            int expectedSize = (expectedFamilyOffset + sizeof(int) + IntPtr.Size - 1) &
+                ~(IntPtr.Size - 1);
+            int actualFamilyOffset = Marshal.OffsetOf(
+                typeof(EsplusApi), "SelectedFamily").ToInt32();
+            int actualSize = Marshal.SizeOf(typeof(EsplusApi));
+            if (actualFamilyOffset != expectedFamilyOffset || actualSize != expectedSize)
+            {
+                throw new InvalidOperationException(
+                    "ESPlus ABI layout mismatch: family offset " +
+                    actualFamilyOffset.ToString(CultureInfo.InvariantCulture) +
+                    " (expected " + expectedFamilyOffset.ToString(CultureInfo.InvariantCulture) +
+                    "), structure size " + actualSize.ToString(CultureInfo.InvariantCulture) +
+                    " (expected " + expectedSize.ToString(CultureInfo.InvariantCulture) + ")");
+            }
         }
 
         internal int RunFlushTest(int testId, uint cycles, uint timeoutMs)

@@ -305,25 +305,10 @@ static int mlc_env_int(const char *name, int def)
 
 static void load_cfg(void)
 {
-    memset(&esplus_cfg, 0, sizeof(esplus_cfg));
-    esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
-    esplus_cfg.drop_after_ms = 0;
     esplus_cfg.depth_poll_ms = mlc_env_int("MLENGINE_DEPTH_POLL_MS", 150);
-    esplus_cfg.catchup_ms = 0;
-    MLT("legacy latency corrections disabled: nudge=off catchup=off startup_seek=off frame_shedding=off");
-    MLT("cfg latency=OFF depth_poll=%d family=%s",
-        esplus_cfg.depth_poll_ms, wmp_esplus_family_name(s_api.selected_family));
+    MLT("legacy nudge/catchup/startup-sync/frame-pacing stages removed; depth_poll_ms=%d",
+        esplus_cfg.depth_poll_ms);
 }
-
-int esplus_lat_mode(void) { return ESPLUS_LAT_OFF; }
-
-#define NUDGE_FRESH_MS 100
-#define NUDGE_HYST_MS 10
-#define NUDGE_BASE_TICKS 4
-#define NUDGE_BACKOFF 4
-static int s_base_n;
-static int32_t s_base_min;
-static volatile int32_t s_lead0;
 
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
 uint64_t esplus_mono_ms(void);

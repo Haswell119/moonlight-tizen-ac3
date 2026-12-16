@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esplus_player.h"
+
 extern int __real_pthread_mutex_lock(pthread_mutex_t *mutex);
 extern int __real_pthread_mutex_unlock(pthread_mutex_t *mutex);
 extern int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);

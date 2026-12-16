@@ -442,12 +442,17 @@ static void load_cfg(void)
     esplus_cfg.catchup_ms = mlc_env_int("MLENGINE_CATCHUP_MS", 150);
     if (esplus_cfg.depth_poll_ms < 50)
         esplus_cfg.depth_poll_ms = 50;
+    if (!s_api.seek || !s_api.get_playing_time)
+        esplus_cfg.catchup_ms = 0;
+    if (!s_api.get_playing_time &&
+        esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE)
+        esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
 
-    MLT("ordinary latency policy mode=%d target_depth_ms=%d nudge_limit_ms_per_s=%d catchup_threshold_ms=%d depth_poll_ms=%d family=%s",
+    MLT("ordinary latency policy mode=%d target_depth_ms=%d nudge_limit_ms_per_s=%d catchup_threshold_ms=%d depth_poll_ms=%d clock_api=%d seek_api=%d family=%s",
         esplus_cfg.latency_mode, esplus_cfg.target_depth_ms,
         esplus_cfg.nudge_max_ms_per_s, esplus_cfg.catchup_ms,
-        esplus_cfg.depth_poll_ms,
-        wmp_esplus_family_name(s_api.selected_family));
+        esplus_cfg.depth_poll_ms, s_api.get_playing_time != NULL,
+        s_api.seek != NULL, wmp_esplus_family_name(s_api.selected_family));
 }
 
 
@@ -995,6 +1000,14 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
         return;
     }
 
+    if (!s_api.get_playing_time) {
+        __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
+        MLT("startup sync: playback clock unavailable; continuing DEGRADED without correction seeks");
+        pthread_mutex_unlock(&s_lock);
+        return;
+    }
+
     if (!__atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE)) {
         start_ms = __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
         if (!start_ms || now_ms < start_ms ||
@@ -1012,10 +1025,17 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
         if (!s_startup_sync_deadline_ms)
             s_startup_sync_deadline_ms = start_ms + STARTUP_SYNC_BUDGET_MS;
         if ((uint64_t)(depth_ms < 0 ? -(int64_t)depth_ms : depth_ms) >
-            STARTUP_SYNC_THRESHOLD_MS) {
+            STARTUP_SYNC_THRESHOLD_MS && s_api.seek) {
             do_seek = 1;
             audio_enabled = s_audio_enabled;
             target_pts_ms = s_last_video_pts_ms;
+        } else if ((uint64_t)(depth_ms < 0 ? -(int64_t)depth_ms : depth_ms) >
+                   STARTUP_SYNC_THRESHOLD_MS) {
+            __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
+            request_idr = 1;
+            MLT("startup sync: seek API unavailable at depth=%d ms; continuing DEGRADED",
+                depth_ms);
         } else {
             __atomic_store_n(&s_startup_seek_done, 1, __ATOMIC_RELEASE);
             __atomic_store_n(&s_startup_expected_gen, VidEsplus_GetTransportGeneration(),
@@ -1024,7 +1044,8 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
             MLT("startup sync: initial depth=%d ms within threshold=%u; waiting for current-generation IDR",
                 depth_ms, STARTUP_SYNC_THRESHOLD_MS);
         }
-    } else if (__atomic_exchange_n(&s_startup_retry_requested, 0, __ATOMIC_ACQ_REL) &&
+    } else if (s_api.seek &&
+               __atomic_exchange_n(&s_startup_retry_requested, 0, __ATOMIC_ACQ_REL) &&
                __atomic_load_n(&s_startup_seek_done, __ATOMIC_ACQUIRE) &&
                !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
                s_startup_sync_deadline_ms && now_ms < s_startup_sync_deadline_ms) {

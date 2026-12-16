@@ -1072,7 +1072,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     pthread_mutex_lock(&state->mutex);
     while (state->received_callbacks < state->expected_callbacks && wait_rc == 0)
         wait_rc = pthread_cond_timedwait(&state->condition, &state->mutex, &deadline);
-    if (state->completed) {
+    if (state->received_callbacks == state->expected_callbacks) {
         state->pending = 0;
         state->active_generation = 0;
         state->completed = 0;

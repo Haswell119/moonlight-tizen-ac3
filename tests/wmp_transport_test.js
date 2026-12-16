@@ -229,6 +229,9 @@ assert.ok(esplusPlayer.includes('esplus_startup_sync_tick') &&
   esplusPlayer.includes('!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)') &&
   audioOpus.includes('AudEsplus_BeginCatchupSeek') &&
   videoEsplus.includes('VidEsplus_BeginSeek') &&
+  audioOpus.includes('if (esplus_low_latency_mode_active())') &&
+  videoEsplus.includes('if (esplus_low_latency_mode_active())') &&
+  videoEsplus.includes('esplus_startup_idr_accepted(entry.generation') &&
   !videoEsplus.includes('esplus_frame_pace'),
   'ordinary-preroll sessions must retain startup sync, NUDGE and catch-up while DisablePreroll remains isolated');
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&

@@ -948,10 +948,26 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     int native_stream;
     unsigned long request_generation;
 
-    if (!wmp_esplus_adapter_has_experimental_flush(adapter) ||
-        (stream != WMP_ESPLUS_STREAM_AUDIO && stream != WMP_ESPLUS_STREAM_VIDEO) ||
+    if (!adapter || !adapter->api ||
+        adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET) {
+        result.status = WMP_ESPLUS_CALL_INVALID_ARGUMENT;
+        ABI_FAIL("SET flush rejected: adapter unavailable or family is not SET");
+        return result;
+    }
+    if (!adapter->api->flush || !adapter->api->set_flush_done_cb ||
+        !adapter->experimental_flush_state) {
+        result.status = WMP_ESPLUS_CALL_MISSING_FUNCTION;
+        ABI_FAIL("SET flush unavailable: flush=%s callback=%s state=%s",
+                 adapter->api->flush ? "present" : "missing",
+                 adapter->api->set_flush_done_cb ? "present" : "missing",
+                 adapter->experimental_flush_state ? "present" : "missing");
+        return result;
+    }
+    if ((stream != WMP_ESPLUS_STREAM_AUDIO && stream != WMP_ESPLUS_STREAM_VIDEO) ||
         timeout_ms == 0) {
         result.status = WMP_ESPLUS_CALL_INVALID_ARGUMENT;
+        ABI_FAIL("SET flush rejected invalid arguments stream=%d timeout_ms=%u",
+                 (int)stream, timeout_ms);
         return result;
     }
     state = (set_flush_state_t *)adapter->experimental_flush_state;
@@ -962,8 +978,8 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     if (!state->enabled || state->pending || state->poisoned) {
         pthread_mutex_unlock(&state->mutex);
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
-        ABI_LOG("SET flush rejected enabled=%d pending=%d poisoned=%d",
-                state->enabled, state->pending, state->poisoned);
+        ABI_FAIL("SET flush rejected enabled=%d pending=%d poisoned=%d",
+                 state->enabled, state->pending, state->poisoned);
         return result;
     }
     request_generation = ++state->request_generation;
@@ -1045,9 +1061,14 @@ int wmp_esplus_adapter_set_low_latency_mode(
         set_flush_state_t *state = (set_flush_state_t *)adapter->experimental_flush_state;
         pthread_mutex_lock(&state->mutex);
         if (!state->enabled || state->pending || state->poisoned) {
-            pthread_mutex_unlock(&state->mutex);
-            ABI_FAIL("SET low-latency request rejected enabled=%d flush_pending=%d channel_poisoned=%d",
-                     state->enabled, state->pending, state->poisoned);
+            {
+                int enabled = state->enabled;
+                int pending = state->pending;
+                int poisoned = state->poisoned;
+                pthread_mutex_unlock(&state->mutex);
+                ABI_FAIL("SET low-latency request rejected enabled=%d flush_pending=%d channel_poisoned=%d",
+                         enabled, pending, poisoned);
+            }
             return 0;
         }
         pthread_mutex_unlock(&state->mutex);

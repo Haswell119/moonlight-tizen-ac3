@@ -1747,6 +1747,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     wmp_esplus_submit_result_t result = { WMP_ESPLUS_SUBMIT_NOT_PREPARED, INT_MIN };
     wmp_esplus_call_result_t started = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
     uint64_t completed_ms, start_enter_ns = 0, start_return_ns = 0;
+    uint64_t audio_clock_pts_ns = 0;
     int start_player = 0, report_start_failure = 0;
     int log_first_video = 0, log_first_audio = 0;
     int log_start_video_accepted = 0;
@@ -1786,6 +1787,12 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         audio_diagnostic->video_ready = __atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE);
         audio_diagnostic->prepared = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
         audio_diagnostic->started = __atomic_load_n(&s_started, __ATOMIC_ACQUIRE);
+        audio_clock_pts_ns = esplus_stream_clock_pts_ns();
+        audio_diagnostic->video_clock_initialized =
+            __atomic_load_n(&s_stream_clock_origin_ns, __ATOMIC_ACQUIRE) != 0;
+        audio_diagnostic->video_clock_pts_nonzero = audio_clock_pts_ns != 0;
+    } else {
+        audio_clock_pts_ns = esplus_stream_clock_pts_ns();
     }
 
     if (__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
@@ -1796,12 +1803,31 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     }
 
     /*
-     * Audio's upstream FIFO treats NOT_PREPARED as retryable. Return REJECTED
-     * instead until start has completed, so pre-start audio is discarded
-     * rather than retained and replayed later.
+     * Packets may be fed as soon as their own ready_to_prepare callback has
+     * arrived. prepare_async_done is a prerequisite for start(), not for
+     * SubmitPacket(): ESPlus may need elementary-stream data to finish its
+     * asynchronous preparation.
+     */
+    if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
+        !__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE)) {
+        pthread_mutex_unlock(&s_lock);
+        if (video_diagnostic) video_diagnostic->submit_result = result;
+        if (audio_diagnostic) audio_diagnostic->status = result.status;
+        return result;
+    }
+
+    /*
+     * Audio is also fed during preparation, but only after its own readiness
+     * callback and once the shared video clock exists. Reject packets that
+     * arrive before that point rather than retaining stale pre-ready audio.
+     * During start(), and until the first video packet is accepted, keep the
+     * existing audio gate closed.
      */
     if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
-        (!__atomic_load_n(&s_started, __ATOMIC_ACQUIRE) || s_start_submit_inflight)) {
+        (!s_audio_enabled ||
+         !__atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE) ||
+         audio_clock_pts_ns == 0 ||
+         s_start_submit_inflight)) {
         int log_prestart_audio = !s_first_audio_prestart_logged;
         if (log_prestart_audio) s_first_audio_prestart_logged = 1;
         prepared_state = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
@@ -1811,33 +1837,36 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         result.status = WMP_ESPLUS_SUBMIT_REJECTED;
         pthread_mutex_unlock(&s_lock);
         if (log_prestart_audio)
-            MLT_DIAG("ESPlus pre-start audio discarded pts_ns=%llu prepared=%d prepare_ok=%d start_tried=%d start_failed=%d",
+            MLT_DIAG("ESPlus audio not yet feedable; packet discarded pts_ns=%llu audio_ready=%d clock_pts_ns=%llu start_inflight=%d prepared=%d prepare_ok=%d start_tried=%d start_failed=%d",
                      (unsigned long long)packet->pts_ns,
+                     __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE),
+                     (unsigned long long)audio_clock_pts_ns,
+                     s_start_submit_inflight,
                      prepared_state, prepare_ok_state,
                      start_tried_state, start_failed_state);
         if (audio_diagnostic) audio_diagnostic->status = result.status;
         return result;
     }
 
-    if (!__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) ||
-        !s_prepare_ok || s_prepare_failed || s_start_failed) {
-        int log_prestart_video = packet->type == WMP_ESPLUS_STREAM_VIDEO &&
-                                 !s_first_video_prestart_logged;
-        if (log_prestart_video) s_first_video_prestart_logged = 1;
-        prepared_state = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
-        prepare_ok_state = s_prepare_ok;
+    if (s_prepare_failed || s_start_failed ||
+        (__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && !s_prepare_ok) ||
+        __atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE)) {
+        result.status = WMP_ESPLUS_SUBMIT_REJECTED;
         pthread_mutex_unlock(&s_lock);
-        if (log_prestart_video)
-            MLT_DIAG("ESPlus pre-prepare video discarded pts_ns=%llu prepared=%d prepare_ok=%d",
-                     (unsigned long long)packet->pts_ns,
-                     prepared_state, prepare_ok_state);
         if (video_diagnostic) video_diagnostic->submit_result = result;
         if (audio_diagnostic) audio_diagnostic->status = result.status;
         return result;
     }
 
-    if (!__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
-        if (packet->type != WMP_ESPLUS_STREAM_VIDEO || s_start_tried) {
+    /*
+     * start() is deliberately deferred until prepare_async_done(true).
+     * Before that callback, video and audio packets continue flowing directly
+     * into ESPlus so it can complete preparation without a Moonlight queue.
+     */
+    if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
+        __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok &&
+        !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
+        if (s_start_tried) {
             pthread_mutex_unlock(&s_lock);
             if (video_diagnostic) video_diagnostic->submit_result = result;
             if (audio_diagnostic) audio_diagnostic->status = result.status;

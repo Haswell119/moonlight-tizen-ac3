@@ -54,7 +54,7 @@ static int g_upmix_notify_enabled;
 static int g_upmix_notify_success;
 static unsigned g_stub_submit_calls;
 static unsigned g_stub_start_calls;
-static int g_stub_submit_status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
+static int g_stub_submit_status = 2; /* WMP_ESPLUS_SUBMIT_NOT_PREPARED */
 static int g_stub_submit_raw_status;
 
 static thread_lock_entry_t *get_or_create_thread_locked(pthread_t tid, bool create)

@@ -158,6 +158,8 @@ void EsplusDiag_RecordFirstGenIdr(
  * native service environment. These controls do not alter normal startup.
  */
 int esplus_experimental_flush_set_enabled(int enabled);
+/* Test IDs: 1=A video, 2=B audio, 3=C sequential A/V, 4=D parallel A/V, 5=E repeated sequential A/V. */
+int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms);
 wmp_esplus_call_result_t esplus_experimental_flush_and_wait(
     wmp_esplus_stream_e stream, unsigned timeout_ms);
 int esplus_experimental_set_low_latency_mode(int mode, int *raw_status);

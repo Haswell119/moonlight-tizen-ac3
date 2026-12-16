@@ -204,6 +204,7 @@ static void esplus_experimental_flush_configure_from_environment(void)
         int available = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
         MLT_DIAG("wmp_esplusplayer experimental SET flush opt-in requested available=%d",
                  available);
+        (void)available;
     } else {
         MLT("wmp_esplusplayer experimental SET flush remains disabled (set WMP_ESPLUS_EXPERIMENTAL_FLUSH=1 to opt in)");
     }
@@ -215,6 +216,7 @@ static void drain_audio_buffer_status_events(void);
 static uint64_t esplus_mono_ns(void);
 static void esplus_audio_rebuild_maybe_resume_locked(void);
 static int prepare_watchdog_worker_start(void);
+static int esplus_set_window_internal(int width, int height);
 int esplus_set_window(int width, int height)
 {
     int result;
@@ -345,6 +347,7 @@ void esplus_set_performance_stats_enabled(int enabled)
     pthread_mutex_unlock(&s_lock);
 }
 
+static volatile uint32_t s_tick_seq;
 static pthread_t s_smp_th;
 static pthread_mutex_t s_smp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_smp_cv;
@@ -883,6 +886,11 @@ static void on_ready(wmp_esplus_stream_e stream, void *context)
     MLT_DIAG("ready_to_prepare callback state recorded stream=%d", (int)stream);
     MLT_DIAG("ready_to_prepare callback EXIT stream=%d", (int)stream);
 }
+static void on_eos(void *context)
+{
+    (void)context;
+}
+
 static void on_error(int error, void *context)
 {
     const char *description;
@@ -942,6 +950,7 @@ static void on_error(int error, void *context)
         }
     }
 
+    (void)description; /* MLT may compile to a no-op in native unit tests. */
     MLT("ESPlus player error code=0x%08x (%d): %s",
         (unsigned)error, error, description ? description : "unavailable");
     if (report_failure && !__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE))
@@ -1963,6 +1972,14 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     esplus_native_call_leave();
     if (__atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE))
         pthread_cond_broadcast(&s_state_cv);
+    /* These values feed MLT_DIAG; keep -Werror harness builds clean when
+     * tracing is compiled out and the diagnostic macro becomes a no-op. */
+    (void)start_enter_ns;
+    (void)start_return_ns;
+    (void)prepared_state;
+    (void)prepare_ok_state;
+    (void)start_tried_state;
+    (void)start_failed_state;
     return result;
 }
 

@@ -143,6 +143,8 @@ static void ecore_runtime_unload(void)
 static wmp_esplus_api_t s_api;
 static wmp_esplus_adapter_t s_adapter;
 static int s_requested_low_latency_mode;
+/* True only when ESPlus accepted a mode containing DisablePreroll (0x200). */
+static volatile int s_disable_preroll;
 static void *s_pl;
 static void *s_disp, *s_win;
 static int s_ecore;
@@ -441,7 +443,9 @@ static void esplus_prepare_watchdog_expire(unsigned player_generation,
         !__atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE)) {
         if (stage == ESPLUS_WATCHDOG_STAGE_PREROLL) valid = !s_video_preroll_ready;
         else if (stage == ESPLUS_WATCHDOG_STAGE_AUDIO_REGISTRATION)
-            valid = s_video_preroll_ready && s_audio_enabled && !s_audio_registration_done;
+            valid = (s_video_preroll_ready ||
+                     __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)) &&
+                s_audio_enabled && !s_audio_registration_done;
         else if (stage == ESPLUS_WATCHDOG_STAGE_AUDIO_PREROLL)
             valid = s_video_preroll_ready && s_audio_enabled && s_audio_registration_done &&
                 !__atomic_load_n(&s_prepare_started, __ATOMIC_ACQUIRE) &&
@@ -450,8 +454,9 @@ static void esplus_prepare_watchdog_expire(unsigned player_generation,
         else if (stage == ESPLUS_WATCHDOG_STAGE_PREPARE)
             valid = __atomic_load_n(&s_prepare_started, __ATOMIC_ACQUIRE) &&
                 !(__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok &&
-                  __atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
-                  (!s_audio_enabled || __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE)));
+                  (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) ||
+                   (__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
+                    (!s_audio_enabled || __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE)))));
         if (valid && stage != ESPLUS_WATCHDOG_STAGE_AUDIO_PREROLL) {
             s_prepare_terminal = 1;
             __atomic_store_n(&s_player_closing, 1, __ATOMIC_RELEASE);
@@ -644,7 +649,9 @@ int esplus_video_feed_enabled(void)
     int override = __atomic_load_n(&s_test_video_feed_enabled, __ATOMIC_ACQUIRE);
     if (override >= 0) return override;
 #endif
-    return __atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) ||
+        (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+         __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok);
 }
 #ifdef WMP_ESPLUS_PACING_HARNESS
 void esplus_video_feed_test_set(int enabled)
@@ -859,12 +866,17 @@ static void on_prepared(bool ok, void *context)
             report_failure = !__atomic_exchange_n(&s_player_error, 1, __ATOMIC_ACQ_REL);
         }
     }
-    if (!ok || (__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
-                (!s_audio_enabled || __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE))))
+    if (!ok || __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) ||
+        (__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
+         (!s_audio_enabled || __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE))))
         esplus_prepare_watchdog_disarm_locked();
     pthread_cond_broadcast(&s_state_cv);
     pthread_mutex_unlock(&s_lock);
     MLT_DIAG("prepare_async_done callback state recorded ok=%d", ok ? 1 : 0);
+    if (ok && __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)) {
+        MLT_DIAG("DisablePreroll prepare completed; enabling queued video feed without ready_to_prepare callbacks");
+        VidEsplus_NotifyVideoReady();
+    }
 
     mldiag_player("pdone", ok ? 1 : 0);
     if (!ok) {
@@ -1190,6 +1202,7 @@ int esplus_create_open(void)
     s_prepare_ok = 0;
     __atomic_store_n(&s_video_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_audio_ready, !s_audio_enabled, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_disable_preroll, 0, __ATOMIC_RELEASE);
     s_prepare_failed = s_start_failed = 0;
     s_prepare_requested = 0;
     __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
@@ -1264,10 +1277,18 @@ int esplus_create_open(void)
                  wmp_esplus_family_name(s_api.selected_family),
                  (unsigned)s_requested_low_latency_mode,
                  (int)low_latency.status, raw_status);
-        if (low_latency.status != WMP_ESPLUS_CALL_SUCCESS)
-            MLT_DIAG("ESPlus low-latency NOT_SUPPORTED_OR_FAILED abi=%s mode=0x%x call_status=%d raw=%d",
-                     wmp_esplus_family_name(s_api.selected_family),
-                     (unsigned)s_requested_low_latency_mode, (int)low_latency.status, raw_status);
+        if (low_latency.status == WMP_ESPLUS_CALL_SUCCESS &&
+            (s_requested_low_latency_mode & 0x200) != 0) {
+            __atomic_store_n(&s_disable_preroll, 1, __ATOMIC_RELEASE);
+            MLT_DIAG("ESPlus startup policy=disable_preroll accepted mode=0x%x", 
+                     (unsigned)s_requested_low_latency_mode);
+        } else {
+            __atomic_store_n(&s_disable_preroll, 0, __ATOMIC_RELEASE);
+            if (low_latency.status != WMP_ESPLUS_CALL_SUCCESS)
+                MLT_DIAG("ESPlus low-latency NOT_SUPPORTED_OR_FAILED abi=%s mode=0x%x call_status=%d raw=%d",
+                         wmp_esplus_family_name(s_api.selected_family),
+                         (unsigned)s_requested_low_latency_mode, (int)low_latency.status, raw_status);
+        }
     } else {
         MLT("ESPlus low-latency disabled for session (mask=0)");
     }
@@ -1611,6 +1632,8 @@ static int esplus_start_prepare_if_ready(void)
     failed = s_prepare_failed;
     have_player = s_pl != NULL;
     preroll_ready = s_video_preroll_ready;
+    preroll_ready = preroll_ready ||
+        __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE);
     if (!requested || !preroll_ready || (audio_enabled && !audio_registered) ||
         started || failed || !have_player || s_prepare_terminal ||
         __atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
@@ -1623,7 +1646,9 @@ static int esplus_start_prepare_if_ready(void)
          */
         return 0;
     }
-    if (audio_enabled && !__atomic_load_n(&s_audio_preroll_packets, __ATOMIC_ACQUIRE) &&
+    if (audio_enabled &&
+        !__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_audio_preroll_packets, __ATOMIC_ACQUIRE) &&
         !s_audio_preroll_timed_out) {
         esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_PREROLL,
                                            ESPLUS_AUDIO_PREROLL_TIMEOUT_MS);
@@ -1741,7 +1766,8 @@ int esplus_prepare(void)
         __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-        if (!s_video_preroll_ready)
+        if (!s_video_preroll_ready &&
+            !__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
             esplus_prepare_watchdog_arm_locked(
                 ESPLUS_WATCHDOG_STAGE_PREROLL, ESPLUS_PREROLL_TIMEOUT_MS);
         else if (s_audio_enabled && !s_audio_registration_done)
@@ -1839,7 +1865,9 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
      * asynchronous preparation.
      */
     if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
-        !__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE)) {
+        !__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
+        !(__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+          __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok)) {
         pthread_mutex_unlock(&s_lock);
         if (video_diagnostic) video_diagnostic->submit_result = result;
         if (audio_diagnostic) audio_diagnostic->status = result.status;
@@ -1855,8 +1883,13 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
      */
     if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
         (!s_audio_enabled ||
-         !__atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE) ||
+         (!__atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE) &&
+          !(__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok &&
+            __atomic_load_n(&s_started, __ATOMIC_ACQUIRE))) ||
          audio_clock_pts_ns == 0 ||
+         (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+          !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) ||
          s_start_submit_inflight)) {
         int log_prestart_audio = !s_first_audio_prestart_logged;
         if (log_prestart_audio) s_first_audio_prestart_logged = 1;

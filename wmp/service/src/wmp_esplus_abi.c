@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "wmp_esplus_abi.h"
 
 #include <dlfcn.h>

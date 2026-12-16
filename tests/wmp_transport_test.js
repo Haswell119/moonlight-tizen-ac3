@@ -294,7 +294,7 @@ const nudgeConfigStart = esplusPlayer.indexOf('static void load_cfg(void)');
 const nudgeConfigEnd = esplusPlayer.indexOf('\nint esplus_lat_mode(void)', nudgeConfigStart);
 const nudgeConfig = esplusPlayer.slice(nudgeConfigStart, nudgeConfigEnd);
 const startupActivationStart = esplusPlayer.indexOf('if (started.status == WMP_ESPLUS_CALL_SUCCESS)');
-const startupActivationEnd = esplusPlayer.indexOf('} else {', startupActivationStart);
+const startupActivationEnd = esplusPlayer.indexOf('\n            } else {\n                s_start_failed = 1;', startupActivationStart);
 const startupActivation = esplusPlayer.slice(startupActivationStart, startupActivationEnd);
 assert.ok(nudgeConfig.includes('esplus_cfg.latency_mode == ESPLUS_LAT_OFF') &&
   nudgeConfig.includes('esplus_cfg.catchup_ms = 0;') &&

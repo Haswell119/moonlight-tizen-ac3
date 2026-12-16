@@ -290,6 +290,8 @@ static int video_transport_wait_for_presentation_locked(
             s_video_transport_transitioning ||
             entry->generation != s_video_transport_generation)
             return 0;
+        if (!__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE))
+            return 1;
 
         now_ns = video_monotonic_ns();
         if (!now_ns) {

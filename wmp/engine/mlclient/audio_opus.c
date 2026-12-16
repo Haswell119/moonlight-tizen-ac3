@@ -686,7 +686,7 @@ int AudEsplus_GetAudioProcessingRoute(void)
 int AudEsplus_BeginAudioRebuild(void)
 {
     pthread_mutex_lock(&s_audio_lifecycle_lock);
-    if (s_audio_closing || s_audio_rebuilding) {
+    if (s_audio_closing || s_audio_rebuilding || s_audio_seek_paused) {
         pthread_mutex_unlock(&s_audio_lifecycle_lock);
         return 0;
     }
@@ -1216,6 +1216,8 @@ static void ar_cleanup(void)
     s_audio_accepting = 0;
     s_audio_rebuilding = 0;
     s_audio_rebuild_target_generation = 0;
+    s_audio_seek_paused = 0;
+    s_audio_seek_was_accepting = 0;
     s_audio_closing = 1;
     pthread_cond_broadcast(&s_audio_lifecycle_cond);
     while (s_audio_active_producers != 0)

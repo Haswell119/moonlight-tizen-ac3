@@ -185,10 +185,33 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
         return WMP_ESPLUS_PROBE_STREAM_API_MISSING;
     }
 
+    /*
+     * Build ID is read from the loaded libesplusplayer ELF notes, not inferred
+     * from a filename or hard-coded firmware version.
+     */
+    build_report.buffer = report;
+    build_report.capacity = report_capacity;
+    if (dl_iterate_phdr(append_build_id, &build_report) == 0)
+        report_append(report, report_capacity,
+                      "BUILD_ID: unavailable (GNU build-id note not found)\n");
+
+    /*
+     * Flush and low-latency exports are only part of the newer SET ABI.
+     * Never expose them as capabilities on legacy ADD devices.
+     */
+    if (api->selected_family == WMP_ESPLUS_FAMILY_ADD) {
+        api->flush = NULL;
+        api->set_flush_done_cb = NULL;
+        api->set_low_latency_mode = NULL;
+    }
+
     report_append(report, report_capacity,
-                  "OPTIONAL_API: get_playing_time=%s seek=%s\n",
+                  "OPTIONAL_API: get_playing_time=%s seek=%s flush=%s flush_done_cb=%s low_latency=%s\n",
                   api->get_playing_time ? "available" : "missing",
-                  api->seek ? "available" : "missing");
+                  api->seek ? "available" : "missing",
+                  api->flush ? "available" : "missing",
+                  api->set_flush_done_cb ? "available" : "missing",
+                  api->set_low_latency_mode ? "available" : "missing");
     report_append(report, report_capacity,
                   "STREAM_API: %s family symbols detected; ABI NOT validated\n",
                   wmp_esplus_family_name(api->selected_family));

@@ -203,8 +203,6 @@ namespace MoonlightWmpHost
             internal string VideoCodec;
             internal string AudioConfig;
             internal int AudioEnabled;
-            internal int AudioSyncEnabled;
-            internal int NudgeEnabled;
             internal int Width;
             internal int Height;
             internal int Fps;
@@ -216,7 +214,6 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int PerformanceStats;
-            internal int FramePacing;
             internal int GameMode;
             internal int DisableWarnings;
             internal int DebugMode;
@@ -595,18 +592,6 @@ namespace MoonlightWmpHost
                     value.AudioPlaybackMode = 0;
                 }
             }
-
-            // Optional for clients predating native audio-sync diagnostics.
-            if (!TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled))
-                value.AudioSyncEnabled = 0;
-
-            // NUDGE remains enabled for clients that predate this optional preference.
-            if (!TryBool(Arg(bundle, "nudgeEnabled"), out value.NudgeEnabled))
-                value.NudgeEnabled = 1;
-
-            // Optional for older Web clients; default off when no saved preference is supplied.
-            if (!TryBool(Arg(bundle, "framePacing"), out value.FramePacing))
-                value.FramePacing = 0;
 
             if (!TryBool(Arg(bundle, "disableWarnings"), out value.DisableWarnings))
                 value.DisableWarnings = 0;
@@ -2592,16 +2577,7 @@ namespace MoonlightWmpHost
                     "; bitrateKbps=" + request.Bitrate.ToString(CultureInfo.InvariantCulture) +
                     "; audio=" + (request.AudioEnabled != 0 ? "enabled" : "disabled") +
                     "; gameMode=" + (request.GameMode != 0 ? "on" : "off"));
-                bool audioSyncPolicyEnabled = request.AudioEnabled != 0 &&
-                    request.AudioSyncEnabled != 0;
-                bool audioSyncDiagnosticsEnabled = request.DebugMode != 0 &&
-                    audioSyncPolicyEnabled;
-                RecordDiagnostic("audio sync policy: " +
-                    (audioSyncPolicyEnabled ? "enabled" : "disabled"));
-                RecordDiagnostic("audio sync diagnostics: " +
-                    (audioSyncDiagnosticsEnabled ? "enabled" : "disabled"));
-                RecordDiagnostic("frame pacing: " +
-                    (request.FramePacing != 0 ? "enabled" : "disabled"));
+                RecordDiagnostic("legacy latency and synchronization corrections: disabled");
                 startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
                 if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))
                 {
@@ -2633,9 +2609,6 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioEnabled = request.AudioEnabled;
                 nativeConfig.GameMode = request.GameMode;
                 nativeConfig.DebugMode = request.DebugMode;
-                nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
-                nativeConfig.NudgeEnabled = request.NudgeEnabled;
-                nativeConfig.FramePacingEnabled = request.FramePacing;
                 nativeConfig.DolbyPassthroughEnabled = request.OpticalOutputEnabled;
                 nativeConfig.PerformanceStatsEnabled = 0;
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;

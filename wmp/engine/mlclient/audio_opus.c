@@ -59,6 +59,8 @@ static int s_audio_rebuilding;
 static int s_audio_closing;
 static unsigned s_audio_active_producers;
 static unsigned s_audio_rebuild_target_generation;
+static int s_audio_seek_paused;
+static int s_audio_seek_was_accepting;
 /* Bridges ar_decodePlay() to the immediately following metadata callback.
  * Use a POSIX thread-specific key rather than ELF thread-local storage:
  * libmlengine.so is loaded by ManualLoader, which does not support ELF TLS. */
@@ -726,6 +728,80 @@ void AudEsplus_EndAudioRebuild(unsigned generation)
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
 }
 
+/*
+ * Audio epoch barrier for native seeks. It preserves the current admission
+ * state, drains every admitted producer and its paired metadata callback, and
+ * discards only packets queued for the pre-seek playback epoch.
+ */
+int AudEsplus_BeginCatchupSeek(void)
+{
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_closing || s_audio_rebuilding || s_audio_seek_paused) {
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+
+    s_audio_seek_paused = 1;
+    s_audio_seek_was_accepting = s_audio_accepting;
+    s_audio_accepting = 0;
+    while (s_audio_active_producers != 0 && !s_audio_closing)
+        pthread_cond_wait(&s_audio_lifecycle_cond, &s_audio_lifecycle_lock);
+
+    if (s_audio_closing) {
+        s_audio_seek_paused = 0;
+        s_audio_seek_was_accepting = 0;
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    /* Producer completion precedes metadata-token publication. Drain the
+     * paired callbacks without holding the lifecycle lock. */
+    audio_metadata_callbacks_wait_drained();
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_closing || s_audio_rebuilding || !s_audio_seek_paused) {
+        if (s_audio_seek_paused) {
+            s_audio_seek_paused = 0;
+            s_audio_seek_was_accepting = 0;
+        }
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+
+    /* Retire old-epoch packets and rebase the FIFO to the shared stream clock
+     * on its next submission; do not replace the FIFO/lifecycle machinery. */
+    audio_pending_clear("audio_catchup_seek", 1);
+
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_closing || s_audio_rebuilding || !s_audio_seek_paused) {
+        if (s_audio_seek_paused) {
+            s_audio_seek_paused = 0;
+            s_audio_seek_was_accepting = 0;
+        }
+        pthread_mutex_unlock(&s_audio_lifecycle_lock);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    return 1;
+}
+
+void AudEsplus_EndCatchupSeek(int accepted)
+{
+    pthread_mutex_lock(&s_audio_lifecycle_lock);
+    if (s_audio_seek_paused) {
+        if (!s_audio_closing && !s_audio_rebuilding)
+            s_audio_accepting = s_audio_seek_was_accepting;
+        s_audio_seek_paused = 0;
+        s_audio_seek_was_accepting = 0;
+        pthread_cond_broadcast(&s_audio_lifecycle_cond);
+    }
+    pthread_mutex_unlock(&s_audio_lifecycle_lock);
+    (void)accepted; /* Both outcomes restore the pre-seek admission policy. */
+}
+
+
 /* Consumed once per one-second statistics snapshot by the native host. */
 uint32_t AudEsplus_TakeOpusSoftwareDecodeAverageUs(void)
 {
@@ -880,6 +956,8 @@ static int ar_init(int audioConfig, const POPUS_MULTISTREAM_CONFIGURATION config
     s_audio_rebuilding = 0;
     s_audio_closing = 0;
     s_audio_rebuild_target_generation = 0;
+    s_audio_seek_paused = 0;
+    s_audio_seek_was_accepting = 0;
     pthread_mutex_unlock(&s_audio_lifecycle_lock);
     MLT_DIAG("audio renderer init ENTER audio_config=0x%x", audioConfig);
     if (s_pulseaudio_active) {
@@ -1125,6 +1203,8 @@ static void ar_stop(void)
     s_audio_accepting = 0;
     s_audio_rebuilding = 0;
     s_audio_rebuild_target_generation = 0;
+    s_audio_seek_paused = 0;
+    s_audio_seek_was_accepting = 0;
     s_audio_closing = 1;
     pthread_cond_broadcast(&s_audio_lifecycle_cond);
     pthread_mutex_unlock(&s_audio_lifecycle_lock);

@@ -8,8 +8,6 @@
 #include "../engine/mlclient/frame_pacer.h"
 #include "../engine/mlclient/frame_pacer_runtime.h"
 
-#define NS_PER_MS 1000000ull
-
 typedef struct {
     pthread_mutex_t mutex;
     pthread_cond_t cond;

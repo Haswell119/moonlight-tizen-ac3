@@ -273,7 +273,6 @@ static volatile int s_startup_seek_done;
 static volatile int s_startup_seek_call_in_flight;
 static volatile int s_startup_seek_callback_fired;
 static volatile int s_startup_retry_requested;
-static volatile int s_startup_audio_barrier_active;
 static uint64_t s_startup_sync_deadline_ms, s_startup_seek_deadline_ms;
 static uint64_t s_startup_seek_attempts;
 static volatile int s_native_seek_owner = NATIVE_SEEK_OWNER_NONE;
@@ -510,7 +509,6 @@ int esplus_video_ready(void)
     uint64_t playing_ms = 0;
     uint64_t now_ms = esplus_mono_ms();
     int ready = 0;
-    int release_audio = 0;
 
     /* DisablePreroll has its own validated startup path and bypasses every
      * legacy synchronization state and correction gate. */
@@ -547,8 +545,6 @@ int esplus_video_ready(void)
             if (startup_budget_timeout)
                 MLT("startup sync: %u ms correction budget expired; entering DEGRADED",
                     STARTUP_SYNC_BUDGET_MS);
-            release_audio = __atomic_exchange_n(
-                &s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL);
         }
 
         if (state == STARTUP_SYNC_IN_PROGRESS &&
@@ -567,8 +563,6 @@ int esplus_video_ready(void)
                 if (magnitude <= STARTUP_SYNC_THRESHOLD_MS) {
                     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNCED, __ATOMIC_RELEASE);
                     state = STARTUP_SYNCED;
-                    release_audio = __atomic_exchange_n(
-                        &s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL);
                     MLT("startup sync: residual_depth_ms=%lld within threshold=%u; SYNCED",
                         (long long)residual, STARTUP_SYNC_THRESHOLD_MS);
                 } else if (s_startup_sync_deadline_ms &&
@@ -599,8 +593,6 @@ int esplus_video_ready(void)
         __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_lock);
 
-    if (release_audio)
-        AudEsplus_EndCatchupSeek(1);
     return ready;
 }
 
@@ -1091,8 +1083,7 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
             VidEsplus_EndSeek(1);
             if (audio_enabled)
                 AudEsplus_EndCatchupSeek(1);
-            __atomic_store_n(&s_startup_audio_barrier_active, 0, __ATOMIC_RELEASE);
-            if (VidEsplus_GetTransportGeneration() != previous_generation + 1) {
+                    if (VidEsplus_GetTransportGeneration() != previous_generation + 1) {
                 pthread_mutex_lock(&s_lock);
                 __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
                 pthread_mutex_unlock(&s_lock);

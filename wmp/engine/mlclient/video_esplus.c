@@ -279,10 +279,6 @@ static void *video_transport_consumer(void *unused)
         int backpressure_timeout = 0;
         int transition_aborted = 0;
         int fatal = 0;
-        uint64_t pacing_generation = 0;
-        int pacing_active = 0;
-        int64_t pacing_correction_us = 0;
-        wmp_esplus_packet_t effective_packet;
         esplus_video_submit_diagnostic_t submit_diagnostic = {0};
         uint64_t effective_pts_ns = 0;
         uint64_t accepted_submit_mono_ms = 0;
@@ -363,77 +359,10 @@ static void *video_transport_consumer(void *unused)
                     1u, __ATOMIC_RELAXED);
             }
         }
-        /* Snapshot the pacer cancellation epoch before publishing the
-         * in-flight reservation. BeginSeek drops the transport mutex before
-         * incrementing that epoch, so cancellation cannot be lost in the
-         * gap between reservation and entering esplus_frame_pace(). */
-        /* Do not pace startup/preroll traffic. The first native playback-clock
-         * advance is the readiness boundary; the pacer anchors on the first AU
-         * after that point, so startup PTS gaps cannot stall the payload pool. */
-        if (!esplus_frame_pacing_enabled()) {
-            __atomic_fetch_add(&s_video_pacing_stats.disabled_frames, 1, __ATOMIC_RELAXED);
-        } else if (!esplus_video_ready()) {
-            __atomic_fetch_add(&s_video_pacing_stats.not_ready_frames, 1, __ATOMIC_RELAXED);
-        } else {
-            __atomic_fetch_add(&s_video_pacing_stats.eligible_frames, 1, __ATOMIC_RELAXED);
-            if (esplus_frame_pacing_get_generation(&pacing_generation) != 0) {
-                /*
-                 * Pacing is optional: if its synchronization cannot initialize,
-                 * disable it and keep the native video transport alive.
-                 */
-                MLT("frame pacing initialization failed; disabling pacing and continuing video without it");
-                esplus_set_frame_pacing_enabled(0);
-            } else {
-                pacing_active = 1;
-            }
-        }
+        /* The live path submits immediately. No PTS correction or frame pacing. */
         s_video_transport_submit_inflight = 1;
-        /* Capture NUDGE once: the pacer and native player must see the same PTS
-         * even if the sampler updates its correction while this AU is waiting. */
-        esplus_video_pts_correction_snapshot(&pacing_correction_us);
-        effective_packet = entry.packet;
-        effective_packet.pts_ns = esplus_video_pts_apply_correction(
-            entry.packet.pts_ns, pacing_correction_us);
-        effective_pts_ns = effective_packet.pts_ns;
+        effective_pts_ns = entry.packet.pts_ns;
         pthread_mutex_unlock(&s_video_transport_mutex);
-
-        /* Pacing is outside the BACKPRESSURE retry loop and before the first
-         * native submit. The pacer anchors itself on the first valid packet
-         * after an invalidation; disabled pacing remains a no-op. */
-        if (pacing_active) {
-            uint64_t pace_start_ns = video_pacing_now_ns();
-            uint64_t pace_elapsed_ns;
-            esplus_frame_pace_result_t pace_result =
-                esplus_frame_pace(effective_packet.pts_ns, pacing_generation);
-            uint64_t pace_end_ns = video_pacing_now_ns();
-            pace_elapsed_ns = pace_end_ns >= pace_start_ns
-                ? pace_end_ns - pace_start_ns : 0;
-            __atomic_fetch_add(&s_video_pacing_stats.calls, 1, __ATOMIC_RELAXED);
-            if (pace_elapsed_ns >= 1000000ull) {
-                __atomic_fetch_add(&s_video_pacing_stats.effective_waits, 1, __ATOMIC_RELAXED);
-                __atomic_fetch_add(&s_video_pacing_stats.total_wait_ns, pace_elapsed_ns, __ATOMIC_RELAXED);
-                {
-                    uint64_t previous = __atomic_load_n(&s_video_pacing_stats.max_wait_ns, __ATOMIC_RELAXED);
-                    while (pace_elapsed_ns > previous &&
-                           !__atomic_compare_exchange_n(&s_video_pacing_stats.max_wait_ns,
-                               &previous, pace_elapsed_ns, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-                }
-            }
-            if (pace_result == ESPLUS_FRAME_PACE_COMPLETED) {
-                __atomic_fetch_add(&s_video_pacing_stats.completed, 1, __ATOMIC_RELAXED);
-            } else if (pace_result == ESPLUS_FRAME_PACE_CANCELLED) {
-                __atomic_fetch_add(&s_video_pacing_stats.cancelled, 1, __ATOMIC_RELAXED);
-                transition_aborted = 1;
-            } else if (pace_result == ESPLUS_FRAME_PACE_ERROR) {
-                __atomic_fetch_add(&s_video_pacing_stats.errors, 1, __ATOMIC_RELAXED);
-                /*
-                 * A scheduler failure must not discard this access unit or
-                 * poison the transport. Submit it now and leave pacing off.
-                 */
-                MLT("frame pacing failed; disabling pacing and submitting current video packet without pacing");
-                esplus_set_frame_pacing_enabled(0);
-            }
-        }
 
         if (entry.measure_submit_time)
             submit_start_us = LiGetMicroseconds();
@@ -449,8 +378,7 @@ static void *video_transport_consumer(void *unused)
                 break;
             }
 
-            result = esplus_submit_video_with_correction(
-                &entry.packet, pacing_correction_us, &submit_diagnostic);
+            result = esplus_submit_video(&entry.packet, &submit_diagnostic);
             effective_pts_ns = submit_diagnostic.pts_ns_effective;
             if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS)
                 accepted_submit_mono_ms = submit_diagnostic.mono_submit_completed_ms;

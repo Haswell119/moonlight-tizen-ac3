@@ -1215,52 +1215,6 @@ function ensurePerformanceStatsOverlayElements() {
     textRows.push(slot);
     textRowsById[rowId] = slot;
   });
-  var nudgeRow = null;
-  if (performanceStatsLayoutContract && performanceStatsLayoutContract.engine === 'WMP') {
-    // NUDGE belongs at the end of the text statistics block. It is deliberately
-    // independent of the optional captureTiming row and is never constructed for EMSS.
-    nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
-    nudgeRow.hasLabel = true;
-    nudgeRow.valueStart = 0;
-    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift:'));
-    setPerformanceStatsTextNode(nudgeRow.prefixText, '');
-    var nudgeStatusGroup = document.createElement('span');
-    nudgeStatusGroup.className = 'performance-stats-nudge-status';
-    var nudgeStatusIcon = document.createElement('i');
-    nudgeStatusIcon.className = 'material-icons performance-stats-nudge-status-icon';
-    nudgeStatusIcon.setAttribute('aria-hidden', 'true');
-    var nudgeStatusIconText = document.createTextNode('help_outline');
-    nudgeStatusIcon.appendChild(nudgeStatusIconText);
-    var nudgeStatusText = document.createElement('span');
-    nudgeStatusText.className = 'performance-stats-nudge-status-text';
-    var nudgeStatusTextNode = document.createTextNode('');
-    nudgeStatusText.appendChild(nudgeStatusTextNode);
-    nudgeStatusGroup.appendChild(nudgeStatusIcon);
-    nudgeStatusGroup.appendChild(nudgeStatusText);
-    var nudgeDetailsText = document.createTextNode('');
-    var nudgeCatchupSeparator = document.createElement('span');
-    nudgeCatchupSeparator.className = 'performance-stats-nudge-catchup-separator';
-    nudgeCatchupSeparator.appendChild(document.createTextNode(' | '));
-    var nudgeCatchupIcon = document.createElement('i');
-    nudgeCatchupIcon.className = 'performance-stats-nudge-catchup-icon material-symbols-outlined';
-    nudgeCatchupIcon.setAttribute('aria-hidden', 'true');
-    var nudgeCatchupIconText = document.createTextNode('lock_open_right');
-    nudgeCatchupIcon.appendChild(nudgeCatchupIconText);
-    nudgeRow.value.appendChild(nudgeStatusGroup);
-    nudgeRow.value.appendChild(nudgeDetailsText);
-    nudgeRow.value.appendChild(nudgeCatchupSeparator);
-    nudgeRow.value.appendChild(nudgeCatchupIcon);
-    nudgeRow.statusGroup = nudgeStatusGroup;
-    nudgeRow.statusIcon = nudgeStatusIcon;
-    nudgeRow.statusIconText = nudgeStatusIconText;
-    nudgeRow.statusText = nudgeStatusTextNode;
-    nudgeRow.detailsText = nudgeDetailsText;
-    nudgeRow.catchupIconText = nudgeCatchupIconText;
-    setPerformanceStatsTextNode(nudgeStatusTextNode, t('Waiting for diagnostic data'));
-    nudgeStatusGroup.classList.add('performance-stats-nudge-severity--none');
-    setPerformanceStatsElementDisplay(nudgeRow.label, '');
-    setPerformanceStatsElementDisplay(nudgeRow.row, '');
-  }
 
   var captureTimingRow = textRowsById.captureTiming ? textRowsById.captureTiming.row : null;
   if (captureTimingRow) captureTimingRow.id = 'performance-stats-capture-timing-row';
@@ -1379,7 +1333,7 @@ function ensurePerformanceStatsOverlayElements() {
     ? t('Native') : activeEngine === 'EMSS' ? 'EMSS' : '');
   performanceStatsOverlayElements = {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
-    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
+    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,
     hardwareMetrics:hardwareMetricsGauges,hardwareMetricsTitle:hardwareMetricsTitle,
     encryptionStatus:encryptionStatus,

@@ -119,7 +119,14 @@ typedef char assert_add_video_arm32[(sizeof(void *) != 4 || sizeof(add_video_inf
 
 static wmp_esplus_adapter_t *s_add_adapter;
 
-typedef struct {
+typedef struct set_flush_state set_flush_state_t;
+typedef struct set_flush_token {
+    set_flush_state_t *state;
+    unsigned long generation;
+    struct set_flush_token *next;
+} set_flush_token_t;
+
+struct set_flush_state {
     pthread_mutex_t mutex;
     pthread_cond_t condition;
     int enabled;
@@ -127,19 +134,23 @@ typedef struct {
     int completed;
     int poisoned;
     unsigned long request_generation;
-} set_flush_state_t;
+    unsigned long active_generation;
+    set_flush_token_t *tokens; /* Retained until player close: callbacks may be late. */
+};
 
 typedef int (*set_flush_fn)(void *, int);
 typedef int (*set_flush_done_reg_fn)(void *, void (*)(void *), void *);
 typedef int (*set_low_latency_fn)(void *, int);
 
-/* Native callback does no player work: it only signals the waiting thread. */
+/* Native callback does no player work: it only signals the matching request. */
 static void set_flush_done_signal(void *context)
 {
-    set_flush_state_t *state = (set_flush_state_t *)context;
-    if (!state) return;
+    set_flush_token_t *token = (set_flush_token_t *)context;
+    set_flush_state_t *state;
+    if (!token || !token->state) return;
+    state = token->state;
     pthread_mutex_lock(&state->mutex);
-    if (state->pending) {
+    if (state->pending && state->active_generation == token->generation) {
         state->completed = 1;
         pthread_cond_signal(&state->condition);
     }
@@ -164,7 +175,12 @@ static set_flush_state_t *set_flush_state_create(void)
 
 static void set_flush_state_destroy(set_flush_state_t *state)
 {
+    set_flush_token_t *token, *next;
     if (!state) return;
+    for (token = state->tokens; token; token = next) {
+        next = token->next;
+        free(token);
+    }
     pthread_cond_destroy(&state->condition);
     pthread_mutex_destroy(&state->mutex);
     free(state);
@@ -545,16 +561,8 @@ int wmp_esplus_adapter_bind(
         api->flush && api->set_flush_done_cb) {
         set_flush_state_t *state = set_flush_state_create();
         if (state) {
-            set_flush_done_reg_fn register_done =
-                (set_flush_done_reg_fn)api->set_flush_done_cb;
-            int callback_rc = register_done(player, set_flush_done_signal, state);
-            if (callback_rc == 0) {
-                adapter->experimental_flush_state = state;
-                ABI_LOG("SET experimental flush callback registered; capability disabled by default");
-            } else {
-                ABI_FAIL("SET flush callback registration failed raw=%d player=%p", callback_rc, player);
-                set_flush_state_destroy(state);
-            }
+            adapter->experimental_flush_state = state;
+            ABI_LOG("SET experimental flush capability detected; callback will be registered per request; disabled by default");
         } else {
             ABI_FAIL("SET flush state allocation failed player=%p", player);
         }
@@ -942,9 +950,11 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
 {
     wmp_esplus_call_result_t result = { WMP_ESPLUS_CALL_MISSING_FUNCTION, INT_MIN };
     set_flush_state_t *state;
+    set_flush_token_t *token;
+    set_flush_done_reg_fn register_done;
     set_flush_fn flush_fn;
     struct timespec deadline;
-    int raw, wait_rc = 0;
+    int raw, wait_rc = 0, callback_rc;
     int native_stream;
     unsigned long request_generation;
 
@@ -982,11 +992,40 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
                  state->enabled, state->pending, state->poisoned);
         return result;
     }
+    token = (set_flush_token_t *)calloc(1, sizeof(*token));
+    if (!token) {
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        ABI_FAIL("SET flush could not allocate callback token stream=%d", native_stream);
+        return result;
+    }
     request_generation = ++state->request_generation;
+    token->state = state;
+    token->generation = request_generation;
+    token->next = state->tokens;
+    state->tokens = token;
+    state->active_generation = request_generation;
     state->pending = 1;
     state->completed = 0;
     pthread_mutex_unlock(&state->mutex);
 
+    register_done = (set_flush_done_reg_fn)adapter->api->set_flush_done_cb;
+    ABI_LOG("SET flush callback registration ENTER generation=%lu token=%p",
+            request_generation, (void *)token);
+    callback_rc = register_done(adapter->player, set_flush_done_signal, token);
+    if (callback_rc != 0) {
+        pthread_mutex_lock(&state->mutex);
+        state->pending = 0;
+        state->active_generation = 0;
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        result.raw_status = callback_rc;
+        ABI_FAIL("SET flush callback registration failed generation=%lu raw=%d; flush not issued",
+                 request_generation, callback_rc);
+        return result;
+    }
+    ABI_LOG("SET flush callback registration RETURN generation=%lu raw=%d",
+            request_generation, callback_rc);
     ABI_LOG("SET flush ENTER stream=%d generation=%lu timeout_ms=%u",
             native_stream, request_generation, timeout_ms);
     raw = flush_fn(adapter->player, native_stream);
@@ -995,10 +1034,11 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
         pthread_mutex_lock(&state->mutex);
         state->pending = 0;
         state->completed = 0;
+        state->active_generation = 0;
         /*
-         * The callback ABI has no request ID. Even though a non-zero return
-         * should mean no callback is due, a delayed callback cannot safely be
-         * distinguished from a later request. Permanently poison this player.
+         * A failed flush may still have queued a late callback. The per-request
+         * token prevents it matching another generation, and poisoning avoids
+         * relying on undocumented callback behavior after an immediate error.
          */
         state->poisoned = 1;
         pthread_mutex_unlock(&state->mutex);
@@ -1022,12 +1062,14 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
         wait_rc = pthread_cond_timedwait(&state->condition, &state->mutex, &deadline);
     if (state->completed) {
         state->pending = 0;
+        state->active_generation = 0;
         state->completed = 0;
         result.status = WMP_ESPLUS_CALL_SUCCESS;
     } else {
         /* Do not permit another request: this callback ABI has no request ID. */
         state->poisoned = 1;
         state->pending = 0;
+        state->active_generation = 0;
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
     pthread_mutex_unlock(&state->mutex);

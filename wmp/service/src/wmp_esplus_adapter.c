@@ -10,6 +10,7 @@
 #include "../../engine/mlclient/mltrace.h"
 
 #define ABI_LOG(...) MLT("[esplus-abi] " __VA_ARGS__)
+#define ABI_FAIL(...) MLT_DIAG("[wmp_esplusplayer][esplus-abi][FAIL] " __VA_ARGS__)
 
 /* SET (public 0.0.3): timestamps in milliseconds; extended HDR packet. */
 typedef struct {
@@ -551,15 +552,16 @@ int wmp_esplus_adapter_bind(
                 adapter->experimental_flush_state = state;
                 ABI_LOG("SET experimental flush callback registered; capability disabled by default");
             } else {
-                ABI_LOG("SET experimental flush unavailable: callback registration failed raw=%d", callback_rc);
+                ABI_FAIL("SET flush callback registration failed raw=%d player=%p", callback_rc, player);
                 set_flush_state_destroy(state);
             }
         } else {
-            ABI_LOG("SET experimental flush unavailable: state allocation failed");
+            ABI_FAIL("SET flush state allocation failed player=%p", player);
         }
     } else if (api->selected_family == WMP_ESPLUS_FAMILY_SET) {
-        ABI_LOG("SET experimental flush unavailable: flush=%s callback=%s",
-                api->flush ? "yes" : "no", api->set_flush_done_cb ? "yes" : "no");
+        ABI_FAIL("SET flush capability unavailable flush_symbol=%s callback_symbol=%s",
+                 api->flush ? "present" : "missing",
+                 api->set_flush_done_cb ? "present" : "missing");
     }
 
     ABI_LOG("adapter_bind COMPLETE family=%d callbacks_registered=1", (int)api->selected_family);
@@ -944,6 +946,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     struct timespec deadline;
     int raw, wait_rc = 0;
     int native_stream;
+    unsigned long request_generation;
 
     if (!wmp_esplus_adapter_has_experimental_flush(adapter) ||
         (stream != WMP_ESPLUS_STREAM_AUDIO && stream != WMP_ESPLUS_STREAM_VIDEO) ||
@@ -963,24 +966,30 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
                 state->enabled, state->pending, state->poisoned);
         return result;
     }
-    state->request_generation++;
+    request_generation = ++state->request_generation;
     state->pending = 1;
     state->completed = 0;
     pthread_mutex_unlock(&state->mutex);
 
     ABI_LOG("SET flush ENTER stream=%d generation=%lu timeout_ms=%u",
-            native_stream, state->request_generation, timeout_ms);
+            native_stream, request_generation, timeout_ms);
     raw = flush_fn(adapter->player, native_stream);
     result.raw_status = raw;
     if (raw != 0) {
         pthread_mutex_lock(&state->mutex);
         state->pending = 0;
         state->completed = 0;
+        /*
+         * The callback ABI has no request ID. Even though a non-zero return
+         * should mean no callback is due, a delayed callback cannot safely be
+         * distinguished from a later request. Permanently poison this player.
+         */
+        state->poisoned = 1;
         pthread_mutex_unlock(&state->mutex);
         result.status = (raw == -22) ? WMP_ESPLUS_CALL_INVALID_ARGUMENT :
                                        WMP_ESPLUS_CALL_NATIVE_FAILURE;
-        ABI_LOG("SET flush RETURN error stream=%d raw=%d; callback not awaited",
-                native_stream, raw);
+        ABI_FAIL("SET flush immediate failure stream=%d generation=%lu raw=%d; callback not awaited and channel poisoned",
+                 native_stream, request_generation, raw);
         return result;
     }
 
@@ -1006,9 +1015,13 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
     pthread_mutex_unlock(&state->mutex);
-    ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callback=%d wait_rc=%d",
-            native_stream, state->request_generation,
-            result.status == WMP_ESPLUS_CALL_SUCCESS, wait_rc);
+    if (result.status == WMP_ESPLUS_CALL_SUCCESS) {
+        ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callback=received",
+                native_stream, request_generation);
+    } else {
+        ABI_FAIL("SET flush timeout/failure stream=%d generation=%lu wait_rc=%d timeout_ms=%u; channel poisoned",
+                 native_stream, request_generation, wait_rc, timeout_ms);
+    }
     return result;
 }
 
@@ -1020,22 +1033,33 @@ int wmp_esplus_adapter_set_low_latency_mode(
     if (raw_status) *raw_status = INT_MIN;
     if (!adapter || !adapter->api ||
         adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
-        !adapter->api->set_low_latency_mode ||
-        !adapter->experimental_flush_state)
+        !adapter->experimental_flush_state) {
+        ABI_FAIL("SET low-latency request rejected: invalid adapter or non-SET family");
         return 0;
+    }
+    if (!adapter->api->set_low_latency_mode) {
+        ABI_FAIL("SET low-latency capability unavailable: symbol missing");
+        return 0;
+    }
     {
         set_flush_state_t *state = (set_flush_state_t *)adapter->experimental_flush_state;
         pthread_mutex_lock(&state->mutex);
         if (!state->enabled || state->pending || state->poisoned) {
             pthread_mutex_unlock(&state->mutex);
+            ABI_FAIL("SET low-latency request rejected enabled=%d flush_pending=%d channel_poisoned=%d",
+                     state->enabled, state->pending, state->poisoned);
             return 0;
         }
         pthread_mutex_unlock(&state->mutex);
     }
     fn = (set_low_latency_fn)adapter->api->set_low_latency_mode;
+    ABI_LOG("SET low_latency_mode ENTER mode=0x%x player=%p", (unsigned)mode, adapter->player);
     raw = fn(adapter->player, mode);
     if (raw_status) *raw_status = raw;
-    ABI_LOG("SET low_latency_mode mode=0x%x raw=%d", (unsigned)mode, raw);
+    if (raw == 0)
+        ABI_LOG("SET low_latency_mode RETURN mode=0x%x raw=%d", (unsigned)mode, raw);
+    else
+        ABI_FAIL("SET low_latency_mode failed mode=0x%x raw=%d", (unsigned)mode, raw);
     return raw == 0;
 }
 

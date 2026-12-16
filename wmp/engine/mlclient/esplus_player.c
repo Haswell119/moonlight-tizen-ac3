@@ -455,38 +455,14 @@ static uint64_t s_diag_nudge_pts_log_ms;
 
 static void load_cfg(void)
 {
-    const char *m = getenv("MLENGINE_LATENCY_MODE");
-    /* Use the bounded PTS nudge by default. Arrival substitution remains an
-     * explicit opt-in; AVOC Game Mode is a display mode, not a PTS policy. */
-    esplus_cfg.latency_mode = (!m || !strcmp(m, "nudge")) ? ESPLUS_LAT_NUDGE :
-        !strcmp(m, "arrival") ? ESPLUS_LAT_ARRIVAL : ESPLUS_LAT_OFF;
-    esplus_cfg.target_depth_ms = mlc_env_int("MLENGINE_TARGET_DEPTH_MS", 100);
-    esplus_cfg.nudge_max_ms_per_s = mlc_env_int("MLENGINE_NUDGE_MAX_MS_PER_S", 20);
-    /* Stage-1 asynchronous video transport never sheds dependent access units. */
+    memset(&esplus_cfg, 0, sizeof(esplus_cfg));
+    esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
     esplus_cfg.drop_after_ms = 0;
     esplus_cfg.depth_poll_ms = mlc_env_int("MLENGINE_DEPTH_POLL_MS", 150);
-    /* Enable bounded catch-up by default: require two consecutive samples
-     * above 150 ms before requesting a seek. The environment variable can
-     * override the threshold; zero explicitly disables catch-up. */
-    esplus_cfg.catchup_ms = mlc_env_int("MLENGINE_CATCHUP_MS", 150);
-    /* The NUDGE preference is the master switch for all three latency
-     * correction mechanisms: PTS NUDGE, catch-up seeks and startup seeks. */
-    if (esplus_cfg.latency_mode == ESPLUS_LAT_OFF ||
-        !s_api.get_playing_time || !s_api.seek)
-        esplus_cfg.catchup_ms = 0;
-    /* Arrival timestamps need no player query; nudge requires the optional playback clock. */
-    if (esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE && !s_api.get_playing_time)
-        esplus_cfg.latency_mode = ESPLUS_LAT_OFF;
-    if (esplus_cfg.catchup_ms > 0)
-        MLT("catchup validation ENABLED threshold=%dms consecutive_samples=2 seek_api=%d; seek_done setter registration is logged by adapter_bind",
-            esplus_cfg.catchup_ms, s_api.seek != NULL);
-    else
-        MLT("catchup disabled by configuration or unavailable native seek API");
-    MLT("cfg latency=%d target=%d nudge=%d drop_after=%d poll=%d catchup=%d family=%s",
-        esplus_cfg.latency_mode, esplus_cfg.target_depth_ms,
-        esplus_cfg.nudge_max_ms_per_s, esplus_cfg.drop_after_ms,
-        esplus_cfg.depth_poll_ms, esplus_cfg.catchup_ms,
-        wmp_esplus_family_name(s_api.selected_family));
+    esplus_cfg.catchup_ms = 0;
+    MLT("legacy latency corrections disabled: nudge=off catchup=off startup_seek=off frame_shedding=off");
+    MLT("cfg latency=OFF depth_poll=%d family=%s",
+        esplus_cfg.depth_poll_ms, wmp_esplus_family_name(s_api.selected_family));
 }
 
 int esplus_lat_mode(void)

@@ -1,6 +1,8 @@
 #include "wmp_esplus_abi.h"
 
 #include <dlfcn.h>
+#include <elf.h>
+#include <link.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -19,6 +21,42 @@ static void report_append(char *buffer, size_t capacity, const char *format, ...
     va_start(args, format);
     (void)vsnprintf(buffer + used, capacity - used, format, args);
     va_end(args);
+}
+
+
+static int append_build_id(struct dl_phdr_info *info, size_t size, void *opaque)
+{
+    char *buffer = (char *)opaque;
+    size_t i;
+    (void)size;
+    if (!info->dlpi_name || !strstr(info->dlpi_name, "libesplusplayer.so"))
+        return 0;
+    for (i = 0; i < info->dlpi_phnum; ++i) {
+        const ElfW(Phdr) *ph = &info->dlpi_phdr[i];
+        const unsigned char *p, *end;
+        if (ph->p_type != PT_NOTE) continue;
+        p = (const unsigned char *)(info->dlpi_addr + ph->p_vaddr);
+        end = p + ph->p_memsz;
+        while (p + sizeof(ElfW(Nhdr)) <= end) {
+            const ElfW(Nhdr) *nh = (const ElfW(Nhdr) *)p;
+            size_t namesz = (nh->n_namesz + 3u) & ~3u;
+            size_t descsz = (nh->n_descsz + 3u) & ~3u;
+            const unsigned char *name = p + sizeof(*nh);
+            const unsigned char *desc = name + namesz;
+            size_t j;
+            if (p + sizeof(*nh) + namesz + descsz > end) break;
+            if (nh->n_type == NT_GNU_BUILD_ID && nh->n_namesz >= 3 &&
+                name[0] == 'G' && name[1] == 'N' && name[2] == 'U') {
+                report_append(buffer, 4096, "BUILD_ID: ");
+                for (j = 0; j < nh->n_descsz; ++j)
+                    report_append(buffer, 4096, "%02x", desc[j]);
+                report_append(buffer, 4096, "\\n");
+                return 1;
+            }
+            p += sizeof(*nh) + namesz + descsz;
+        }
+    }
+    return 0;
 }
 
 static void *resolve_symbol(void *library, const char *name)
@@ -96,6 +134,9 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
     RESOLVE(get_playing_time, "esplusplayer_get_playing_time");
     RESOLVE(seek, "esplusplayer_seek");
     RESOLVE(get_error_string, "esplusplayer_get_error_string");
+    RESOLVE(flush, "esplusplayer_flush");
+    RESOLVE(set_flush_done_cb, "esplusplayer_set_flush_done_cb");
+    RESOLVE(set_low_latency_mode, "esplusplayer_set_low_latency_mode");
     RESOLVE(set_video_stream_info, "esplusplayer_set_video_stream_info");
     RESOLVE(set_audio_stream_info, "esplusplayer_set_audio_stream_info");
     RESOLVE(add_video_stream_info, "esplusplayer_add_video_stream_info");

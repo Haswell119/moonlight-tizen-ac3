@@ -1862,8 +1862,8 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
 
     /*
      * start() is deliberately deferred until prepare_async_done(true).
-     * Before that callback, video and audio packets continue flowing directly
-     * into ESPlus so it can complete preparation without a Moonlight queue.
+     * Before that callback, ready video and audio packets are submitted
+     * immediately rather than being blocked by the prepared-state gate.
      */
     if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
         __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok &&

@@ -37,7 +37,6 @@
 extern uint64_t VidEsplus_GetTransportGeneration(void) __attribute__((weak));
 #endif
 #ifdef WMP_ESPLUS_PACING_HARNESS
-extern void wmp_frame_pacer_test_before_reanchor_commit(void);
 #endif
 
 #define WMP_ESPLUS_ERROR_NOT_SUPPORTED_FORMAT 0xfe6c1008u

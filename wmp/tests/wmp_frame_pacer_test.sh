@@ -16,7 +16,7 @@ COMMON=(
 build_and_run() {
   local name="$1"
   shift
-  echo "::group::Build frame-pacer helper tests ($name)"
+  echo "::group::Build frame-pacer runtime tests ($name)"
   "$CC" "${COMMON[@]}" "$@" "$SOURCE" -o "$TMP/frame-pacer-helper-test"
   echo "::endgroup::"
   "$TMP/frame-pacer-helper-test"

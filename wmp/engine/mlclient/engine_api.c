@@ -434,6 +434,24 @@ int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsi
   return result;
 }
 
+/*
+ * Report ESPlus video readiness to the managed host. Once readiness has
+ * been observed, latch it for the remainder of this session: ESPlus may
+ * subsequently change internal state during normal playback, but AVOC's
+ * deferred Game Mode timer must continue receiving host polling ticks.
+ */
+int ml_engine_video_ready(void) {
+  int ready = __atomic_load_n(&g_video_ready_latched, __ATOMIC_ACQUIRE);
+  if (!ready) {
+    ready = esplus_video_ready();
+    if (ready)
+      __atomic_store_n(&g_video_ready_latched, 1, __ATOMIC_RELEASE);
+  }
+  if (ready)
+    ml_avoc_cloud_game_mode_on_video_ready_tick();
+  return ready;
+}
+
 int ml_engine_get_encryption_status(void) {
   return LiGetEncryptionStatus();
 }
@@ -705,24 +723,6 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out) {
     out->average_latency_us = total_us / count;
   }
   return 0;
-}
-
-/*
- * Report ESPlus video readiness to the managed host. Once readiness has
- * been observed, latch it for the remainder of this session: ESPlus may
- * subsequently change internal state during normal playback, but AVOC's
- * deferred Game Mode timer must continue receiving host polling ticks.
- */
-int ml_engine_video_ready(void) {
-  int ready = __atomic_load_n(&g_video_ready_latched, __ATOMIC_ACQUIRE);
-  if (!ready) {
-    ready = esplus_video_ready();
-    if (ready)
-      __atomic_store_n(&g_video_ready_latched, 1, __ATOMIC_RELEASE);
-  }
-  if (ready)
-    ml_avoc_cloud_game_mode_on_video_ready_tick();
-  return ready;
 }
 
 int ml_engine_last_error(char *buf, int len) { return mldiag_last(buf, len); }

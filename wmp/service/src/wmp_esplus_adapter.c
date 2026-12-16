@@ -132,6 +132,8 @@ struct set_flush_state {
     int enabled;
     int pending;
     int completed;
+    unsigned expected_callbacks;
+    unsigned received_callbacks;
     int poisoned;
     unsigned long request_generation;
     unsigned long active_generation;
@@ -151,8 +153,11 @@ static void set_flush_done_signal(void *context)
     state = token->state;
     pthread_mutex_lock(&state->mutex);
     if (state->pending && state->active_generation == token->generation) {
-        state->completed = 1;
-        pthread_cond_signal(&state->condition);
+        ++state->received_callbacks;
+        if (state->received_callbacks >= state->expected_callbacks) {
+            state->completed = 1;
+            pthread_cond_signal(&state->condition);
+        }
     }
     pthread_mutex_unlock(&state->mutex);
 }
@@ -1011,6 +1016,8 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     state->active_generation = request_generation;
     state->pending = 1;
     state->completed = 0;
+    state->expected_callbacks = 1;
+    state->received_callbacks = 0;
     pthread_mutex_unlock(&state->mutex);
 
     register_done = (set_flush_done_reg_fn)adapter->api->set_flush_done_cb;
@@ -1062,7 +1069,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     }
 
     pthread_mutex_lock(&state->mutex);
-    while (!state->completed && wait_rc == 0)
+    while (state->received_callbacks < state->expected_callbacks && wait_rc == 0)
         wait_rc = pthread_cond_timedwait(&state->condition, &state->mutex, &deadline);
     if (state->completed) {
         state->pending = 0;
@@ -1078,14 +1085,116 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     }
     pthread_mutex_unlock(&state->mutex);
     if (result.status == WMP_ESPLUS_CALL_SUCCESS) {
-        ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callback=received",
-                native_stream, request_generation);
+        ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callbacks=%u/%u",
+                native_stream, request_generation, state->received_callbacks,
+                state->expected_callbacks);
     } else {
         ABI_FAIL("SET flush timeout/failure stream=%d generation=%lu wait_rc=%d timeout_ms=%u; channel poisoned",
                  native_stream, request_generation, wait_rc, timeout_ms);
     }
     return result;
 }
+
+wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
+    wmp_esplus_adapter_t *adapter, unsigned timeout_ms)
+{
+    wmp_esplus_call_result_t result = { WMP_ESPLUS_CALL_MISSING_FUNCTION, INT_MIN };
+    set_flush_state_t *state;
+    set_flush_token_t *token;
+    set_flush_done_reg_fn register_done;
+    set_flush_fn flush_fn;
+    struct timespec deadline;
+    unsigned long generation;
+    int callback_rc, video_rc, audio_rc, wait_rc = 0;
+
+    if (!adapter || !adapter->api ||
+        adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
+        !adapter->api->flush || !adapter->api->set_flush_done_cb ||
+        !adapter->experimental_flush_state || timeout_ms == 0) {
+        result.status = WMP_ESPLUS_CALL_INVALID_ARGUMENT;
+        ABI_FAIL("SET parallel flush rejected: unavailable ABI/capability or invalid timeout");
+        return result;
+    }
+    state = (set_flush_state_t *)adapter->experimental_flush_state;
+    flush_fn = (set_flush_fn)adapter->api->flush;
+    pthread_mutex_lock(&state->mutex);
+    if (!state->enabled || state->pending || state->poisoned) {
+        int enabled = state->enabled, pending = state->pending, poisoned = state->poisoned;
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        ABI_FAIL("SET parallel flush rejected enabled=%d pending=%d poisoned=%d", enabled, pending, poisoned);
+        return result;
+    }
+    token = (set_flush_token_t *)calloc(1, sizeof(*token));
+    if (!token) {
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        ABI_FAIL("SET parallel flush token allocation failed");
+        return result;
+    }
+    generation = ++state->request_generation;
+    token->state = state;
+    token->generation = generation;
+    token->next = state->tokens;
+    state->tokens = token;
+    state->active_generation = generation;
+    state->pending = 1;
+    state->completed = 0;
+    state->expected_callbacks = 2;
+    state->received_callbacks = 0;
+    pthread_mutex_unlock(&state->mutex);
+
+    register_done = (set_flush_done_reg_fn)adapter->api->set_flush_done_cb;
+    ABI_LOG("SET parallel flush callback registration ENTER generation=%lu", generation);
+    callback_rc = register_done(adapter->player, set_flush_done_signal, token);
+    if (callback_rc != 0) {
+        pthread_mutex_lock(&state->mutex);
+        state->pending = 0; state->active_generation = 0; state->poisoned = 1;
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        result.raw_status = callback_rc;
+        ABI_FAIL("SET parallel flush callback registration failed generation=%lu raw=%d", generation, callback_rc);
+        return result;
+    }
+
+    ABI_LOG("SET parallel flush ENTER generation=%lu streams=video(1),audio(0)", generation);
+    video_rc = flush_fn(adapter->player, 1);
+    if (video_rc == 0) audio_rc = flush_fn(adapter->player, 0);
+    else audio_rc = INT_MIN;
+    result.raw_status = video_rc != 0 ? video_rc : audio_rc;
+    if (video_rc != 0 || audio_rc != 0) {
+        pthread_mutex_lock(&state->mutex);
+        state->pending = 0; state->active_generation = 0; state->poisoned = 1;
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        ABI_FAIL("SET parallel flush immediate failure generation=%lu video_raw=%d audio_raw=%d; channel poisoned",
+                 generation, video_rc, audio_rc);
+        return result;
+    }
+
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += timeout_ms / 1000u;
+    deadline.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&state->mutex);
+    while (state->received_callbacks < 2 && wait_rc == 0)
+        wait_rc = pthread_cond_timedwait(&state->condition, &state->mutex, &deadline);
+    if (state->received_callbacks == 2) {
+        state->pending = 0; state->active_generation = 0; state->completed = 0;
+        result.status = WMP_ESPLUS_CALL_SUCCESS;
+    } else {
+        state->pending = 0; state->active_generation = 0; state->poisoned = 1;
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+    }
+    pthread_mutex_unlock(&state->mutex);
+    if (result.status == WMP_ESPLUS_CALL_SUCCESS)
+        ABI_LOG("SET parallel flush COMPLETE generation=%lu callbacks=2/2", generation);
+    else
+        ABI_FAIL("SET parallel flush callback count mismatch/timeout generation=%lu callbacks=%u/2 wait_rc=%d",
+                 generation, state->received_callbacks, wait_rc);
+    return result;
+}
+
 
 int wmp_esplus_adapter_set_low_latency_mode(
     wmp_esplus_adapter_t *adapter, int mode, int *raw_status)

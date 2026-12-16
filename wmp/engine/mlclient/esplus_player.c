@@ -669,7 +669,6 @@ void esplus_sample_tick(uint64_t now_ms)
 
     pthread_mutex_lock(&s_lock);
     esplus_stats.audio_depth_ms = INT32_MIN;
-    esplus_stats.audio_depth_aligned_ms = INT32_MIN;
 
     if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
         if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) &&

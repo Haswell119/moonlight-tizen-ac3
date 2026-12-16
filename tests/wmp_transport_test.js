@@ -127,8 +127,10 @@ assert.ok(hostProtocol.includes('value.LowLatencyMode != 0x310') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode') &&
   engineApiHeader.includes('int32_t low_latency_mode;') &&
   engineApiCs.includes('public int LowLatencyMode;') &&
-  messagesJs.includes('WMP_ESPLUS_LOW_LATENCY_MODE === 0x310 ? 0x310 : 0'),
-  'the optional WMP session mask must be validated and default to zero across the WGT/host/native ABI');
+  messagesJs.includes("(args[28] === true || args[28] === 1 || args[28] === 'true') ? 0x310 : 0") &&
+  !messagesJs.includes('WMP_ESPLUS_LOW_LATENCY_MODE') &&
+  engineApi.includes('MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode)'),
+  'the persisted Game Mode preference must map to the approved ESPlus mask and be visible at the native ABI boundary');
 
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);

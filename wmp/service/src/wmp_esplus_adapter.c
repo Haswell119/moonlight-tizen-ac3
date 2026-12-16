@@ -2,6 +2,9 @@
 
 #include <dlfcn.h>
 #include <limits.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 #include "../../engine/mlclient/mltrace.h"
@@ -114,6 +117,59 @@ typedef char assert_add_audio_arm32[(sizeof(void *) != 4 || sizeof(add_audio_inf
 typedef char assert_add_video_arm32[(sizeof(void *) != 4 || sizeof(add_video_info_t) == 36) ? 1 : -1];
 
 static wmp_esplus_adapter_t *s_add_adapter;
+
+typedef struct {
+    pthread_mutex_t mutex;
+    pthread_cond_t condition;
+    int enabled;
+    int pending;
+    int completed;
+    int poisoned;
+    unsigned long request_generation;
+} set_flush_state_t;
+
+typedef int (*set_flush_fn)(void *, int);
+typedef int (*set_flush_done_reg_fn)(void *, void (*)(void *), void *);
+typedef int (*set_low_latency_fn)(void *, int);
+
+/* Native callback does no player work: it only signals the waiting thread. */
+static void set_flush_done_signal(void *context)
+{
+    set_flush_state_t *state = (set_flush_state_t *)context;
+    if (!state) return;
+    pthread_mutex_lock(&state->mutex);
+    if (state->pending) {
+        state->completed = 1;
+        pthread_cond_signal(&state->condition);
+    }
+    pthread_mutex_unlock(&state->mutex);
+}
+
+static set_flush_state_t *set_flush_state_create(void)
+{
+    set_flush_state_t *state = (set_flush_state_t *)calloc(1, sizeof(*state));
+    if (!state) return NULL;
+    if (pthread_mutex_init(&state->mutex, NULL) != 0) {
+        free(state);
+        return NULL;
+    }
+    if (pthread_cond_init(&state->condition, NULL) != 0) {
+        pthread_mutex_destroy(&state->mutex);
+        free(state);
+        return NULL;
+    }
+    return state;
+}
+
+static void set_flush_state_destroy(set_flush_state_t *state)
+{
+    if (!state) return;
+    pthread_cond_destroy(&state->condition);
+    pthread_mutex_destroy(&state->mutex);
+    free(state);
+}
+
+
 
 static wmp_esplus_stream_e neutral_stream_type(uint32_t stream)
 {
@@ -475,6 +531,28 @@ int wmp_esplus_adapter_bind(
     adapter->callbacks = *callbacks;
     adapter->context = context;
 
+    if (api->selected_family == WMP_ESPLUS_FAMILY_SET &&
+        api->flush && api->set_flush_done_cb) {
+        set_flush_state_t *state = set_flush_state_create();
+        if (state) {
+            set_flush_done_reg_fn register_done =
+                (set_flush_done_reg_fn)api->set_flush_done_cb;
+            int callback_rc = register_done(player, set_flush_done_signal, state);
+            if (callback_rc == 0) {
+                adapter->experimental_flush_state = state;
+                ABI_LOG("SET experimental flush callback registered; capability disabled by default");
+            } else {
+                ABI_LOG("SET experimental flush unavailable: callback registration failed raw=%d", callback_rc);
+                set_flush_state_destroy(state);
+            }
+        } else {
+            ABI_LOG("SET experimental flush unavailable: state allocation failed");
+        }
+    } else if (api->selected_family == WMP_ESPLUS_FAMILY_SET) {
+        ABI_LOG("SET experimental flush unavailable: flush=%s callback=%s",
+                api->flush ? "yes" : "no", api->set_flush_done_cb ? "yes" : "no");
+    }
+
     ABI_LOG("adapter_bind ENTER family=%d api=%p player=%p adapter=%p user_context=%p callbacks=%p",
             (int)api->selected_family, (void *)api, player, (void *)adapter, context, (const void *)callbacks);
     if ((api->selected_family == WMP_ESPLUS_FAMILY_SET ? bind_set(adapter) :
@@ -829,10 +907,144 @@ wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
     return result;
 }
 
+
+int wmp_esplus_adapter_enable_experimental_flush(wmp_esplus_adapter_t *adapter, int enabled)
+{
+    set_flush_state_t *state;
+    if (!adapter || !adapter->api ||
+        adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
+        !adapter->experimental_flush_state)
+        return 0;
+    state = (set_flush_state_t *)adapter->experimental_flush_state;
+    pthread_mutex_lock(&state->mutex);
+    if (state->pending || state->poisoned) {
+        pthread_mutex_unlock(&state->mutex);
+        return 0;
+    }
+    state->enabled = enabled != 0;
+    pthread_mutex_unlock(&state->mutex);
+    ABI_LOG("SET experimental flush enabled=%d", enabled != 0);
+    return 1;
+}
+
+int wmp_esplus_adapter_has_experimental_flush(const wmp_esplus_adapter_t *adapter)
+{
+    return adapter && adapter->api &&
+           adapter->api->selected_family == WMP_ESPLUS_FAMILY_SET &&
+           adapter->api->flush && adapter->api->set_flush_done_cb &&
+           adapter->experimental_flush_state != NULL;
+}
+
+wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
+    wmp_esplus_adapter_t *adapter, wmp_esplus_stream_e stream, unsigned timeout_ms)
+{
+    wmp_esplus_call_result_t result = { WMP_ESPLUS_CALL_MISSING_FUNCTION, INT_MIN };
+    set_flush_state_t *state;
+    set_flush_fn flush_fn;
+    struct timespec deadline;
+    int raw, wait_rc = 0;
+    int native_stream;
+
+    if (!wmp_esplus_adapter_has_experimental_flush(adapter) ||
+        (stream != WMP_ESPLUS_STREAM_AUDIO && stream != WMP_ESPLUS_STREAM_VIDEO) ||
+        timeout_ms == 0) {
+        result.status = WMP_ESPLUS_CALL_INVALID_ARGUMENT;
+        return result;
+    }
+    state = (set_flush_state_t *)adapter->experimental_flush_state;
+    flush_fn = (set_flush_fn)adapter->api->flush;
+    native_stream = (int)stream; /* SET ABI: audio=0, video=1. */
+
+    pthread_mutex_lock(&state->mutex);
+    if (!state->enabled || state->pending || state->poisoned) {
+        pthread_mutex_unlock(&state->mutex);
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        ABI_LOG("SET flush rejected enabled=%d pending=%d poisoned=%d",
+                state->enabled, state->pending, state->poisoned);
+        return result;
+    }
+    state->request_generation++;
+    state->pending = 1;
+    state->completed = 0;
+    pthread_mutex_unlock(&state->mutex);
+
+    ABI_LOG("SET flush ENTER stream=%d generation=%lu timeout_ms=%u",
+            native_stream, state->request_generation, timeout_ms);
+    raw = flush_fn(adapter->player, native_stream);
+    result.raw_status = raw;
+    if (raw != 0) {
+        pthread_mutex_lock(&state->mutex);
+        state->pending = 0;
+        state->completed = 0;
+        pthread_mutex_unlock(&state->mutex);
+        result.status = (raw == -22) ? WMP_ESPLUS_CALL_INVALID_ARGUMENT :
+                                       WMP_ESPLUS_CALL_NATIVE_FAILURE;
+        ABI_LOG("SET flush RETURN error stream=%d raw=%d; callback not awaited",
+                native_stream, raw);
+        return result;
+    }
+
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += timeout_ms / 1000u;
+    deadline.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    pthread_mutex_lock(&state->mutex);
+    while (!state->completed && wait_rc == 0)
+        wait_rc = pthread_cond_timedwait(&state->condition, &state->mutex, &deadline);
+    if (state->completed) {
+        state->pending = 0;
+        state->completed = 0;
+        result.status = WMP_ESPLUS_CALL_SUCCESS;
+    } else {
+        /* Do not permit another request: this callback ABI has no request ID. */
+        state->poisoned = 1;
+        state->pending = 0;
+        result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
+    }
+    pthread_mutex_unlock(&state->mutex);
+    ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callback=%d wait_rc=%d",
+            native_stream, state->request_generation,
+            result.status == WMP_ESPLUS_CALL_SUCCESS, wait_rc);
+    return result;
+}
+
+int wmp_esplus_adapter_set_low_latency_mode(
+    wmp_esplus_adapter_t *adapter, int mode, int *raw_status)
+{
+    set_low_latency_fn fn;
+    int raw;
+    if (raw_status) *raw_status = INT_MIN;
+    if (!adapter || !adapter->api ||
+        adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
+        !adapter->api->set_low_latency_mode ||
+        !adapter->experimental_flush_state)
+        return 0;
+    {
+        set_flush_state_t *state = (set_flush_state_t *)adapter->experimental_flush_state;
+        pthread_mutex_lock(&state->mutex);
+        if (!state->enabled || state->pending || state->poisoned) {
+            pthread_mutex_unlock(&state->mutex);
+            return 0;
+        }
+        pthread_mutex_unlock(&state->mutex);
+    }
+    fn = (set_low_latency_fn)adapter->api->set_low_latency_mode;
+    raw = fn(adapter->player, mode);
+    if (raw_status) *raw_status = raw;
+    ABI_LOG("SET low_latency_mode mode=0x%x raw=%d", (unsigned)mode, raw);
+    return raw == 0;
+}
+
+
 /* Call only after the native player has been closed and can no longer callback. */
 void wmp_esplus_adapter_unbind(wmp_esplus_adapter_t *adapter)
 {
     if (!adapter) return;
     if (s_add_adapter == adapter) s_add_adapter = NULL;
+    set_flush_state_destroy((set_flush_state_t *)adapter->experimental_flush_state);
     memset(adapter, 0, sizeof(*adapter));
 }

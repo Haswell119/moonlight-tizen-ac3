@@ -94,6 +94,7 @@ int esplus_low_latency_mode_active(void);
 /* True only for the SET ABI whose synchronous input-payload copy was audited. */
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
+void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms);
 void VidEsplus_NotifyVideoReady(void);
 uint64_t VidEsplus_GetTransportGeneration(void);
 int VidEsplus_BeginSeek(void);

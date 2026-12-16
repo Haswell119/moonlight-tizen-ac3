@@ -897,8 +897,8 @@ static void video_transport_pause(void)
     pthread_cond_broadcast(&s_video_transport_cond);
     pthread_mutex_unlock(&s_video_transport_mutex);
 
-    /* The consumer may be asleep in frame pacing while pause waits for its
-     * acknowledgement. Cancel first, without holding the transport mutex. */
+    /* The broadcast above interrupts a pacing wait. Drop the lock before
+     * waiting for the consumer's pause acknowledgement. */
     pthread_mutex_lock(&s_video_transport_mutex);
     while (s_video_transport_producers != 0 ||
            (!s_video_transport_pause_ack && s_video_transport_running &&
@@ -1528,7 +1528,7 @@ static void VidDecStart(void)
      * starts feeding. Audio preroll must not wait for accepted video. */
     esplus_stream_clock_reset();
     esplus_stream_clock_start();
-    MLT("live video PTS pass-through; nudge, catch-up, frame pacing and late-frame shedding removed");
+    MLT("live video source PTS preserved for optional transport pacing; pacing is independent of sync corrections");
     {
         int prepare_rc = esplus_prepare();
         MLT_DIAG("VidDecStart esplus_prepare RETURN rc=%d", prepare_rc);

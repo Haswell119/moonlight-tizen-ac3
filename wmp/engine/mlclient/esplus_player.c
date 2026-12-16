@@ -1190,6 +1190,7 @@ void esplus_sample_tick(uint64_t now_ms)
                 int32_t lead = depth_ms;
                 int catchup_state =
                     __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE);
+                int catchup_completed_now = 0;
 
                 if (fresh && age_ms <= INT32_MAX)
                     lead = depth_ms + (int32_t)age_ms;
@@ -1199,10 +1200,12 @@ void esplus_sample_tick(uint64_t now_ms)
                                          __ATOMIC_ACQ_REL)) {
                     nudge_reset();
                     s_tick_prev_ms = 0;
+                    catchup_completed_now = 1;
                     MLT("catch-up completion handled; NUDGE baseline reset");
                 }
 
-                if (play > 0 && fresh && esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE &&
+                if (!catchup_completed_now && play > 0 && fresh &&
+                    esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE &&
                     !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
                     catchup_state != CATCHUP_PENDING)
                     nudge_update(lead, now_ms);

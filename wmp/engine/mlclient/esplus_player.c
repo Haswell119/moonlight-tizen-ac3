@@ -1817,16 +1817,19 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             !__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
             __atomic_store_n(&s_started, 1, __ATOMIC_RELEASE);
             __atomic_store_n(&s_video_start_completed_ms, esplus_mono_ms(), __ATOMIC_RELEASE);
-            MLT_DIAG("ESPlus start state=STARTED first_video_pts_ns=%llu",
-                     (unsigned long long)packet->pts_ns);
         } else {
             s_start_failed = 1;
             report_start_failure = !__atomic_exchange_n(&s_player_error, 1, __ATOMIC_ACQ_REL);
-            if (started.status == WMP_ESPLUS_CALL_SUCCESS)
-                MLT_DIAG("ESPlus start succeeded but player entered closing state; first video packet discarded");
         }
         pthread_cond_broadcast(&s_state_cv);
         pthread_mutex_unlock(&s_lock);
+
+        if (started.status == WMP_ESPLUS_CALL_SUCCESS &&
+            !__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE))
+            MLT_DIAG("ESPlus start state=STARTED first_video_pts_ns=%llu",
+                     (unsigned long long)packet->pts_ns);
+        else if (started.status == WMP_ESPLUS_CALL_SUCCESS)
+            MLT_DIAG("ESPlus start succeeded but player entered closing state; first video packet discarded");
 
         if (started.status != WMP_ESPLUS_CALL_SUCCESS ||
             __atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
@@ -1842,6 +1845,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         }
     }
 
+    pthread_mutex_lock(&s_lock);
     if (packet->type == WMP_ESPLUS_STREAM_VIDEO) {
         log_first_video = !s_first_video_submit_logged;
         if (log_first_video) s_first_video_submit_logged = 1;
@@ -1849,6 +1853,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         log_first_audio = !s_first_audio_submit_logged;
         if (log_first_audio) s_first_audio_submit_logged = 1;
     }
+    pthread_mutex_unlock(&s_lock);
     if (log_first_video || log_first_audio)
         MLT_DIAG("ESPlus first SubmitPacket BEGIN stream=%s pts_ns=%llu started=%d prepared=%d mono_ms=%llu",
                  packet->type == WMP_ESPLUS_STREAM_VIDEO ? "video" : "audio",

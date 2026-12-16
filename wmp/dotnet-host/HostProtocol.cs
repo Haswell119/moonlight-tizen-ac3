@@ -2495,7 +2495,6 @@ namespace MoonlightWmpHost
             _activeSessionRemotePort = remotePort;
             int result = -1;
             bool videoReady = false;
-            int lastStartupSyncStatus = -1;
             bool startupWatchdogRearmedAtVideoStart = false;
             bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
@@ -2746,18 +2745,6 @@ namespace MoonlightWmpHost
                         // its setter-confirmed state asynchronously below.
                         Event(appId, remotePort, "displayVideo", null);
 
-                        // Publish the terminal startup-sync state before starting the
-                        // independent observer worker, so a fast NUDGE recovery cannot
-                        // overtake the DEGRADED notification on the UI message port.
-                        int startupSyncStatusAtVideoReady = _engine.VideoSyncStatus();
-                        if (startupSyncStatusAtVideoReady != lastStartupSyncStatus)
-                        {
-                            if (startupSyncStatusAtVideoReady == 3)
-                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
-                            else if (startupSyncStatusAtVideoReady == 1)
-                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                            lastStartupSyncStatus = startupSyncStatusAtVideoReady;
-                        }
 
                         statsStop.Reset();
                         statsThread = new Thread(delegate()
@@ -2847,18 +2834,7 @@ namespace MoonlightWmpHost
                         }
                     }
 
-                    if (videoReady)
-                    {
-                        int startupSyncStatus = _engine.VideoSyncStatus();
-                        if (startupSyncStatus != lastStartupSyncStatus)
-                        {
-                            if (startupSyncStatus == 3)
-                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
-                            else if (startupSyncStatus == 1)
-                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                            lastStartupSyncStatus = startupSyncStatus;
-                        }
-                    }
+
                     if (videoReady && !gameModeStatusPublished)
                     {
                         int cloudGameModeStatus = _engine.GetCloudGameModeStatus();

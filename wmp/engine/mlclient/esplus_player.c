@@ -891,9 +891,13 @@ static void on_error(int error, void *context)
         return;
     }
 
-    description = esplus_native_call_enter()
-        ? wmp_esplus_adapter_get_error_string(&s_adapter, error) : NULL;
-    if (description) esplus_native_call_leave();
+    {
+        int native_reference = esplus_native_call_enter();
+        description = native_reference
+            ? wmp_esplus_adapter_get_error_string(&s_adapter, error) : NULL;
+        if (native_reference)
+            esplus_native_call_leave();
+    }
     if (__atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
         __atomic_fetch_add(&esplus_stats.errors, 1, __ATOMIC_RELAXED);
         __atomic_store_n(&esplus_stats.last_error, (uint32_t)error, __ATOMIC_RELAXED);
@@ -1365,7 +1369,10 @@ void esplus_reveal_window(void)
         esplus_native_call_leave();
         return;
     }
-    if (__atomic_exchange_n(&s_window_reveal_requested, 1, __ATOMIC_ACQ_REL)) return;
+    if (__atomic_exchange_n(&s_window_reveal_requested, 1, __ATOMIC_ACQ_REL)) {
+        esplus_native_call_leave();
+        return;
+    }
     if (ecore_main_loop_thread_safe_call_sync)
         ecore_main_loop_thread_safe_call_sync(window_reveal_main, NULL);
     else
@@ -1715,6 +1722,144 @@ int esplus_prepare(void)
     return esplus_start_prepare_if_ready();
 }
 
+
+/* Direct packet delivery: ESPlus serializes SubmitPacket internally. */
+static wmp_esplus_submit_result_t esplus_submit_internal(
+    const wmp_esplus_packet_t *packet,
+    esplus_video_submit_diagnostic_t *video_diagnostic,
+    esplus_audio_submit_diagnostic_t *audio_diagnostic)
+{
+    wmp_esplus_submit_result_t result = { WMP_ESPLUS_SUBMIT_NOT_PREPARED, INT_MIN };
+    uint64_t completed_ms;
+
+    if (video_diagnostic) {
+        memset(video_diagnostic, 0, sizeof(*video_diagnostic));
+        video_diagnostic->pts_ns_effective =
+            packet && packet->type == WMP_ESPLUS_STREAM_VIDEO ? packet->pts_ns : 0;
+        video_diagnostic->submit_result = result;
+    }
+    if (audio_diagnostic) {
+        memset(audio_diagnostic, 0, sizeof(*audio_diagnostic));
+        audio_diagnostic->status = result.status;
+        audio_diagnostic->raw_status = result.raw_status;
+        audio_diagnostic->mono_submit_enter_ms = esplus_mono_ms();
+    }
+    if (!packet) {
+        result.status = WMP_ESPLUS_SUBMIT_INVALID_PACKET;
+        if (video_diagnostic) video_diagnostic->submit_result = result;
+        if (audio_diagnostic) audio_diagnostic->status = result.status;
+        return result;
+    }
+
+    /* Lock order matches close: s_lock -> lifecycle_lock. */
+    pthread_mutex_lock(&s_lock);
+    if (audio_diagnostic) {
+        audio_diagnostic->player_generation =
+            __atomic_load_n(&s_player_generation, __ATOMIC_ACQUIRE);
+        audio_diagnostic->audio_enabled = s_audio_enabled;
+        audio_diagnostic->audio_ready = __atomic_load_n(&s_audio_ready, __ATOMIC_ACQUIRE);
+        audio_diagnostic->video_ready = __atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE);
+        audio_diagnostic->prepared = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
+        audio_diagnostic->started = __atomic_load_n(&s_started, __ATOMIC_ACQUIRE);
+    }
+    if (!esplus_native_call_enter()) {
+        pthread_mutex_unlock(&s_lock);
+        if (video_diagnostic) video_diagnostic->submit_result = result;
+        if (audio_diagnostic) audio_diagnostic->status = result.status;
+        return result;
+    }
+    pthread_mutex_unlock(&s_lock);
+
+    if (audio_diagnostic) {
+        audio_diagnostic->native_called = 1;
+        audio_diagnostic->mono_native_enter_ms = esplus_mono_ms();
+    }
+    result = wmp_esplus_adapter_submit(&s_adapter, packet);
+    completed_ms = esplus_mono_ms();
+
+    if (audio_diagnostic) {
+        audio_diagnostic->mono_native_return_ms = completed_ms;
+        audio_diagnostic->mono_submit_return_ms = completed_ms;
+        audio_diagnostic->status = result.status;
+        audio_diagnostic->raw_status = result.raw_status;
+    }
+    if (video_diagnostic) {
+        video_diagnostic->pts_ns_effective = packet->pts_ns;
+        video_diagnostic->mono_submit_completed_ms = completed_ms;
+        video_diagnostic->submit_result = result;
+    }
+
+    if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
+        pthread_mutex_lock(&s_lock);
+        if (packet->type == WMP_ESPLUS_STREAM_VIDEO) {
+            s_last_video_pts_ms = packet->pts_ns / 1000000ull;
+            s_last_video_t = completed_ms;
+            __atomic_fetch_add(&esplus_stats.submitted, 1, __ATOMIC_RELAXED);
+        } else if (packet->type == WMP_ESPLUS_STREAM_AUDIO) {
+            s_last_audio_pts_ms = packet->pts_ns / 1000000ull;
+            s_last_audio_pts_valid = 1;
+        }
+        pthread_mutex_unlock(&s_lock);
+    }
+
+    esplus_native_call_leave();
+    if (__atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE))
+        pthread_cond_broadcast(&s_state_cv);
+    return result;
+}
+
+wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
+{
+    return esplus_submit_internal(packet, NULL, NULL);
+}
+
+wmp_esplus_submit_result_t esplus_submit_video(
+    const wmp_esplus_packet_t *packet,
+    esplus_video_submit_diagnostic_t *diagnostic)
+{
+    if (!packet || packet->type != WMP_ESPLUS_STREAM_VIDEO) {
+        wmp_esplus_submit_result_t result = { WMP_ESPLUS_SUBMIT_INVALID_PACKET, INT_MIN };
+        if (diagnostic) {
+            memset(diagnostic, 0, sizeof(*diagnostic));
+            diagnostic->submit_result = result;
+        }
+        return result;
+    }
+    return esplus_submit_internal(packet, diagnostic, NULL);
+}
+
+wmp_esplus_submit_result_t esplus_submit_audio(
+    const wmp_esplus_packet_t *packet,
+    esplus_audio_submit_diagnostic_t *diagnostic)
+{
+    if (!packet || packet->type != WMP_ESPLUS_STREAM_AUDIO) {
+        wmp_esplus_submit_result_t result = { WMP_ESPLUS_SUBMIT_INVALID_PACKET, INT_MIN };
+        if (diagnostic) {
+            memset(diagnostic, 0, sizeof(*diagnostic));
+            diagnostic->status = result.status;
+            diagnostic->raw_status = result.raw_status;
+        }
+        return result;
+    }
+    return esplus_submit_internal(packet, NULL, diagnostic);
+}
+
+int esplus_video_payload_copy_verified(void)
+{
+    int verified = 0;
+    if (!esplus_native_call_enter())
+        return 0;
+    if (s_api.selected_family == WMP_ESPLUS_FAMILY_SET)
+        verified = wmp_esplus_adapter_validate_video_packet_abi(&s_adapter);
+    esplus_native_call_leave();
+    return verified;
+}
+
+uint64_t esplus_video_start_completed_mono_ms(void)
+{
+    return __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
+}
+
 int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned timeout_ms)
 {
     wmp_esplus_call_result_t result;
@@ -1750,6 +1895,7 @@ int esplus_experimental_run_flush_test(int test_id, unsigned cycles, unsigned ti
     enabled = wmp_esplus_adapter_enable_experimental_flush(&s_adapter, 1);
     pthread_mutex_unlock(&s_lock);
     if (!enabled) {
+        esplus_native_call_leave();
         pthread_mutex_unlock(&s_recovery_lock);
         MLT_DIAG("wmp_esplusplayer flush-test REJECTED reason=capability_unavailable_or_channel_busy test=%d", test_id);
         return -3;

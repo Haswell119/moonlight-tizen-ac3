@@ -921,20 +921,14 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
 
-  /* Apply startup preferences in the native process before renderer callbacks.
-   * These values are read by the native engine before its worker threads start. */
-  int nudge_enabled = 1;
-  if (config->struct_size >= (int32_t)(offsetof(ml_engine_session_config, nudge_enabled) +
-                                       sizeof(config->nudge_enabled)))
-    nudge_enabled = config->nudge_enabled != 0;
-  setenv("MLENGINE_LATENCY_MODE", nudge_enabled ? "nudge" : "off", 1);
+  /* The experimental live path does not run the legacy correction stages.
+   * Keep the old ABI fields readable for compatibility, but force every
+   * latency/synchronization correction off in this branch. */
+  setenv("MLENGINE_LATENCY_MODE", "off", 1);
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
-  setenv("MLENGINE_AUDIO_SYNC",
-         config->audio_enabled && config->audio_sync_enabled ? "1" : "0", 1);
-  setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS",
-         config->debug_mode && config->audio_enabled && config->audio_sync_enabled
-           ? "1" : "0", 1);
-  ml_engine_set_frame_pacing_enabled(config->frame_pacing_enabled);
+  setenv("MLENGINE_AUDIO_SYNC", "0", 1);
+  setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);
+  ml_engine_set_frame_pacing_enabled(0);
   AudEsplus_SetAudioPlaybackMode(config->struct_size >= (int32_t)sizeof(*config)
       ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
   ml_engine_set_dolby_passthrough_enabled(

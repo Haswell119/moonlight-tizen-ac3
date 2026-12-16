@@ -96,6 +96,10 @@ int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
 void VidEsplus_NotifyVideoReady(void);
 uint64_t VidEsplus_GetTransportGeneration(void);
+int VidEsplus_BeginSeek(void);
+void VidEsplus_EndSeek(int accepted);
+int AudEsplus_BeginCatchupSeek(void);
+void AudEsplus_EndCatchupSeek(int accepted);
 void esplus_close(void);
 
 #endif

@@ -23,11 +23,10 @@ namespace MoonlightWmpHost
             [MarshalAs(UnmanagedType.LPStr)] public string VideoCodec;
             public int Hdr;
             [MarshalAs(UnmanagedType.LPStr)] public string AudioConfig;
-            public int FullRange, AudioEnabled, GameMode, DebugMode, AudioSyncEnabled;
-            public int FramePacingEnabled, DolbyPassthroughEnabled;
+            public int FullRange, AudioEnabled, GameMode, DebugMode;
+            public int DolbyPassthroughEnabled;
             public int PerformanceStatsEnabled, ConnectionWarningsEnabled;
             public int AudioPlaybackMode;
-            public int NudgeEnabled;
         }
 
         [StructLayout(LayoutKind.Sequential)]

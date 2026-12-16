@@ -514,6 +514,10 @@ int esplus_video_ready(void)
         }
         ready = state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
     }
+    {
+        int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
+        ready = state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
+    }
     if (ready)
         __atomic_store_n(&s_session_active, 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_lock);
@@ -521,6 +525,22 @@ int esplus_video_ready(void)
     if (release_audio)
         AudEsplus_EndCatchupSeek(1);
     return ready;
+}
+
+
+void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
+{
+    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
+        return;
+    if (generation == __atomic_load_n(&s_startup_expected_gen, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) ==
+            STARTUP_SYNC_IN_PROGRESS &&
+        __atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_startup_idr_ready, 1, __ATOMIC_RELEASE);
+        MLT_DIAG("startup sync: accepted target-generation IDR generation=%llu pts_ms=%lld",
+            (unsigned long long)generation, (long long)pts_ms);
+    }
 }
 
 static uint64_t esplus_mono_ns(void)

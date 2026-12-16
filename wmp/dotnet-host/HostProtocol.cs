@@ -2674,7 +2674,6 @@ namespace MoonlightWmpHost
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
-                Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
 
                 while (_engine.Running() != 0)
                 {

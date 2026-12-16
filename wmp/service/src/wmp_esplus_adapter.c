@@ -1223,7 +1223,6 @@ wmp_esplus_call_result_t wmp_esplus_adapter_set_low_latency_mode(
 {
     set_low_latency_fn fn;
     int raw;
-    if (raw_status) *raw_status = INT_MIN;
     wmp_esplus_call_result_t result;
     if (raw_status) *raw_status = INT_MIN;
     if (!adapter || !adapter->api || !adapter->player) {

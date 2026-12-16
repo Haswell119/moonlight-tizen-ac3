@@ -786,7 +786,6 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
   (void)game_mode;
   if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return invalid_settings(width, height, fps, bitrate_kbps, "unsupported low-latency mask");
-  esplus_configure_low_latency_mode_for_next_player(low_latency_mode);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
@@ -794,6 +793,7 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
       hdr, audio_config ? audio_config : "(null)", full_range, audio_enabled != 0);
   if (g_running) { MLT("ml_engine_start_session -> 0 (already streaming)"); return 0; }
   if (g_started) ml_engine_stop();
+  esplus_configure_low_latency_mode_for_next_player(low_latency_mode);
   g_audio_enabled = audio_enabled != 0;
   mldiag_reset(NULL);   /* an early failure must not report the previous session */
   if (!host || !rikey_hex || strlen(rikey_hex) != 32)

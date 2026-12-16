@@ -179,7 +179,6 @@ const SyncFunctions = {
     window._confirmedGameMode = false;
     resetStreamingEngineState(activeStreamingEngine);
     performanceStatsSlowOpusStatusReady = activeStreamingEngine === 'ESPLUSPLAYER';
-    window._wmpNudgeDiagnostic = null;
     window._negotiatedAudioInfo = null;
     window._esplusActiveAudioCodec = null;
     window._esplusActiveAudioInputCodec = null;
@@ -350,35 +349,19 @@ function replaceKnownStatsLabels(text) {
 }
 
 
-// Startup synchronization and connection-quality warnings share one existing overlay.
-var startupSyncWarningMessage = null;
 var connectionWarningMessage = null;
-window._startupSyncDegradedWarningPendingMessage = null;
 
 function renderConnectionWarnings() {
-  var message = connectionWarningMessage || startupSyncWarningMessage;
-  var showingStartupSync = !connectionWarningMessage && !!startupSyncWarningMessage;
-  $('#connection-warnings').toggleClass('startup-sync-warning', showingStartupSync);
-  if (message) {
+  if (connectionWarningMessage) {
     $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
-    $('#connection-warnings').text(translateBackendMessage(message));
-    fadeInUiElement('connection-warnings', showingStartupSync ? 'inline-flex' : 'inline-block');
+    $('#connection-warnings').text(translateBackendMessage(connectionWarningMessage));
+    fadeInUiElement('connection-warnings', 'inline-block');
   } else {
-    $('#connection-warnings').removeClass('startup-sync-warning');
     fadeOutUiElement('connection-warnings', function() {
       $('#connection-warnings').css('background', 'transparent');
       $('#connection-warnings').text('');
     });
   }
-}
-
-function renderPendingStartupSyncWarning() {
-  if (window._streamTransitionHiddenForSession !== true) return;
-  var pending = window._startupSyncDegradedWarningPendingMessage;
-  if (!pending) return;
-  startupSyncWarningMessage = pending;
-  window._startupSyncDegradedWarningPendingMessage = null;
-  renderConnectionWarnings();
 }
 
 // Ignore queued statistics messages after a stream has terminated.
@@ -1404,7 +1387,6 @@ function ensurePerformanceStatsOverlayElements() {
     engineLabelText:engineLabelText,engineValueText:engineValueText,
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
   };
-  renderPerformanceStatsNudgeDiagnostic();
   if (typeof currentStreamEncryptionStatus === 'number' && currentStreamEncryptionStatus >= 0 &&
       typeof renderStreamEncryptionStatus === 'function') {
     renderStreamEncryptionStatus(currentStreamEncryptionStatus, ['performanceStatsEncryptionStatus']);
@@ -1566,50 +1548,6 @@ function drawPerformanceStatsGraph(elements, width) {
       context.fill();
     }
   });
-}
-
-function renderPerformanceStatsNudgeDiagnostic() {
-  var elements = performanceStatsOverlayElements;
-  if (!elements || !elements.nudgeRow) return;
-
-  var diagnostic = window._wmpNudgeDiagnostic;
-  var stateKeys = [
-    'Unavailable', 'Settling', 'Optimal', 'Adjusting',
-    'Unaligned', 'Unstable', 'Degraded', 'Saturated'
-  ];
-  var severityPresentation = [
-    {name:'none',icon:'help_outline'},
-    {name:'ok',icon:'check_circle'},
-    {name:'warn',icon:'error'},
-    {name:'error',icon:'error'}
-  ];
-  if (!diagnostic ||
-      !Number.isInteger(diagnostic.state) ||
-      diagnostic.state < 0 || diagnostic.state >= stateKeys.length ||
-      !Number.isInteger(diagnostic.severity) ||
-      diagnostic.severity < 0 || diagnostic.severity >= severityPresentation.length) {
-    elements.nudgeRow.statusGroup.className =
-      'performance-stats-nudge-status performance-stats-nudge-severity--none';
-    setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, 'help_outline');
-    setPerformanceStatsTextNode(elements.nudgeRow.statusText, t('Waiting for diagnostic data'));
-    setPerformanceStatsTextNode(elements.nudgeRow.detailsText, '');
-    setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText, 'lock_open_right');
-    return;
-  }
-
-  var severity = severityPresentation[diagnostic.severity];
-  elements.nudgeRow.statusGroup.className =
-    'performance-stats-nudge-status performance-stats-nudge-severity--' + severity.name;
-  setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, severity.icon);
-  setPerformanceStatsTextNode(elements.nudgeRow.statusText, t(stateKeys[diagnostic.state]));
-
-  var error = (diagnostic.errorMs > 0 ? '+' : '') + diagnostic.errorMs + ' ms';
-  var correction = (diagnostic.correctionMs > 0 ? '+' : '') + diagnostic.correctionMs + ' ms';
-  var details = ' · ' + t('Drift:') + ' ' + error +
-    ' · ' + t('Correction:') + ' ' + correction;
-  setPerformanceStatsTextNode(elements.nudgeRow.detailsText, details);
-  setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText,
-    diagnostic.catchupCompleted === true ? 'lock' : 'lock_open_right');
 }
 
 function parsePerformanceStatsGraphSample(message) {
@@ -2362,8 +2300,6 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
-      window._startupSyncDegradedWarningPendingMessage = null;
-      startupSyncWarningMessage = null;
       connectionWarningMessage = null;
       renderConnectionWarnings();
       streamTerminationTransitionActive = false;
@@ -2508,7 +2444,6 @@ function handleMessage(msg) {
       msg.indexOf('HostLatencyMsg: ') !== 0 &&
       msg.indexOf('ProgressMsg: ') !== 0 &&
       msg.indexOf('StatsSnapshotMsg: ') !== 0 &&
-      msg.indexOf('WmpNudgeDiagnostic: v1|') !== 0) {
     console.log('%c[messages.js, handleMessage]', 'color: gray;', 'Message data: ', msg);
   }
   // Native callbacks may already be queued when the stream stops. They must not
@@ -2520,8 +2455,6 @@ function handleMessage(msg) {
 
   // If it's a recognized event, notify the appropriate function
   if (msg.indexOf('streamTerminated: ') === 0) {
-    window._wmpNudgeDiagnostic = null;
-    renderPerformanceStatsNudgeDiagnostic();
     // Prevent a delayed WMP profile callback from restarting Ambilight after
     // this stream has already entered teardown.
     window._streamConnectionEstablished = false;
@@ -2543,7 +2476,6 @@ function handleMessage(msg) {
     var streamTransitionWasHiddenAtTermination = window._streamTransitionHiddenForSession === true;
     var manualStreamStopAtTermination = window._manualStreamStopRequested === true;
     window._streamTransitionHiddenForSession = false;
-    window._startupSyncDegradedWarningPendingMessage = null;
     window._remoteStreamAppLaunchRequested = false;
     var initialClosingAppName = window._activeStreamAppName || t('Apps');
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', initialClosingAppName));
@@ -3499,20 +3431,6 @@ function handleMessage(msg) {
       }
     }
 
-  } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    // Startup phase messages remain part of the transition UI.
-    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
-  } else if (msg.indexOf('StartupSyncDegradedMsg:') === 0 ||
-             msg.indexOf('StartupSyncPendingMsg:') === 0) {
-    // Keep the warning pending until the transition has completely disappeared.
-    window._startupSyncDegradedWarningPendingMessage = t('Syncing');
-    startupSyncWarningMessage = null;
-    renderPendingStartupSyncWarning();
-  } else if (msg.indexOf('StartupSyncRecoveredMsg:') === 0 ||
-             msg.indexOf('StartupSyncDoneMsg:') === 0) {
-    window._startupSyncDegradedWarningPendingMessage = null;
-    startupSyncWarningMessage = null;
-    renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
     // Clear only the connection warning; preserve a pending fallback warning.
     connectionWarningMessage = null;
@@ -3521,23 +3439,6 @@ function handleMessage(msg) {
     // Preserve the existing priority for connection-quality warnings.
     connectionWarningMessage = msg.replace('WarningMsg: ', '');
     renderConnectionWarnings();
-  } else if (msg.indexOf('WmpNudgeDiagnostic: v1|') === 0) {
-    var nudgeValues = msg.slice('WmpNudgeDiagnostic: v1|'.length)
-      .split('|').map(function(value) { return Number(value); });
-    if (nudgeValues.length === 9 && nudgeValues.every(Number.isFinite)) {
-      window._wmpNudgeDiagnostic = {
-        state: nudgeValues[0],
-        severity: nudgeValues[1],
-        candidate: nudgeValues[2],
-        errorMs: nudgeValues[3],
-        correctionMs: nudgeValues[4],
-        windowSecs: nudgeValues[5],
-        droppedRecords: nudgeValues[6],
-        epoch: nudgeValues[7],
-        catchupCompleted: nudgeValues[8] === 1
-      };
-      renderPerformanceStatsNudgeDiagnostic();
-    }
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
     var nextStatsEnabled = msg.replace('StatsStateMsg: ', '').trim() === '1';
     // The first state event communicates the saved startup preference. Later

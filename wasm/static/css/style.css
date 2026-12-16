@@ -2484,7 +2484,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldStreamMenuBtn,
 #flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #ac3AudioModeBtn, #audioSyncBtn, #forceSoftwareOpusBtn,
 #selectAudioJitter, #playHostAudioBtn, #decryptHostAudioBtn,
-#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #nudgeEnabledBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
+#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
 #disableWarningsBtn, #performanceStatsBtn, #hostUsageStatsBtn, #forceVideoTextureBtn, #automaticUpdateChecksBtn, #navigationGuideBtn, #checkUpdatesBtn, #restartAppBtn {
     color: var(--theme-text-primary);
     background-color: var(--theme-surface);
@@ -2780,7 +2780,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #selectAudio:focus, #selectDolbyChannelLayout:hover, #selectDolbyChannelLayout:focus,
  #ac3AudioModeBtn:hover, #ac3AudioModeBtn:focus, #audioSyncBtn:hover, #audioSyncBtn:focus, #forceSoftwareOpusBtn:hover, #forceSoftwareOpusBtn:focus, #selectAudioJitter:hover, #selectAudioJitter:focus,
 #playHostAudioBtn:hover, #playHostAudioBtn:focus, #decryptHostAudioBtn:hover, #decryptHostAudioBtn:focus, #selectCodec:hover, #selectCodec:focus, #hdrModeBtn:hover, #hdrModeBtn:focus, #fullRangeBtn:hover,
-#fullRangeBtn:focus, #gameModeBtn:hover, #gameModeBtn:focus, #nudgeEnabledBtn:hover, #nudgeEnabledBtn:focus, #unlockAllFpsBtn:hover, #unlockAllFpsBtn:focus, #optimizeBitrateBtn:hover,
+#fullRangeBtn:focus, #gameModeBtn:hover, #gameModeBtn:focus, #unlockAllFpsBtn:hover, #unlockAllFpsBtn:focus, #optimizeBitrateBtn:hover,
 #optimizeBitrateBtn:focus, #disableWarningsBtn:hover, #disableWarningsBtn:focus, #performanceStatsBtn:hover, #performanceStatsBtn:focus, #forceVideoTextureBtn:hover, #forceVideoTextureBtn:focus,
 #automaticUpdateChecksBtn:hover, #automaticUpdateChecksBtn:focus,
 #systemInfoBtn:hover, #systemInfoBtn:focus, #navigationGuideBtn:hover, #navigationGuideBtn:focus, #checkUpdatesBtn:hover, #checkUpdatesBtn:focus,
@@ -3380,32 +3380,6 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     display: inline-block;
     margin-left: 3px;
 }
-/* NUDGE status text deliberately shares the severity color of its leading icon. */
-#performance-stats .performance-stats-nudge-status {
-    display: inline-flex;
-    align-items: baseline;
-    margin-right: 2px;
-}
-#performance-stats .performance-stats-nudge-status-icon {
-    display: inline-block;
-    position: relative;
-    top: 2px;
-    margin-right: 2px;
-    font-size: 14px;
-    line-height: 1;
-}
-#performance-stats .performance-stats-nudge-severity--none {
-    color: #858b96;
-}
-#performance-stats .performance-stats-nudge-severity--ok {
-    color: #35c879;
-}
-#performance-stats .performance-stats-nudge-severity--warn {
-    color: #f2cc45;
-}
-#performance-stats .performance-stats-nudge-severity--error {
-    color: #ff4d4f;
-}
 #performance-stats .performance-stats-audio-mode-icon--hardware {
     color: #35c879;
 }
@@ -3496,20 +3470,6 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 
-/* The catch-up one-shot indicator is visually separated from NUDGE status details. */
-#performance-stats .performance-stats-nudge-catchup-separator {
-    color: #fff;
-}
-#performance-stats .performance-stats-nudge-catchup-icon {
-    display: inline-block;
-    margin-left: 3px;
-    color: #fff;
-    font-size: 14px;
-    line-height: 1;
-    vertical-align: -2px;
-}
-
-
 /* The pointer must not interact with the home UI; it is enabled only during streaming. */
 html:not(.streaming-active),
 html:not(.streaming-active) body,
@@ -3518,24 +3478,3 @@ html:not(.streaming-active) body * {
 }
 
 
-/* The degraded startup-sync warning belongs to the top-right connection overlay. */
-#connection-warnings.startup-sync-warning {
-    display: inline-flex;
-    align-items: center;
-}
-#connection-warnings.startup-sync-warning::before {
-    content: "";
-    display: inline-block;
-    flex: 0 0 24px;
-    width: 24px;
-    height: 24px;
-    margin-right: 10px;
-    box-sizing: border-box;
-    border: 3px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: connection-warning-sync-spin 0.8s linear infinite;
-}
-@keyframes connection-warning-sync-spin {
-    to { transform: rotate(360deg); }
-}

@@ -2482,7 +2482,7 @@ function handleMessage(msg) {
     var hasESPlusPlayerLocalStartupFailure = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
       !streamConnectionWasConfirmedAtTermination &&
       typeof streamApiMessage === 'string' && streamApiMessage.trim() !== '' &&
-      !/\\bpulse_op=/.test(streamApiMessage);
+      !/\bpulse_op=/.test(streamApiMessage);
     var esPlusTerminationClassification =
       (hasESPlusPlayerStartupDiagnostic || hasESPlusPlayerLocalStartupFailure)
         ? 'startup_failure'

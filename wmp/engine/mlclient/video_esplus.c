@@ -907,7 +907,7 @@ static void video_transport_pause(void)
     pthread_mutex_unlock(&s_video_transport_mutex);
 
     /* Rebuild starts a new native playback epoch: clear the old baseline. */
-    MLT("video transport paused and drained for ESPlus rebuild");
+    MLT("video transport paused for ESPlus rebuild; queued access units retained");
 }
 
 static void video_transport_resume(void)

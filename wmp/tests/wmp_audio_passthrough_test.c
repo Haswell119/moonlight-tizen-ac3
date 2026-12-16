@@ -6,6 +6,8 @@
 #include "Limelight.h"
 #include "esplus_player.h"
 #include "../engine/mlclient/esplus_stats.h"
+int esplus_low_latency_mode_active(void) { return 0; }
+
 #include "../engine/mlclient/audio_opus.c"
 #include "opus_multistream.h"
 

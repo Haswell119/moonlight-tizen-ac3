@@ -325,7 +325,7 @@ static int video_transport_should_abort_submit(int *transition_aborted)
     int abort_submit;
     pthread_mutex_lock(&s_video_transport_mutex);
     if (transition_aborted)
-        *transition_aborted = s_video_transport_transitioning;
+        *transition_aborted = s_video_transport_transitioning || s_video_transport_paused;
     abort_submit = s_video_transport_transitioning ||
         s_video_transport_stopping || s_video_transport_paused ||
         __atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE);
@@ -505,8 +505,18 @@ static void *video_transport_consumer(void *unused)
             }
         }
         if (transition_aborted) {
-            MLT_DIAG("discarding video AU interrupted by transport transition generation=%llu status=%d",
+            MLT_DIAG("retaining video AU interrupted by pause/transport transition generation=%llu status=%d",
                      (unsigned long long)entry.generation, (int)result.status);
+            /*
+             * The ring head and payload remain consumer-owned. Pause and a
+             * rejected seek resume this exact AU; an accepted seek drains it
+             * after advancing the transport generation; stop drains on exit.
+             */
+            pthread_mutex_lock(&s_video_transport_mutex);
+            s_video_transport_submit_inflight = 0;
+            pthread_cond_broadcast(&s_video_transport_cond);
+            pthread_mutex_unlock(&s_video_transport_mutex);
+            continue;
         }
 
         if (backpressure_timeout) {

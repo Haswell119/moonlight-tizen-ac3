@@ -262,6 +262,7 @@ static int s_video_ready;
 static int s_audio_ready;
 static int s_prepare_failed, s_start_failed;
 static int s_start_tried, s_player_closing;
+static int s_first_video_submit_logged, s_first_audio_submit_logged;
 static volatile int s_player_error;
 static int s_audio_enabled = 1;
 static int s_audio_registration_done;
@@ -1691,6 +1692,8 @@ int esplus_prepare(void)
         s_prepare_failed = 0;
         s_start_failed = 0;
         s_start_tried = 0;
+        s_first_video_submit_logged = 0;
+        s_first_audio_submit_logged = 0;
         s_prepare_requested = 1;
         __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
@@ -1728,7 +1731,10 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     esplus_audio_submit_diagnostic_t *audio_diagnostic)
 {
     wmp_esplus_submit_result_t result = { WMP_ESPLUS_SUBMIT_NOT_PREPARED, INT_MIN };
-    uint64_t completed_ms;
+    wmp_esplus_call_result_t started = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
+    uint64_t completed_ms, start_enter_ns = 0, start_return_ns = 0;
+    int start_player = 0, report_start_failure = 0;
+    int log_first_video = 0, log_first_audio = 0;
 
     if (video_diagnostic) {
         memset(video_diagnostic, 0, sizeof(*video_diagnostic));
@@ -1749,7 +1755,11 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         return result;
     }
 
-    /* Lock order matches close: s_lock -> lifecycle_lock. */
+    /*
+     * A successful prepare callback enables startup. The first subsequent
+     * video packet owns the one-time start and is submitted immediately after
+     * start succeeds. No packet is retained while waiting for either event.
+     */
     pthread_mutex_lock(&s_lock);
     if (audio_diagnostic) {
         audio_diagnostic->player_generation =
@@ -1760,6 +1770,28 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         audio_diagnostic->prepared = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
         audio_diagnostic->started = __atomic_load_n(&s_started, __ATOMIC_ACQUIRE);
     }
+
+    if (__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE) ||
+        !__atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) ||
+        !s_prepare_ok || s_prepare_failed || s_start_failed) {
+        pthread_mutex_unlock(&s_lock);
+        if (video_diagnostic) video_diagnostic->submit_result = result;
+        if (audio_diagnostic) audio_diagnostic->status = result.status;
+        return result;
+    }
+
+    if (!__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
+        if (packet->type != WMP_ESPLUS_STREAM_VIDEO || s_start_tried) {
+            pthread_mutex_unlock(&s_lock);
+            if (video_diagnostic) video_diagnostic->submit_result = result;
+            if (audio_diagnostic) audio_diagnostic->status = result.status;
+            return result;
+        }
+        s_start_tried = 1;
+        start_player = 1;
+    }
+
+    /* Lock order matches close: s_lock -> lifecycle_lock. */
     if (!esplus_native_call_enter()) {
         pthread_mutex_unlock(&s_lock);
         if (video_diagnostic) video_diagnostic->submit_result = result;
@@ -1768,12 +1800,76 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     }
     pthread_mutex_unlock(&s_lock);
 
+    if (start_player) {
+        start_enter_ns = esplus_mono_ns();
+        MLT_DIAG("ESPlus start CALL reason=first_video_packet_after_prepare pts_ns=%llu mono_ns=%llu",
+                 (unsigned long long)packet->pts_ns,
+                 (unsigned long long)start_enter_ns);
+        started = wmp_esplus_adapter_start(&s_adapter);
+        start_return_ns = esplus_mono_ns();
+        MLT_DIAG("ESPlus start RETURN status=%d raw=%d duration_us=%llu mono_ns=%llu",
+                 (int)started.status, started.raw_status,
+                 (unsigned long long)((start_return_ns - start_enter_ns) / 1000ull),
+                 (unsigned long long)start_return_ns);
+
+        pthread_mutex_lock(&s_lock);
+        if (started.status == WMP_ESPLUS_CALL_SUCCESS &&
+            !__atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&s_started, 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_video_start_completed_ms, esplus_mono_ms(), __ATOMIC_RELEASE);
+            MLT_DIAG("ESPlus start state=STARTED first_video_pts_ns=%llu",
+                     (unsigned long long)packet->pts_ns);
+        } else {
+            s_start_failed = 1;
+            report_start_failure = !__atomic_exchange_n(&s_player_error, 1, __ATOMIC_ACQ_REL);
+            if (started.status == WMP_ESPLUS_CALL_SUCCESS)
+                MLT_DIAG("ESPlus start succeeded but player entered closing state; first video packet discarded");
+        }
+        pthread_cond_broadcast(&s_state_cv);
+        pthread_mutex_unlock(&s_lock);
+
+        if (started.status != WMP_ESPLUS_CALL_SUCCESS ||
+            __atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
+            result.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
+            result.raw_status = started.raw_status;
+            esplus_native_call_leave();
+            if (report_start_failure &&
+                started.status != WMP_ESPLUS_CALL_SUCCESS)
+                LiReportVideoRendererError();
+            if (video_diagnostic) video_diagnostic->submit_result = result;
+            if (audio_diagnostic) audio_diagnostic->status = result.status;
+            return result;
+        }
+    }
+
+    if (packet->type == WMP_ESPLUS_STREAM_VIDEO) {
+        log_first_video = !s_first_video_submit_logged;
+        if (log_first_video) s_first_video_submit_logged = 1;
+    } else if (packet->type == WMP_ESPLUS_STREAM_AUDIO) {
+        log_first_audio = !s_first_audio_submit_logged;
+        if (log_first_audio) s_first_audio_submit_logged = 1;
+    }
+    if (log_first_video || log_first_audio)
+        MLT_DIAG("ESPlus first SubmitPacket BEGIN stream=%s pts_ns=%llu started=%d prepared=%d mono_ms=%llu",
+                 packet->type == WMP_ESPLUS_STREAM_VIDEO ? "video" : "audio",
+                 (unsigned long long)packet->pts_ns,
+                 __atomic_load_n(&s_started, __ATOMIC_ACQUIRE),
+                 __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE),
+                 (unsigned long long)esplus_mono_ms());
+
     if (audio_diagnostic) {
         audio_diagnostic->native_called = 1;
         audio_diagnostic->mono_native_enter_ms = esplus_mono_ms();
     }
     result = wmp_esplus_adapter_submit(&s_adapter, packet);
     completed_ms = esplus_mono_ms();
+
+    if (log_first_video || log_first_audio)
+        MLT_DIAG("ESPlus first SubmitPacket RETURN stream=%s status=%d raw=%d pts_ns=%llu mono_ms=%llu",
+                 packet->type == WMP_ESPLUS_STREAM_VIDEO ? "video" : "audio",
+                 (int)result.status, result.raw_status,
+                 (unsigned long long)packet->pts_ns,
+                 (unsigned long long)completed_ms);
 
     if (audio_diagnostic) {
         audio_diagnostic->mono_native_return_ms = completed_ms;
@@ -2209,6 +2305,8 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
     s_start_tried = 0;
+    s_first_video_submit_logged = 0;
+    s_first_audio_submit_logged = 0;
     s_idr_t0 = s_idr_last = 0;
     s_idr_n = s_video_tries = 0;
     s_last_video_pts_ms = s_last_audio_pts_ms = 0;

@@ -262,6 +262,7 @@ static int s_video_ready;
 static int s_audio_ready;
 static int s_prepare_failed, s_start_failed;
 static int s_start_tried, s_player_closing;
+static int s_start_submit_inflight;
 static int s_first_video_submit_logged, s_first_audio_submit_logged;
 static int s_first_video_prestart_logged, s_first_audio_prestart_logged;
 static volatile int s_player_error;
@@ -1693,6 +1694,7 @@ int esplus_prepare(void)
         s_prepare_failed = 0;
         s_start_failed = 0;
         s_start_tried = 0;
+        s_start_submit_inflight = 0;
         s_first_video_submit_logged = 0;
         s_first_audio_submit_logged = 0;
         s_first_video_prestart_logged = 0;
@@ -1763,7 +1765,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     /*
      * A successful prepare callback enables startup. The first subsequent
      * video packet owns the one-time start and is submitted immediately after
-     * start succeeds. No packet is retained while waiting for either event.
+     * start succeeds. This function never retains a packet while waiting.
      */
     pthread_mutex_lock(&s_lock);
     if (audio_diagnostic) {
@@ -1789,7 +1791,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
      * rather than retained and replayed later.
      */
     if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
-        !__atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
+        (!__atomic_load_n(&s_started, __ATOMIC_ACQUIRE) || s_start_submit_inflight)) {
         int log_prestart_audio = !s_first_audio_prestart_logged;
         if (log_prestart_audio) s_first_audio_prestart_logged = 1;
         prepared_state = __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE);
@@ -1832,11 +1834,14 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             return result;
         }
         s_start_tried = 1;
+        s_start_submit_inflight = 1;
         start_player = 1;
     }
 
     /* Lock order matches close: s_lock -> lifecycle_lock. */
     if (!esplus_native_call_enter()) {
+        if (start_player)
+            s_start_submit_inflight = 0;
         pthread_mutex_unlock(&s_lock);
         if (video_diagnostic) video_diagnostic->submit_result = result;
         if (audio_diagnostic) audio_diagnostic->status = result.status;
@@ -1863,6 +1868,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
             __atomic_store_n(&s_video_start_completed_ms, esplus_mono_ms(), __ATOMIC_RELEASE);
         } else {
             s_start_failed = 1;
+            s_start_submit_inflight = 0;
             report_start_failure = !__atomic_exchange_n(&s_player_error, 1, __ATOMIC_ACQ_REL);
         }
         pthread_cond_broadcast(&s_state_cv);
@@ -1932,18 +1938,28 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
         video_diagnostic->submit_result = result;
     }
 
+    pthread_mutex_lock(&s_lock);
     if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
-        pthread_mutex_lock(&s_lock);
         if (packet->type == WMP_ESPLUS_STREAM_VIDEO) {
             s_last_video_pts_ms = packet->pts_ns / 1000000ull;
             s_last_video_t = completed_ms;
             __atomic_fetch_add(&esplus_stats.submitted, 1, __ATOMIC_RELAXED);
+            if (s_start_submit_inflight) {
+                s_start_submit_inflight = 0;
+                MLT_DIAG("ESPlus first video packet accepted; audio submission gate released pts_ns=%llu",
+                         (unsigned long long)packet->pts_ns);
+            }
         } else if (packet->type == WMP_ESPLUS_STREAM_AUDIO) {
             s_last_audio_pts_ms = packet->pts_ns / 1000000ull;
             s_last_audio_pts_valid = 1;
         }
-        pthread_mutex_unlock(&s_lock);
+    } else if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
+               s_start_submit_inflight &&
+               result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE &&
+               result.status != WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
+        s_start_submit_inflight = 0;
     }
+    pthread_mutex_unlock(&s_lock);
 
     esplus_native_call_leave();
     if (__atomic_load_n(&s_player_error, __ATOMIC_ACQUIRE))
@@ -2354,6 +2370,7 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
     s_start_tried = 0;
+    s_start_submit_inflight = 0;
     s_first_video_submit_logged = 0;
     s_first_audio_submit_logged = 0;
     s_first_video_prestart_logged = 0;

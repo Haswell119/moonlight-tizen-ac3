@@ -1858,10 +1858,11 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     }
 
     /*
-     * Packets may be fed as soon as their own ready_to_prepare callback has
-     * arrived. prepare_async_done is a prerequisite for start(), not for
-     * SubmitPacket(): ESPlus may need elementary-stream data to finish its
-     * asynchronous preparation.
+     * In the normal preroll mode, video waits for its own ready_to_prepare
+     * callback because ESPlus may need elementary-stream data to finish
+     * asynchronous preparation. DisablePreroll is the explicit exception:
+     * its contract omits those callbacks, so queued video is released only
+     * after prepare_async_done(true).
      */
     if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
         !__atomic_load_n(&s_video_ready, __ATOMIC_ACQUIRE) &&
@@ -1874,11 +1875,12 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     }
 
     /*
-     * Audio is also fed during preparation, but only after its own readiness
-     * callback and once the shared video clock exists. Reject packets that
-     * arrive before that point rather than retaining stale pre-ready audio.
-     * During start(), and until the first video packet is accepted, keep the
-     * existing audio gate closed.
+     * In normal mode audio may be fed during preparation after its own
+     * readiness callback and once the shared video clock exists. With
+     * DisablePreroll, the callback is absent: audio instead remains blocked
+     * until prepare succeeds, start() succeeds, and the video clock is valid.
+     * In both modes the first-video start hand-off keeps audio gated until
+     * that first video packet is accepted.
      */
     if (packet->type == WMP_ESPLUS_STREAM_AUDIO &&
         (!s_audio_enabled ||

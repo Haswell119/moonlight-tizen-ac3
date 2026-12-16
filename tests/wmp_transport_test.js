@@ -26,6 +26,7 @@ const wmpTransport = fs.readFileSync(path.join(__dirname, '../wasm/platform/wmp_
 const emssMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
 const emssPlayer = fs.readFileSync(path.join(__dirname, '../wasm/wasmplayer.cpp'), 'utf8');
 const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpSupervisor.cs'), 'utf8');
+const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
 
 assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") &&
   commonJs.includes("typeof canvas.getContext !== 'function'") &&

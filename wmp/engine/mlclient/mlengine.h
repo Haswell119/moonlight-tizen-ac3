@@ -149,7 +149,6 @@ int ml_engine_transition_hidden(void);
 int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsigned int timeout_ms);
 /* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual
  * depth >= 1 second, 4=failed or not initialized. */
-int ml_engine_video_sync_status(void);
 /* 1 once the effective ESPlus start() call has completed. */
 int ml_engine_video_start_completed(void);
 /* Registered output codec exposed by the stream metadata API. */

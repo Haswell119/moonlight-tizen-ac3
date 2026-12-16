@@ -1529,8 +1529,8 @@ namespace MoonlightWmpHost
                     "{\"error\":\"invalid_test_id\"}");
                 return;
             }
-            cycles = 50;
-            if (TryInt(Arg(bundle, "cycles"), out cyclesValue) && cyclesValue > 0)
+            cycles = testId == 5 ? 50u : 1u;
+            if (testId == 5 && TryInt(Arg(bundle, "cycles"), out cyclesValue) && cyclesValue > 0)
                 cycles = (uint)cyclesValue;
             timeoutMs = 5000;
             if (TryInt(Arg(bundle, "timeoutMs"), out timeoutValue) && timeoutValue > 0)

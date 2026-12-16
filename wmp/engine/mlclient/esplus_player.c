@@ -602,6 +602,7 @@ int esplus_video_ready(void)
 
 void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
 {
+    (void)pts_ms; /* Used only by optional diagnostics builds. */
     if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
         return;
     if (generation == __atomic_load_n(&s_startup_expected_gen, __ATOMIC_ACQUIRE) &&

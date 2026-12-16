@@ -2118,9 +2118,11 @@
     runExperimentalFlushTest: function(testId, cycles, timeoutMs) {
       if (global.DEBUG_MODE !== true)
         return Promise.reject(makeError('experimental flush tests require DEBUG_MODE'));
+      if (typeof testId === 'string' && /^[A-Ea-e]$/.test(testId))
+        testId = testId.toUpperCase().charCodeAt(0) - 64;
       testId = Number(testId);
       if (testId < 1 || testId > 5 || Math.floor(testId) !== testId)
-        return Promise.reject(makeError('testId must be A=1 through E=5'));
+        return Promise.reject(makeError('testId must be A, B, C, D or E (or 1 through 5)'));
       return request('run_experimental_flush_test', {
         test: testId,
         cycles: cycles === undefined ? 50 : Number(cycles),

@@ -531,6 +531,15 @@ int wmp_esplus_adapter_bind(
     adapter->callbacks = *callbacks;
     adapter->context = context;
 
+    ABI_LOG("adapter_bind ENTER family=%d api=%p player=%p adapter=%p user_context=%p callbacks=%p",
+            (int)api->selected_family, (void *)api, player, (void *)adapter, context, (const void *)callbacks);
+    if ((api->selected_family == WMP_ESPLUS_FAMILY_SET ? bind_set(adapter) :
+         bind_add(adapter)) != 0) {
+        ABI_LOG("adapter_bind FAIL family=%d (partial registrations may exist)", (int)api->selected_family);
+        /* Some callbacks may already be installed: retain this storage until player close. */
+        return -1;
+    }
+    adapter->callbacks_registered = 1;
     if (api->selected_family == WMP_ESPLUS_FAMILY_SET &&
         api->flush && api->set_flush_done_cb) {
         set_flush_state_t *state = set_flush_state_create();
@@ -553,15 +562,6 @@ int wmp_esplus_adapter_bind(
                 api->flush ? "yes" : "no", api->set_flush_done_cb ? "yes" : "no");
     }
 
-    ABI_LOG("adapter_bind ENTER family=%d api=%p player=%p adapter=%p user_context=%p callbacks=%p",
-            (int)api->selected_family, (void *)api, player, (void *)adapter, context, (const void *)callbacks);
-    if ((api->selected_family == WMP_ESPLUS_FAMILY_SET ? bind_set(adapter) :
-         bind_add(adapter)) != 0) {
-        ABI_LOG("adapter_bind FAIL family=%d (partial registrations may exist)", (int)api->selected_family);
-        /* Some callbacks may already be installed: retain this storage until player close. */
-        return -1;
-    }
-    adapter->callbacks_registered = 1;
     ABI_LOG("adapter_bind COMPLETE family=%d callbacks_registered=1", (int)api->selected_family);
     return 0;
 }

@@ -122,12 +122,20 @@ const interruptedSubmit = transportConsumer.slice(interruptedSubmitStart, interr
 const seekEndStart = videoEsplus.indexOf('void VidEsplus_EndSeek(int accepted)');
 const seekEndEnd = videoEsplus.indexOf('void VidEsplus_NotifyVideoReady', seekEndStart);
 const seekEnd = videoEsplus.slice(seekEndStart, seekEndEnd);
+const pauseFunctionStart = videoEsplus.indexOf('static void video_transport_pause(void)');
+const pauseFunctionEnd = videoEsplus.indexOf('static void video_transport_resume(void)', pauseFunctionStart);
+const pauseFunction = videoEsplus.slice(pauseFunctionStart, pauseFunctionEnd);
 assert.ok(framePacingWaitStart >= 0 &&
   framePacingWait.includes('pthread_cond_timedwait(&s_video_transport_cond') &&
   framePacingWait.includes('s_video_transport_paused') &&
   framePacingWait.includes('s_video_transport_transitioning') &&
   framePacingWait.includes('entry->generation != s_video_transport_generation') &&
   framePacingWait.includes('wmp_frame_pacer_bounded_wait_ns') &&
+  !framePacingWait.includes('esplus_low_latency_mode_active') &&
+  !framePacingWait.includes('s_disable_preroll') &&
+  !framePacingWait.includes('nudge') &&
+  pauseFunction.includes('queued access units retained') &&
+  !pauseFunction.includes('++s_video_transport_generation') &&
   pauseBranchStart >= 0 && pauseBranchEnd > pauseBranchStart &&
   pauseBranch.includes('if (__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE))') &&
   pauseBranch.includes('video_transport_pop(&entry)') &&

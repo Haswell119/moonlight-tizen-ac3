@@ -1623,7 +1623,7 @@ static int esplus_start_prepare_if_ready(void)
 {
     wmp_esplus_call_result_t result;
     int requested, audio_enabled, audio_registered, started, failed, have_player;
-    int preroll_ready;
+    int preroll_ready, disable_preroll;
     pthread_mutex_lock(&s_lock);
     requested = s_prepare_requested;
     audio_enabled = s_audio_enabled;
@@ -1632,9 +1632,9 @@ static int esplus_start_prepare_if_ready(void)
     failed = s_prepare_failed;
     have_player = s_pl != NULL;
     preroll_ready = s_video_preroll_ready;
-    preroll_ready = preroll_ready ||
-        __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE);
-    if (!requested || !preroll_ready || (audio_enabled && !audio_registered) ||
+    disable_preroll = __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE);
+    if (!requested || (!preroll_ready && !disable_preroll) ||
+        (audio_enabled && !audio_registered) ||
         started || failed || !have_player || s_prepare_terminal ||
         __atomic_load_n(&s_player_closing, __ATOMIC_ACQUIRE)) {
         pthread_mutex_unlock(&s_lock);
@@ -1646,8 +1646,7 @@ static int esplus_start_prepare_if_ready(void)
          */
         return 0;
     }
-    if (audio_enabled &&
-        !__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+    if (audio_enabled && !disable_preroll &&
         !__atomic_load_n(&s_audio_preroll_packets, __ATOMIC_ACQUIRE) &&
         !s_audio_preroll_timed_out) {
         esplus_prepare_watchdog_arm_locked(ESPLUS_WATCHDOG_STAGE_AUDIO_PREROLL,

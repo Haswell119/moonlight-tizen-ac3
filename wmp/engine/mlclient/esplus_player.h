@@ -6,7 +6,6 @@
 
 #include "wmp_esplus_adapter.h"
 #include "esplus_idr_gate.h"
-#include "nudge_obs_transport.h"
 
 int esplus_detect_abi_family(void);
 int esplus_create_open(void);
@@ -22,9 +21,6 @@ void esplus_audio_preroll_record(uint32_t bytes, uint32_t codec);
 unsigned esplus_player_generation(void);
 int AudEsplus_BeginAudioRebuild(void);
 void AudEsplus_EndAudioRebuild(unsigned generation);
-int AudEsplus_BeginCatchupSeek(void);
-void AudEsplus_EndCatchupSeek(int accepted);
-void AudEsplus_ActivateSessionAudioSync(void);
 /* Publishes SESSION_ACTIVE while the audio FIFO lock is held. */
 void esplus_session_mark_active(void);
 
@@ -51,44 +47,6 @@ int esplus_recover_opus_as_pcm(const wmp_esplus_audio_info_t *pcm_info);
 void esplus_stream_clock_reset(void);
 void esplus_stream_clock_start(void);
 uint64_t esplus_stream_clock_pts_ns(void);
-void esplus_set_frame_pacing_enabled(int enabled);
-int esplus_frame_pacing_enabled(void);
-typedef enum {
-    ESPLUS_FRAME_PACE_COMPLETED = 0,
-    ESPLUS_FRAME_PACE_CANCELLED,
-    ESPLUS_FRAME_PACE_ERROR
-} esplus_frame_pace_result_t;
-
-int esplus_frame_pacing_get_generation(uint64_t *generation);
-esplus_frame_pace_result_t esplus_frame_pace(uint64_t pts_ns, uint64_t expected_generation);
-void esplus_frame_pacing_cancel_waiters(void);
-void esplus_frame_pacing_invalidate(void);
-#ifdef WMP_ESPLUS_PACING_HARNESS
-void esplus_video_ready_test_set(int ready);
-void esplus_nudge_test_set_state(int session_active, int64_t correction_us);
-void esplus_frame_pacing_test_force_init_failure(int enabled);
-void esplus_frame_pacing_test_force_pace_error(int enabled);
-int esplus_frame_pacing_test_snapshot(uint64_t *generation, int *origin_set,
-                                      uint64_t *pts_origin_ns,
-                                      uint64_t *clock_origin_ns,
-                                      uint64_t *last_pts_ns, int *last_pts_valid,
-                                      unsigned *waiters, uint64_t *calls);
-void esplus_frame_pacing_test_pts_snapshot(uint64_t *last_pts_ns,
-                                           int *last_pts_valid,
-                                           uint64_t *max_pts_ns,
-                                           int *max_pts_valid);
-void esplus_frame_pacing_test_wait_stats(uint64_t *wait_calls,
-                                         uint64_t *max_wait_ns);
-void esplus_frame_pacing_test_broadcast(void);
-#endif
-int64_t esplus_correction_us(void);
-/* Snapshot one NUDGE correction per video access unit so pacing and submit share a PTS. */
-void esplus_video_pts_correction_snapshot(int64_t *correction_us);
-uint64_t esplus_video_pts_apply_correction(uint64_t pts_ns, int64_t correction_us);
-/* Single-consumer diagnostic snapshot; called by WMP performance-stats worker. */
-int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out);
-/* True only after the one-shot catch-up seek reaches CATCHUP_COMPLETED. */
-int esplus_catchup_completed(void);
 typedef struct {
     uint64_t pts_ns_effective;
     uint64_t mono_submit_completed_ms;
@@ -128,10 +86,6 @@ uint64_t esplus_audio_buffer_status_dropped(void);
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet);
 wmp_esplus_submit_result_t esplus_submit_video(
     const wmp_esplus_packet_t *packet,
-    esplus_video_submit_diagnostic_t *diagnostic);
-wmp_esplus_submit_result_t esplus_submit_video_with_correction(
-    const wmp_esplus_packet_t *packet,
-    int64_t correction_us,
     esplus_video_submit_diagnostic_t *diagnostic);
 wmp_esplus_submit_result_t esplus_submit_audio(
     const wmp_esplus_packet_t *packet,

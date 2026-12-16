@@ -52,6 +52,10 @@ static unsigned g_upmix_notify_count;
 static uint64_t g_upmix_notify_request_id;
 static int g_upmix_notify_enabled;
 static int g_upmix_notify_success;
+static unsigned g_stub_submit_calls;
+static unsigned g_stub_start_calls;
+static int g_stub_submit_status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
+static int g_stub_submit_raw_status;
 
 static thread_lock_entry_t *get_or_create_thread_locked(pthread_t tid, bool create)
 {
@@ -421,13 +425,21 @@ int opus_multistream_decode(OpusMSDecoder *st, const unsigned char *data,
 wmp_esplus_call_result_t wmp_esplus_adapter_start(wmp_esplus_adapter_t *adapter)
 {
     wmp_esplus_call_result_t r = { WMP_ESPLUS_CALL_SUCCESS, 0 };
-    (void)adapter; return r;
+    (void)adapter;
+    ++g_stub_start_calls;
+    return r;
 }
 wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
     wmp_esplus_adapter_t *adapter, const wmp_esplus_packet_t *packet)
 {
-    wmp_esplus_submit_result_t r = { WMP_ESPLUS_SUBMIT_NOT_PREPARED, 0 };
-    (void)adapter; (void)packet; return r;
+    wmp_esplus_submit_result_t r = {
+        (wmp_esplus_submit_status_e)g_stub_submit_status,
+        g_stub_submit_raw_status
+    };
+    (void)adapter;
+    (void)packet;
+    ++g_stub_submit_calls;
+    return r;
 }
 void mldiag_player(const char *what, int rc) { (void)what; (void)rc; }
 void mldiag_pulseaudio_error(const char *operation, int error_code, int channels, int sample_rate)
@@ -609,6 +621,77 @@ static bool reset_lifecycle(void)
     s_opus_fallback_failed = 0;
     return true;
 }
+
+static bool test_live_feed_during_prepare(void)
+{
+    static const uint8_t payload[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    wmp_esplus_packet_t packet;
+    wmp_esplus_submit_result_t video_before_prepare;
+    wmp_esplus_submit_result_t audio_before_prepare;
+    wmp_esplus_submit_result_t video_after_prepare;
+    bool ok;
+
+    reset_lifecycle();
+    g_stub_submit_status = WMP_ESPLUS_SUBMIT_SUCCESS;
+    g_stub_submit_raw_status = 0;
+    g_stub_submit_calls = 0;
+    g_stub_start_calls = 0;
+
+    pthread_mutex_lock(&s_lock);
+    s_audio_enabled = 1;
+    __atomic_store_n(&s_audio_ready, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_video_ready, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_prepared, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_player_error, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_player_closing, 0, __ATOMIC_RELEASE);
+    s_prepare_ok = 0;
+    s_prepare_failed = 0;
+    s_prepare_terminal = 0;
+    s_start_failed = 0;
+    s_start_tried = 0;
+    s_start_submit_inflight = 0;
+    pthread_mutex_unlock(&s_lock);
+    __atomic_store_n(&s_stream_clock_origin_ns, 0, __ATOMIC_RELEASE);
+    esplus_stream_clock_start();
+
+    memset(&packet, 0, sizeof(packet));
+    packet.type = WMP_ESPLUS_STREAM_VIDEO;
+    packet.data = payload;
+    packet.size = sizeof(payload);
+    packet.pts_ns = 1000000ull;
+    video_before_prepare = esplus_submit_internal(&packet, NULL, NULL);
+
+    packet.type = WMP_ESPLUS_STREAM_AUDIO;
+    packet.pts_ns = 1000000ull;
+    packet.duration_ns = 20000000ull;
+    audio_before_prepare = esplus_submit_internal(&packet, NULL, NULL);
+
+    /* The callback, not packet arrival, is what unlocks start(). */
+    on_prepared(true, NULL);
+    packet.type = WMP_ESPLUS_STREAM_VIDEO;
+    packet.pts_ns = 2000000ull;
+    video_after_prepare = esplus_submit_internal(&packet, NULL, NULL);
+
+    ok = video_before_prepare.status == WMP_ESPLUS_SUBMIT_SUCCESS &&
+         audio_before_prepare.status == WMP_ESPLUS_SUBMIT_SUCCESS &&
+         video_after_prepare.status == WMP_ESPLUS_SUBMIT_SUCCESS &&
+         g_stub_submit_calls == 3 &&
+         g_stub_start_calls == 1 &&
+         __atomic_load_n(&s_started, __ATOMIC_ACQUIRE) &&
+         !s_start_submit_inflight;
+
+    g_stub_submit_status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
+    g_stub_submit_raw_status = 0;
+    reset_lifecycle();
+    if (!ok)
+        fprintf(stderr,
+                "ESPlus preparation feed test failed: video_pre=%d audio_pre=%d video_post=%d submits=%u starts=%u\n",
+                (int)video_before_prepare.status, (int)audio_before_prepare.status,
+                (int)video_after_prepare.status, g_stub_submit_calls, g_stub_start_calls);
+    return ok;
+}
+
 static bool test_begin_waits_for_producer(void)
 {
     pthread_t producer, begin;
@@ -1127,6 +1210,10 @@ static bool test_surround_upmix_failed_status(void)
 
 static bool run_concurrency_suite(void)
 {
+    if (!test_live_feed_during_prepare()) {
+        fprintf(stderr, "ESPlus packets were not fed during asynchronous preparation\n");
+        return false;
+    }
     if (!test_surround_upmix_completion_suppresses_success()) {
         fprintf(stderr, "Surround upmix completion/FAILED ordering test failed\\n");
         return false;

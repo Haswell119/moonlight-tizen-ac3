@@ -211,6 +211,33 @@ static void test_startup_seek_and_async_callback(void)
     assert(s_startup_seek_done == 1);
 }
 
+
+static void test_startup_requires_target_idr_and_clock_progress(void)
+{
+    reset_test_state();
+    s_last_video_pts_ms = 3000;
+    test_playing_ms = 2800;
+    esplus_stats.submitted = 1;
+
+    esplus_startup_sync_tick(1250);
+    assert(s_startup_sync_state == STARTUP_SYNC_IN_PROGRESS);
+    assert(s_startup_seek_done == 1);
+    assert(s_startup_expected_gen == 1);
+    assert(s_startup_idr_ready == 0);
+
+    /* A clock sample or elapsed time alone cannot release readiness. */
+    assert(esplus_video_ready() == 0);
+    esplus_startup_idr_accepted(1, 3000);
+    assert(s_startup_idr_ready == 1);
+    assert(esplus_video_ready() == 0);
+
+    test_playing_ms = 2850;
+    test_clock_ns += 100000000ull;
+    assert(esplus_video_ready() == 1);
+    assert(s_startup_sync_state == STARTUP_SYNCED);
+    assert(s_session_active == 1);
+}
+
 static void test_startup_seek_synchronous_callback(void)
 {
     reset_test_state();
@@ -293,6 +320,7 @@ int main(void)
     test_nudge_ramp_and_limits();
     test_startup_seek_and_async_callback();
     test_startup_seek_synchronous_callback();
+    test_startup_requires_target_idr_and_clock_progress();
     test_catchup_seek_and_callback();
     test_disable_preroll_is_hard_isolation();
     test_seek_rejection_releases_both_barriers();

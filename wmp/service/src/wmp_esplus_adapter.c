@@ -986,10 +986,13 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
 
     pthread_mutex_lock(&state->mutex);
     if (!state->enabled || state->pending || state->poisoned) {
+        int enabled = state->enabled;
+        int pending = state->pending;
+        int poisoned = state->poisoned;
         pthread_mutex_unlock(&state->mutex);
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
         ABI_FAIL("SET flush rejected enabled=%d pending=%d poisoned=%d",
-                 state->enabled, state->pending, state->poisoned);
+                 enabled, pending, poisoned);
         return result;
     }
     token = (set_flush_token_t *)calloc(1, sizeof(*token));

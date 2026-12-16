@@ -37,48 +37,11 @@ static volatile int s_video_player_rebuilding;
 static uint32_t s_last_frame_number;
 static int s_have_frame_number;
 
-/* Session-scoped frame-pacing telemetry. Counts are updated by the sole
- * transport consumer and emitted after it has joined. */
-typedef struct {
-    volatile uint64_t disabled_frames;
-    volatile uint64_t not_ready_frames;
-    volatile uint64_t eligible_frames;
-    volatile uint64_t calls;
-    volatile uint64_t completed;
-    volatile uint64_t cancelled;
-    volatile uint64_t errors;
-    volatile uint64_t effective_waits;
-    volatile uint64_t total_wait_ns;
-    volatile uint64_t max_wait_ns;
-} video_pacing_stats_t;
-
-static video_pacing_stats_t s_video_pacing_stats;
-
-static uint64_t video_pacing_now_ns(void)
+static uint64_t video_monotonic_ns(void)
 {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
-}
-
-static void video_pacing_stats_reset(void)
-{
-    memset(&s_video_pacing_stats, 0, sizeof(s_video_pacing_stats));
-}
-
-static void video_pacing_stats_log(void)
-{
-    MLT("frame_pacing_summary disabled_frames=%llu not_ready_frames=%llu eligible_frames=%llu calls=%llu completed=%llu cancelled=%llu errors=%llu effective_waits=%llu total_wait_ms=%llu max_wait_ms=%llu",
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.disabled_frames, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.not_ready_frames, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.eligible_frames, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.calls, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.completed, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.cancelled, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.errors, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.effective_waits, __ATOMIC_RELAXED),
-        (unsigned long long)(__atomic_load_n(&s_video_pacing_stats.total_wait_ns, __ATOMIC_RELAXED) / 1000000ull),
-        (unsigned long long)(__atomic_load_n(&s_video_pacing_stats.max_wait_ns, __ATOMIC_RELAXED) / 1000000ull));
 }
 
 static int s_hevc_mdcv_available;
@@ -351,7 +314,7 @@ static void *video_transport_consumer(void *unused)
          */
         if (entry.collect_stats &&
             __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
-            uint64_t dequeue_ns = video_pacing_now_ns();
+            uint64_t dequeue_ns = video_monotonic_ns();
             if (dequeue_ns >= entry.enqueue_mono_ns && entry.enqueue_mono_ns != 0) {
                 __atomic_fetch_add(&esplus_stats.frame_queue_delay_window_total_us,
                     (dequeue_ns - entry.enqueue_mono_ns) / 1000ull, __ATOMIC_RELAXED);
@@ -544,7 +507,6 @@ static int video_transport_start(void)
         s_video_free_stack[s_video_free_count++] = i;
     }
     s_video_transport_stopping = 0;
-    video_pacing_stats_reset();
     s_video_transport_transitioning = 0;
     s_video_transport_submit_inflight = 0;
     ++s_video_transport_generation;
@@ -795,8 +757,6 @@ static void video_transport_pause(void)
 
     /* The consumer may be asleep in frame pacing while pause waits for its
      * acknowledgement. Cancel first, without holding the transport mutex. */
-    esplus_frame_pacing_cancel_waiters();
-
     pthread_mutex_lock(&s_video_transport_mutex);
     while (s_video_transport_producers != 0 ||
            (!s_video_transport_pause_ack && s_video_transport_running &&
@@ -805,7 +765,6 @@ static void video_transport_pause(void)
     pthread_mutex_unlock(&s_video_transport_mutex);
 
     /* Rebuild starts a new native playback epoch: clear the old baseline. */
-    esplus_frame_pacing_invalidate();
     MLT("video transport paused and drained for ESPlus rebuild");
 }
 
@@ -859,8 +818,6 @@ static void video_transport_stop(void)
     pthread_mutex_unlock(&s_video_transport_mutex);
 
     if (join) {
-        MLT("video transport stop phase=frame_pacing_invalidate_begin");
-        esplus_frame_pacing_invalidate();
         MLT("video transport stop phase=consumer_join_begin");
         pthread_join(thread, NULL);
         MLT("video transport stop phase=consumer_join_complete");
@@ -883,7 +840,6 @@ static void video_transport_stop(void)
     pthread_mutex_unlock(&s_video_transport_mutex);
     MLT("video transport stop phase=complete joined=%d", join);
     if (join) {
-        video_pacing_stats_log();
         MLT("video transport stopped; consumer joined before ESPlus close");
     }
 }
@@ -937,9 +893,6 @@ void VidEsplus_BeginSeek(void)
      * synchronization domain. Wake a paced submit before waiting for it to
      * clear submit_inflight, avoiding a seek/pacing circular wait. */
     pthread_mutex_unlock(&s_video_transport_mutex);
-
-    esplus_frame_pacing_cancel_waiters();
-
     pthread_mutex_lock(&s_video_transport_mutex);
     while (s_video_transport_producers != 0 || s_video_transport_submit_inflight)
         pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
@@ -977,8 +930,6 @@ void VidEsplus_EndSeek(int accepted)
      * a new pacing epoch. Do this outside the transport lock, while the
      * transition barrier still prevents a new-generation submit. */
     if (invalidate_baseline) {
-        esplus_frame_pacing_invalidate();
-
         pthread_mutex_lock(&s_video_transport_mutex);
         if (s_video_transport_running && !s_video_transport_stopping) {
             s_video_preroll_state = esplus_video_feed_enabled()
@@ -1692,7 +1643,7 @@ static int VidDecSubmit(PDECODE_UNIT du)
     entry.buffer_index = payload_index;
     entry.generation = transport_generation;
     entry.frame_number = du->frameNumber;
-    entry.enqueue_mono_ns = video_pacing_now_ns();
+    entry.enqueue_mono_ns = video_monotonic_ns();
     entry.packet.type = WMP_ESPLUS_STREAM_VIDEO;
     entry.packet.data = payload->data;
     entry.packet.size = (uint32_t)offset;

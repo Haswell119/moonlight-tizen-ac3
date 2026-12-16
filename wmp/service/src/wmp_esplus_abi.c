@@ -24,9 +24,11 @@ static void report_append(char *buffer, size_t capacity, const char *format, ...
 }
 
 
+typedef struct { char *buffer; size_t capacity; } build_id_report_t;
+
 static int append_build_id(struct dl_phdr_info *info, size_t size, void *opaque)
 {
-    char *buffer = (char *)opaque;
+    build_id_report_t *out = (build_id_report_t *)opaque;
     size_t i;
     (void)size;
     if (!info->dlpi_name || !strstr(info->dlpi_name, "libesplusplayer.so"))
@@ -47,10 +49,10 @@ static int append_build_id(struct dl_phdr_info *info, size_t size, void *opaque)
             if (p + sizeof(*nh) + namesz + descsz > end) break;
             if (nh->n_type == NT_GNU_BUILD_ID && nh->n_namesz >= 3 &&
                 name[0] == 'G' && name[1] == 'N' && name[2] == 'U') {
-                report_append(buffer, 4096, "BUILD_ID: ");
+                report_append(out->buffer, out->capacity, "BUILD_ID: ");
                 for (j = 0; j < nh->n_descsz; ++j)
-                    report_append(buffer, 4096, "%02x", desc[j]);
-                report_append(buffer, 4096, "\\n");
+                    report_append(out->buffer, out->capacity, "%02x", desc[j]);
+                report_append(out->buffer, out->capacity, "\n");
                 return 1;
             }
             p += sizeof(*nh) + namesz + descsz;
@@ -92,6 +94,7 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
     size_t report_capacity)
 {
     bool set_pair, add_pair;
+    build_id_report_t build_report;
 
     if (api == NULL)
         return WMP_ESPLUS_PROBE_LIBRARY_MISSING;

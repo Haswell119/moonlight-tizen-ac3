@@ -2475,9 +2475,18 @@ function handleMessage(msg) {
     var streamVideoTrackCloseErrorMessage = pendingVideoTrackCloseErrorMessage;
     var streamVideoTrackCloseApiMessage = pendingVideoTrackCloseApiMessage;
     var hasESPlusPlayerStartupDiagnostic = isESPlusPlayerStartupDiagnostic(streamApiMessage);
-    var esPlusTerminationClassification = hasESPlusPlayerStartupDiagnostic
-      ? 'startup_failure'
-      : (streamConnectionWasConfirmedAtTermination ? 'stream_runtime' : 'unclassified');
+    // Any ESPlusPlayer API/transport failure before the connection success
+    // boundary is a local startup failure, even when the service exits before
+    // it can emit an ML-ERROR stage record. Preserve the special pulse_op
+    // handling above and never reclassify failures after connection confirmation.
+    var hasESPlusPlayerLocalStartupFailure = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+      !streamConnectionWasConfirmedAtTermination &&
+      typeof streamApiMessage === 'string' && streamApiMessage.trim() !== '' &&
+      !/\\bpulse_op=/.test(streamApiMessage);
+    var esPlusTerminationClassification =
+      (hasESPlusPlayerStartupDiagnostic || hasESPlusPlayerLocalStartupFailure)
+        ? 'startup_failure'
+        : (streamConnectionWasConfirmedAtTermination ? 'stream_runtime' : 'unclassified');
     h264TrackRejectionClosingMessage = null;
     videoTrackNotSupportedClosingMessage = null;
     audioTrackNotSupportedClosingMessage = null;
@@ -2559,17 +2568,20 @@ function handleMessage(msg) {
           directClosingMessage = t('The TV media player reported an error.');
           break;
         default:
-          directClosingMessage = t('Connection to %1$s lost.', directHostName);
+          directClosingMessage = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+            esPlusTerminationClassification === 'startup_failure'
+              ? t('Unable to launch the selected app.')
+              : t('Connection to %1$s lost.', directHostName);
           break;
       }
       var closingTitle = document.getElementById('loadingSpinnerTitle');
       var closingMessage = document.getElementById('loadingSpinnerMessage');
       if (closingTitle) closingTitle.textContent = t('Closing %1$s...', directAppName);
       if (closingMessage) closingMessage.textContent = directClosingMessage;
-      var directStreamHasError = errorCode !== 0 || !!streamMediaPipelineErrorMessage ||
-        !!streamDialogMessage || !!streamH264TrackRejectionMessage ||
-        !!streamVideoTrackNotSupportedMessage || !!streamAudioTrackNotSupportedMessage ||
-        !!streamVideoTrackCloseErrorMessage;
+      var directStreamHasError = errorCode !== 0 || !!streamApiMessage ||
+        !!streamMediaPipelineErrorMessage || !!streamDialogMessage ||
+        !!streamH264TrackRejectionMessage || !!streamVideoTrackNotSupportedMessage ||
+        !!streamAudioTrackNotSupportedMessage || !!streamVideoTrackCloseErrorMessage;
       console.info('[stream]', 'Stream ended. Error code: ' + errorCode +
         (directStreamHasError ? ' — ' + directClosingMessage : ''));
       if (directStreamHasError) {

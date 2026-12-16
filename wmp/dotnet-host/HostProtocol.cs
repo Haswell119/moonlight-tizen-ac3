@@ -1109,9 +1109,6 @@ namespace MoonlightWmpHost
                     case "stop_session":
                         StopSession(appId, remotePort, id);
                         return;
-                    case "transition_hidden":
-                        TransitionHidden(bundle, appId, remotePort, id);
-                        return;
                     case "release_session":
                         ReleaseSession(appId, remotePort, id);
                         return;
@@ -1969,51 +1966,6 @@ namespace MoonlightWmpHost
             }
         }
 
-        private static void TransitionHidden(Bundle bundle, string appId,
-                                              string remotePort, string id)
-        {
-            uint sessionId;
-            EngineApi engine;
-            if (!TryUInt(Arg(bundle, "sessionId"), out sessionId) || sessionId == 0)
-            {
-                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_session_id\"}");
-                return;
-            }
-
-            lock (Gate)
-            {
-                if (!_workerActive || _stopRequested ||
-                    _activeSessionId != sessionId || _engine == null)
-                {
-                    Respond(appId, remotePort, id, "error", "{\"error\":\"stale_session\"}");
-                    return;
-                }
-                engine = _engine;
-            }
-
-            int result;
-            try { result = engine.TransitionHidden(); }
-            catch (Exception ex)
-            {
-                Log.Error("WMP startup transition acknowledgement failed: " + ex);
-                Respond(appId, remotePort, id, "error", "{\"error\":\"activation_failed\"}");
-                return;
-            }
-
-            if (result == 0)
-            {
-                Log.Info("WMP_LIFECYCLE startup_transition_hidden session_id=" +
-                    sessionId.ToString(CultureInfo.InvariantCulture));
-                Respond(appId, remotePort, id, "ok", "{\"activated\":true}");
-            }
-            else
-            {
-                Log.Error("WMP_LIFECYCLE startup_transition_activation_rejected session_id=" +
-                    sessionId.ToString(CultureInfo.InvariantCulture) + " result=" +
-                    result.ToString(CultureInfo.InvariantCulture));
-                Respond(appId, remotePort, id, "error", "{\"error\":\"startup_not_ready\"}");
-            }
-        }
 
         private static void StopSession(string appId, string remotePort, string id)
         {

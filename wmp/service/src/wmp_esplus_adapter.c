@@ -1206,7 +1206,9 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
         state->pending = 0; state->active_generation = 0; state->poisoned = 1;
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
+#ifdef MLT_TRACE
     callbacks_received = state->received_callbacks;
+#endif
     pthread_mutex_unlock(&state->mutex);
     if (result.status == WMP_ESPLUS_CALL_SUCCESS)
         ABI_LOG("SET parallel flush COMPLETE generation=%lu callbacks=2/2", generation);

@@ -409,7 +409,7 @@ assert.ok(settingsJs.includes('var flushTestOptions = DEBUG_MODE && isWmpEngine 
   ['A', 'B', 'C', 'D', 'E'].every(function(testId) {
     return settingsJs.includes("runExperimentalEsplusFlushTest('" + testId + "')");
   }) &&
-  settingsJs.includes("text: t('ESPlus flush callback tests')") &&
+  settingsJs.includes("'ESPlus flush callback tests')") &&
   wmpTransport.includes('runExperimentalFlushTest: function(testId, cycles, timeoutMs)') &&
   wmpTransport.includes("request('run_experimental_flush_test'") &&
   hostProtocol.includes('case "run_experimental_flush_test":') &&

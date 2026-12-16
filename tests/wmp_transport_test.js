@@ -392,8 +392,18 @@ assert.ok(hostProtocol.includes('_engine.GetLowLatencyModeActive() != 0') &&
   engineApiCs.includes('ml_engine_low_latency_mode_active') &&
   engineApi.includes('int ml_engine_low_latency_mode_active(void)') &&
   esplusPlayer.includes('int esplus_low_latency_mode_active(void)') &&
+  buildEngineScript.includes('ml_engine_low_latency_mode_active') &&
   messagesJs.includes("msg.indexOf('GameModeStatus: ') === 0"),
   'the WMP overlay Game Mode indicator must use the low-latency state accepted by ESPlus, not the requested preference');
+
+const earlyNativePreparationStart = settingsJs.indexOf('startupPreparation = startupPreparation.catch(function(nativePreparationError)');
+const earlyNativePreparationEnd = settingsJs.indexOf('// App-card launches use the host state already maintained by background polling.', earlyNativePreparationStart);
+const earlyNativePreparationCatch = settingsJs.slice(earlyNativePreparationStart, earlyNativePreparationEnd);
+assert.ok(earlyNativePreparationCatch.includes('nativeServicePreparationStarted') &&
+  earlyNativePreparationCatch.includes('streamStartupApiFailure(') &&
+  earlyNativePreparationCatch.includes("t('Could not initialize the native playback service.')") &&
+  earlyNativePreparationCatch.includes("t('Startup Error')"),
+  'early WMP service preparation failures must use the local startup error dialog before host negotiation');
 
 const nativePreparationCatchStart = settingsJs.indexOf('} catch (nativePreparationError) {');
 const nativePreparationCatchEnd = settingsJs.indexOf('\n        }\n      }', nativePreparationCatchStart);

@@ -7845,6 +7845,7 @@ function startGame(host, appID, appDetails, startupContext) {
   // performs server-info or application-list requests.
   var streamSettings = _directSmartHubLaunch ? _directSmartHubStreamSettings : null;
   var nativeServicePrepared = false;
+  var nativeServicePreparationStarted = false;
   var abortPreparedNativeService = function() {
     host._useNativeWmpStreamHttp = false;
     if (!nativeServicePrepared || !window.ESPlusPlayerTransport ||
@@ -7870,6 +7871,7 @@ function startGame(host, appID, appDetails, startupContext) {
     useCachedAppStartup = !!appDetails;
 
     if (!_directSmartHubLaunch && !useCachedAppStartup && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+      nativeServicePreparationStarted = true;
       $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
       var transport = window.ESPlusPlayerTransport;
       if (!transport || typeof transport.prepare !== 'function') {
@@ -7895,6 +7897,21 @@ function startGame(host, appID, appDetails, startupContext) {
       host._useNativeWmpStreamHttp = false;
     }
     return streamSettings;
+  });
+  startupPreparation = startupPreparation.catch(function(nativePreparationError) {
+    if (!nativeServicePreparationStarted) throw nativePreparationError;
+    if (!isStreamStartupCurrent(startupGeneration)) return null;
+    console.error('%c[index.js, startGame]', 'color: red;', 'Could not initialize the native WMP service before host negotiation:', nativePreparationError);
+    var nativeServiceErrorDetail = nativePreparationError && nativePreparationError.message
+      ? nativePreparationError.message : String(nativePreparationError);
+    streamStartupApiFailure(
+      host,
+      t('Could not initialize the native playback service.'),
+      nativePreparationError && nativePreparationError.code,
+      nativeServiceErrorDetail,
+      t('Startup Error')
+    );
+    return null;
   });
 
   // App-card launches use the host state already maintained by background polling.

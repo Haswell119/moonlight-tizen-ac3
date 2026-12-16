@@ -110,6 +110,33 @@ assert.ok(messagesJs.includes("framePacing: args[12] === true || args[12] === 1 
   engineApi.includes('VidEsplus_SetFramePacingEnabled(frame_pacing_enabled)'),
   'the existing frame-pacing preference must cross the web, managed host and versioned native session ABI exactly once');
 
+const framePacingWaitStart = videoEsplus.indexOf('static int video_transport_wait_for_presentation_locked(');
+const framePacingWaitEnd = videoEsplus.indexOf('void VidEsplus_SetFramePacingEnabled', framePacingWaitStart);
+const framePacingWait = videoEsplus.slice(framePacingWaitStart, framePacingWaitEnd);
+const pauseBranchStart = transportConsumer.indexOf('if (s_video_transport_paused ||');
+const pauseBranchEnd = transportConsumer.indexOf('if (s_video_transport_transitioning || !video_transport_peek', pauseBranchStart);
+const pauseBranch = transportConsumer.slice(pauseBranchStart, pauseBranchEnd);
+const interruptedSubmitStart = transportConsumer.indexOf('if (transition_aborted) {');
+const interruptedSubmitEnd = transportConsumer.indexOf('if (backpressure_timeout) {', interruptedSubmitStart);
+const interruptedSubmit = transportConsumer.slice(interruptedSubmitStart, interruptedSubmitEnd);
+const seekEndStart = videoEsplus.indexOf('void VidEsplus_EndSeek(int accepted)');
+const seekEndEnd = videoEsplus.indexOf('void VidEsplus_NotifyVideoReady', seekEndStart);
+const seekEnd = videoEsplus.slice(seekEndStart, seekEndEnd);
+assert.ok(framePacingWaitStart >= 0 &&
+  framePacingWait.includes('pthread_cond_timedwait(&s_video_transport_cond') &&
+  framePacingWait.includes('s_video_transport_paused') &&
+  framePacingWait.includes('s_video_transport_transitioning') &&
+  framePacingWait.includes('entry->generation != s_video_transport_generation') &&
+  framePacingWait.includes('wmp_frame_pacer_bounded_wait_ns') &&
+  pauseBranchStart >= 0 && pauseBranchEnd > pauseBranchStart &&
+  !pauseBranch.includes('video_transport_pop(&entry)') &&
+  interruptedSubmit.includes('s_video_transport_submit_inflight = 0;') &&
+  !interruptedSubmit.includes('video_transport_release_slot();') &&
+  seekEnd.includes('if (accepted)') &&
+  seekEnd.includes('while (video_transport_pop(&entry))') &&
+  seekEnd.includes('++s_video_transport_generation;'),
+  'pacing waits must be interruptible while retaining the same AU across pause/rejected seek; only an accepted seek invalidates and drains the old generation');
+
 assert.ok(videoEsplus.includes('video transport stop phase=begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_complete') &&

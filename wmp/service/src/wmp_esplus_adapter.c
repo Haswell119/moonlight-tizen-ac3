@@ -1095,9 +1095,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
 #ifdef MLT_TRACE
-#ifdef MLT_TRACE
     callbacks_received = state->received_callbacks;
-#endif
     callbacks_expected = state->expected_callbacks;
 #endif
     pthread_mutex_unlock(&state->mutex);

@@ -3,8 +3,8 @@
  * The selected ADD or SET ABI is resolved once and all native calls pass
  * through the project-owned typed adapter. Moonlight Common C owns session
  * validity and disconnection. This module does not run a session watchdog or
- * decide that a session should be aborted; it can adjust video PTS and perform
- * a one-shot playback-queue catch-up seek when the configured threshold is exceeded.
+ * decide that a session should be aborted. Packet delivery is direct; ESPlus
+ * owns audio/video submit serialization and this module protects player lifetime.
  */
 /* Expose POSIX.1-2008 condition-variable clock selection under -std=c11. */
 #ifndef _POSIX_C_SOURCE
@@ -263,7 +263,6 @@ static int s_audio_ready;
 static int s_prepare_failed, s_start_failed;
 static int s_start_tried, s_player_closing;
 static volatile int s_player_error;
-static volatile int s_prepare_called;
 static int s_audio_enabled = 1;
 static int s_audio_registration_done;
 static int s_prepare_requested;
@@ -1696,7 +1695,6 @@ int esplus_prepare(void)
         __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
-        s_prepare_called = 1;
         if (!s_video_preroll_ready)
             esplus_prepare_watchdog_arm_locked(
                 ESPLUS_WATCHDOG_STAGE_PREROLL, ESPLUS_PREROLL_TIMEOUT_MS);
@@ -2206,7 +2204,6 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_started, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
     s_start_tried = 0;
-    s_prepare_called = 0;
     s_idr_t0 = s_idr_last = 0;
     s_idr_n = s_video_tries = 0;
     s_last_video_pts_ms = s_last_audio_pts_ms = 0;

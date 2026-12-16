@@ -454,6 +454,13 @@ int ml_engine_transition_hidden(void) {
   return esplus_session_activate();
 }
 
+int ml_engine_experimental_run_flush_test(int test_id, unsigned int cycles, unsigned int timeout_ms) {
+  int result = esplus_experimental_run_flush_test(test_id, cycles, timeout_ms);
+  MLT_DIAG("wmp_esplusplayer host_flush_test test=%d cycles=%u timeout_ms=%u result=%d",
+           test_id, cycles, timeout_ms, result);
+  return result;
+}
+
 int ml_engine_get_encryption_status(void) {
   return LiGetEncryptionStatus();
 }

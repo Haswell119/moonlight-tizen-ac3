@@ -412,10 +412,7 @@ static void *video_transport_consumer(void *unused)
                 }
                 pthread_mutex_unlock(&s_video_transport_mutex);
                 if (current_generation) {
-                    EsplusDiag_RecordFirstGenIdr(
-                        entry.generation,
-                        (int64_t)(effective_pts_ns / 1000000ull),
-                        accepted_submit_mono_ms);
+
                 } else {
                     MLT_DIAG("IDR submit SUCCESS did not clear recovery gates: slot_generation=%llu current_generation=%llu transitioning=%d paused=%d stopping=%d",
                              (unsigned long long)entry.generation,
@@ -877,75 +874,6 @@ uint64_t VidEsplus_GetTransportGeneration(void)
     generation = s_video_transport_generation;
     pthread_mutex_unlock(&s_video_transport_mutex);
     return generation;
-}
-void VidEsplus_BeginSeek(void)
-{
-    uint64_t generation;
-    pthread_mutex_lock(&s_video_transport_mutex);
-    if (!s_video_transport_running || s_video_transport_stopping) {
-        pthread_mutex_unlock(&s_video_transport_mutex);
-        return;
-    }
-    s_video_transport_transitioning = 1;
-    s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
-    pthread_cond_broadcast(&s_video_transport_cond);
-    /* Do not hold the transport mutex while entering the independent pacing
-     * synchronization domain. Wake a paced submit before waiting for it to
-     * clear submit_inflight, avoiding a seek/pacing circular wait. */
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    while (s_video_transport_producers != 0 || s_video_transport_submit_inflight)
-        pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
-    generation = s_video_transport_generation;
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    MLT_DIAG("video transport seek transition quiesced generation=%llu",
-             (unsigned long long)generation);
-    (void)generation; /* MLT_DIAG compiles away when native tracing is disabled. */
-}
-
-void VidEsplus_EndSeek(int accepted)
-{
-    uint64_t generation;
-    int invalidate_baseline = 0;
-
-    pthread_mutex_lock(&s_video_transport_mutex);
-    if (s_video_transport_running && !s_video_transport_stopping) {
-        if (accepted) {
-            ++s_video_transport_generation;
-            invalidate_baseline = 1;
-            /* Keep the consumer behind the transition barrier until the
-             * previous pacing baseline has been invalidated. */
-        } else {
-            s_video_transport_transitioning = 0;
-            s_video_preroll_state = esplus_video_feed_enabled()
-                ? VIDEO_PREROLL_FEED_ENABLED
-                : (s_video_preroll_notified ? VIDEO_PREROLL_READY : VIDEO_PREROLL_COLLECTING);
-            pthread_cond_broadcast(&s_video_transport_cond);
-        }
-    }
-    generation = s_video_transport_generation;
-    pthread_mutex_unlock(&s_video_transport_mutex);
-
-    /* A rejected seek keeps the prior baseline; only a committed seek starts
-     * a new pacing epoch. Do this outside the transport lock, while the
-     * transition barrier still prevents a new-generation submit. */
-    if (invalidate_baseline) {
-        pthread_mutex_lock(&s_video_transport_mutex);
-        if (s_video_transport_running && !s_video_transport_stopping) {
-            s_video_preroll_state = esplus_video_feed_enabled()
-                ? VIDEO_PREROLL_FEED_ENABLED
-                : (s_video_preroll_notified ? VIDEO_PREROLL_READY : VIDEO_PREROLL_COLLECTING);
-            s_video_transport_transitioning = 0;
-            pthread_cond_broadcast(&s_video_transport_cond);
-        }
-        generation = s_video_transport_generation;
-        pthread_mutex_unlock(&s_video_transport_mutex);
-    }
-
-    MLT_DIAG("video transport seek transition %s generation=%llu",
-             accepted ? "committed" : "aborted",
-             (unsigned long long)generation);
-    (void)generation; /* MLT_DIAG compiles away when native tracing is disabled. */
 }
 
 void VidEsplus_CancelPlayerRebuild(void)
@@ -1635,7 +1563,7 @@ static int VidDecSubmit(PDECODE_UNIT du)
         s_have_base = 1;
     }
     /* Stage 1 transports the source presentation timeline unchanged:
-     * no arrival-clock substitution and no latency/nudge PTS correction. */
+     * no arrival-clock substitution or timestamp correction. */
     pts_ns = wmp_video_pts_from_source_us(
         du->presentationTimeUs, s_base_pts_us, 0);
 

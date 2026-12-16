@@ -892,6 +892,7 @@ static void video_transport_pause(void)
         return;
     }
     s_video_transport_transitioning = 1;
+    ++s_video_transport_generation;
     s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
     s_video_transport_paused = 1;
     pthread_cond_broadcast(&s_video_transport_cond);
@@ -904,10 +905,24 @@ static void video_transport_pause(void)
            (!s_video_transport_pause_ack && s_video_transport_running &&
             !s_video_transport_stopping))
         pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
+
+    /*
+     * Rebuild advances the transport generation, but the queue head is the
+     * consumer-owned AU whose pacing wait was cancelled. Retag only that AU;
+     * later queued entries remain stale and are returned by the consumer.
+     */
+    {
+        video_transport_entry_t pending;
+        if (video_transport_peek(&pending)) {
+            uint32_t tail = __atomic_load_n(&s_video_ring_tail, __ATOMIC_RELAXED);
+            s_video_ring[tail % VIDEO_TRANSPORT_CAPACITY].generation =
+                s_video_transport_generation;
+        }
+    }
     pthread_mutex_unlock(&s_video_transport_mutex);
 
-    /* Preserve the PTS epoch: a cancelled wait resumes with the same AU. */
-    MLT("video transport paused for ESPlus rebuild; queued access units retained");
+    /* Preserve the PTS epoch so the retained AU can resume its original deadline. */
+    MLT("video transport paused for ESPlus rebuild; retained queue head retagged");
 }
 
 static void video_transport_resume(void)

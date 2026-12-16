@@ -9,6 +9,20 @@
 #include <stdio.h>
 #include <string.h>
 
+/*
+ * EngineApi.EsplusApi is a managed mirror of this structure. Keep the ABI
+ * shape explicit: 25 opaque function/data pointers followed by the family
+ * enum. The managed side independently validates the corresponding offsets
+ * and total size before passing its instance to this module.
+ */
+_Static_assert(offsetof(wmp_esplus_api_t, selected_family) ==
+               25u * sizeof(void *),
+               "wmp_esplus_api_t pointer field count/order changed");
+_Static_assert(sizeof(wmp_esplus_api_t) ==
+               ((25u * sizeof(void *) + sizeof(wmp_esplus_family_e) +
+                 sizeof(void *) - 1u) / sizeof(void *)) * sizeof(void *),
+               "wmp_esplus_api_t size/alignment changed");
+
 static void report_append(char *buffer, size_t capacity, const char *format, ...)
 {
     size_t used;

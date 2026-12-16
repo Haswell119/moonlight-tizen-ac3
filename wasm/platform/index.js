@@ -7228,8 +7228,6 @@ function scheduleStreamTransitionHideAfterVideoReady() {
         // It is the single success boundary used to decide whether startup failures
         // may terminate the remote application later in this session.
         window._streamTransitionHiddenForSession = true;
-        if (typeof renderPendingStartupSyncWarning === 'function')
-          renderPendingStartupSyncWarning();
         var nativeEngineState = typeof window.getStreamingEngineState === 'function'
           ? window.getStreamingEngineState() : null;
         if (nativeEngineState && nativeEngineState.active === 'ESPLUSPLAYER' &&
@@ -7238,54 +7236,6 @@ function scheduleStreamTransitionHideAfterVideoReady() {
           // clock has advanced and the animated transition is now display:none.
           if (typeof markStreamingEngineVideoReady === 'function') markStreamingEngineVideoReady();
 
-          var wmpSessionId = Number(window._wmpActiveSessionId) || 0;
-          var wmpTransport = window.ESPlusPlayerTransport;
-          clearStreamStartupWatchdog();
-          if (!wmpSessionId) return;
-          if (!wmpTransport || typeof wmpTransport.request !== 'function') {
-            streamStartupTimeoutFailure('video',
-              t('Moonlight could not activate the streaming session after the startup transition.'));
-            return;
-          }
-
-          var acknowledgeTransitionHidden = function(attempt) {
-            if (Number(window._wmpActiveSessionId) !== wmpSessionId) return;
-            var acknowledgement;
-            try {
-              acknowledgement = wmpTransport.request('transition_hidden', {sessionId: wmpSessionId});
-            } catch (error) {
-              acknowledgement = Promise.reject(error);
-            }
-            withOperationTimeout(
-              acknowledgement,
-              6000,
-              'WMP transition-hidden acknowledgement'
-            ).then(function(response) {
-              if (Number(window._wmpActiveSessionId) !== wmpSessionId) return;
-              if (response && response.status === 'ok' &&
-                  response.payload && response.payload.activated === true) {
-                if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE && console.debug)
-                  console.debug('[wmp] native session policies enabled after transition hide', {
-                    sessionId: wmpSessionId
-                  });
-              } else {
-                throw new Error('native service rejected transition-hidden acknowledgement');
-              }
-            }).catch(function(error) {
-              if (attempt < 2 && Number(window._wmpActiveSessionId) === wmpSessionId) {
-                window.setTimeout(function() {
-                  acknowledgeTransitionHidden(attempt + 1);
-                }, 250);
-                return;
-              }
-              if (Number(window._wmpActiveSessionId) === wmpSessionId) {
-                console.error('[wmp] Could not activate native session policies after transition hide', error);
-                streamStartupTimeoutFailure('video',
-                  t('Moonlight could not activate the streaming session after the startup transition.'));
-              }
-            });
-          };
-          acknowledgeTransitionHidden(0);
         }
         if (typeof onPerformanceStatsStreamTransitionHidden === 'function') {
           onPerformanceStatsStreamTransitionHidden();

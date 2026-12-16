@@ -105,8 +105,12 @@ assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
 assert.ok(messagesJs.includes("framePacing: args[12] === true || args[12] === 1 || args[12] === 'true'") &&
   hostProtocol.includes('TryBool(framePacing, out value.FramePacing)') &&
   hostProtocol.includes('nativeConfig.FramePacingEnabled = request.FramePacing') &&
+  engineApiCs.includes('public int ReservedFramePacingAbi;') &&
   engineApiCs.includes('public int FramePacingEnabled;') &&
+  engineApiHeader.includes('int32_t reserved_frame_pacing_abi;') &&
   engineApiHeader.includes('int32_t frame_pacing_enabled;') &&
+  engineApi.includes('offsetof(ml_engine_session_config, frame_pacing_enabled) +') &&
+  engineApi.includes('sizeof(config->frame_pacing_enabled)') &&
   engineApi.includes('VidEsplus_SetFramePacingEnabled(frame_pacing_enabled)'),
   'the existing frame-pacing preference must cross the web, managed host and versioned native session ABI exactly once');
 

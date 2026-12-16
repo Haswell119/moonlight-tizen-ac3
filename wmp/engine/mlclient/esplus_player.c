@@ -574,8 +574,6 @@ int esplus_video_ready(void)
                 } else {
                     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_DEGRADED, __ATOMIC_RELEASE);
                     state = STARTUP_SYNC_DEGRADED;
-                    release_audio = __atomic_exchange_n(
-                        &s_startup_audio_barrier_active, 0, __ATOMIC_ACQ_REL);
                     MLT("startup sync: residual_depth_ms=%lld exceeds threshold; no retry budget remains",
                         (long long)residual);
                 }
@@ -1858,7 +1856,6 @@ int esplus_create_open(void)
     __atomic_store_n(&s_startup_seek_required, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_seek_done, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_retry_requested, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_startup_audio_barrier_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_seek_call_in_flight, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_seek_callback_fired, 0, __ATOMIC_RELEASE);
     s_startup_sync_deadline_ms = s_startup_seek_deadline_ms = 0;

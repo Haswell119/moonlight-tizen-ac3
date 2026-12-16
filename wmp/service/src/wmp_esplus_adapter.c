@@ -961,6 +961,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
     set_flush_fn flush_fn;
     struct timespec deadline;
     int raw, wait_rc = 0, callback_rc;
+    unsigned callbacks_received = 0, callbacks_expected = 0;
     int native_stream;
     unsigned long request_generation;
 
@@ -1083,11 +1084,13 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_and_wait(
         state->active_generation = 0;
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
+    callbacks_received = state->received_callbacks;
+    callbacks_expected = state->expected_callbacks;
     pthread_mutex_unlock(&state->mutex);
     if (result.status == WMP_ESPLUS_CALL_SUCCESS) {
         ABI_LOG("SET flush COMPLETE stream=%d generation=%lu callbacks=%u/%u",
-                native_stream, request_generation, state->received_callbacks,
-                state->expected_callbacks);
+                native_stream, request_generation, callbacks_received,
+                callbacks_expected);
     } else {
         ABI_FAIL("SET flush timeout/failure stream=%d generation=%lu wait_rc=%d timeout_ms=%u; channel poisoned",
                  native_stream, request_generation, wait_rc, timeout_ms);
@@ -1106,6 +1109,7 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
     struct timespec deadline;
     unsigned long generation;
     int callback_rc, video_rc, audio_rc, wait_rc = 0;
+    unsigned callbacks_received = 0;
 
     if (!adapter || !adapter->api ||
         adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET ||
@@ -1186,12 +1190,13 @@ wmp_esplus_call_result_t wmp_esplus_adapter_flush_both_parallel_and_wait(
         state->pending = 0; state->active_generation = 0; state->poisoned = 1;
         result.status = WMP_ESPLUS_CALL_NATIVE_FAILURE;
     }
+    callbacks_received = state->received_callbacks;
     pthread_mutex_unlock(&state->mutex);
     if (result.status == WMP_ESPLUS_CALL_SUCCESS)
         ABI_LOG("SET parallel flush COMPLETE generation=%lu callbacks=2/2", generation);
     else
         ABI_FAIL("SET parallel flush callback count mismatch/timeout generation=%lu callbacks=%u/2 wait_rc=%d",
-                 generation, state->received_callbacks, wait_rc);
+                 generation, callbacks_received, wait_rc);
     return result;
 }
 

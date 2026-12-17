@@ -454,6 +454,7 @@
   "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "На компьютере откройте веб-интерфейс хоста GameStream и введите PIN-код.<br><br>",
   "Open the stream menu by holding Select": "Открывать меню трансляции при удержании Select",
   "Optimal": "Оптимально",
+  "Persistent": "Устойчивое",
   "Optimal bitrate": "Оптимальный битрейт",
   "Optimize bitrate presets": "Оптимизировать настройки битрейта",
   "Optimize bitrate to balance stream quality, performance, and bandwidth usage": "Оптимизировать битрейт для баланса качества трансляции, производительности и использования пропускной способности",

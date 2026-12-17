@@ -11159,29 +11159,32 @@ function saveFullRange() {
 }
 
 function saveGameMode() {
-  setTimeout(() => {
-    const chosenGameMode = document.getElementById('gameModeSwitch').checked;
-    console.log('%c[index.js, saveGameMode]', 'color: green;', 'Saving game mode state: ' + chosenGameMode);
-    storeData('gameMode', chosenGameMode, null).then(function() {
-    }).catch(function(error) {
-      console.error('[index.js, saveGameMode] Could not save Game Mode preference:', error);
-    });
+  const chosenGameMode = document.getElementById('gameModeSwitch').checked;
+  console.log('%c[index.js, saveGameMode]', 'color: green;', 'Saving game mode state: ' + chosenGameMode);
 
-    // Check if the Tizen version is 9.0 or higher and the Game Mode is turned on
-    if (parseFloat(platformVer) >= 9.0 && chosenGameMode) {
-      // Show a warning dialog when turning on Game Mode on Tizen 9.0 or higher
-      setTimeout(() => {
-        warningDialog(t('Compatibility Warning'),
-          t('Game Mode (Ultra Low Latency) is not compatible with Tizen %1$s due to platform changes introduced by Samsung.', platformVer) + 
-          t('Enabling this option may result in video freezing on the first rendered frame, black screen, unstable performance, and other streaming issues.<br><br>') + 
-          t('For more information about this incompatibility and possible workarounds, please refer to the <b>Known Issues &amp; Limitations</b> documentation in this project.')
-        );
-      }, 250);
-    } else if (parseFloat(platformVer) < 9.0 && !chosenGameMode) { // Check if the Tizen version is lower than 9.0 and the Game Mode is turned off
-      // Show a warning message when turning off Game Mode on compatible Tizen versions
-      snackbarLogLong('Warning: Disabling game mode may increase latency and affect your game streaming performance!');
-    }
-  }, 100);
+  // The next stream may start immediately after this click. Do not defer the
+  // preference write; serialize it with readStreamingSettingsSnapshot().
+  gameModePreferenceWritePromise = gameModePreferenceWritePromise.then(function() {
+    return storeData('gameMode', chosenGameMode, null);
+  }).catch(function(error) {
+    console.error('[index.js, saveGameMode] Could not save Game Mode preference:', error);
+    return null;
+  });
+
+  // Check if the Tizen version is 9.0 or higher and the Game Mode is turned on
+  if (parseFloat(platformVer) >= 9.0 && chosenGameMode) {
+    // Show a warning dialog when turning on Game Mode on Tizen 9.0 or higher
+    setTimeout(() => {
+      warningDialog(t('Compatibility Warning'),
+        t('Game Mode (Ultra Low Latency) is not compatible with Tizen %1$s due to platform changes introduced by Samsung.', platformVer) +
+        t('Enabling this option may result in video freezing on the first rendered frame, black screen, unstable performance, and other streaming issues.<br><br>') +
+        t('For more information about this incompatibility and possible workarounds, please refer to the <b>Known Issues &amp; Limitations</b> documentation in this project.')
+      );
+    }, 250);
+  } else if (parseFloat(platformVer) < 9.0 && !chosenGameMode) {
+    // Disabling Game Mode can increase latency on supported Tizen versions.
+    snackbarLogLong('Warning: Disabling game mode may increase latency and affect your game streaming performance!');
+  }
 }
 
 function saveUnlockAllFps() {
@@ -12048,6 +12051,8 @@ var persistedPreferences = {};
 var persistedPreferencesPendingWrites = {};
 var persistedPreferencesReady = false;
 var persistedPreferencesLoadPromise = null;
+// Serialize Game Mode writes with stream-start snapshot reads.
+var gameModePreferenceWritePromise = Promise.resolve();
 var NON_PREFERENCE_DATA_KEYS = ['cert', 'hosts', 'previewApps', 'smartHubPreviewState', 'uniqueid'];
 window.persistedPreferences = persistedPreferences;
 window.persistedPreferencesReady = false;
@@ -12202,10 +12207,14 @@ function refreshPersistedSettingDependencies() {
 
 function readStreamingSettingsSnapshot() {
   return withOperationTimeout(
-    ensurePersistedPreferencesLoaded(),
+    Promise.all([
+      ensurePersistedPreferencesLoaded(),
+      gameModePreferenceWritePromise
+    ]),
     10000,
     'Saved streaming preferences load'
-  ).then(function(stored) {
+  ).then(function(results) {
+    var stored = results[0];
     var gameModeDefault = parseFloat(platformVer) >= 9.0 || parseFloat(platformVer) === 5.5 ? false : true;
     var defaults = {
       resolution: '1280:720', frameRate: '60', bitrate: 10,

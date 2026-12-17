@@ -198,7 +198,7 @@ class MoonlightInstance {
 
   void OnConnectionStopped(uint32_t error, uint64_t generation);
   void OnConnectionStarted(uint32_t error);
-  void StopConnection();
+  void StopConnection(uint64_t generation = 0);
   void CancelPendingSetup();
   void CloseMediaSource();
   void ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted);

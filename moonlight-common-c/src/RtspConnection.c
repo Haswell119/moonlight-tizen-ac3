@@ -278,7 +278,14 @@ static bool unsealRtspMessage(char* rawMessage, int rawMessageLen, PRTSP_MESSAGE
     }
 
     if (parseRtspMessage(response, decryptedMessage, decryptedMessageLen) == RTSP_ERROR_SUCCESS) {
-        success = true;
+        if (response->type == TYPE_RESPONSE) {
+            success = true;
+        }
+        else {
+            Limelog("Rejecting non-response RTSP message\n");
+            freeMessage(response);
+            success = false;
+        }
     }
     else {
         Limelog("Failed to parse RTSP response\n");
@@ -1009,8 +1016,14 @@ bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* va
     }
 
     // Read the integer up to the newline at the end of the SDP attribute
-    *val = strtoul(valst + 1, NULL, 0);
+    char* endPtr;
+    errno = 0;
+    unsigned long long parsedVal = strtoull(valst + 1, &endPtr, 0);
+    if (endPtr == valst + 1 || errno == ERANGE || parsedVal > UINT32_MAX) {
+        return false;
+    }
 
+    *val = (uint32_t)parsedVal;
     return true;
 }
 
@@ -1199,6 +1212,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("RTSP OPTIONS request failed: %d\n",
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
+            freeMessage(&response);
             goto Exit;
         }
 
@@ -1219,12 +1233,14 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("RTSP DESCRIBE request failed: %d\n",
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
+            freeMessage(&response);
             goto Exit;
         }
 
         if (!response.payload) {
             Limelog("RTSP DESCRIBE no content in response\n");
             ret = -1;
+            freeMessage(&response);
             goto Exit;
         }
 
@@ -1323,6 +1339,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         if (AudioTransportEnabled) {
             ret = parseOpusConfigurations(&response);
             if (ret != 0) {
+                freeMessage(&response);
                 goto Exit;
             }
         }
@@ -1351,6 +1368,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                 Limelog("RTSP SETUP streamid=audio request failed: %d\n",
                     response.message.response.statusCode);
                 ret = response.message.response.statusCode;
+                freeMessage(&response);
                 goto Exit;
             }
     
@@ -1383,6 +1401,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             if (sessionId == NULL) {
                 Limelog("RTSP SETUP streamid=audio is missing session attribute\n");
                 ret = -1;
+                freeMessage(&response);
                 goto Exit;
             }
     
@@ -1395,6 +1414,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             if (sessionToken == NULL || sessionToken[0] == '\0') {
                 Limelog("RTSP SETUP streamid=audio has malformed session attribute\n");
                 ret = -1;
+                freeMessage(&response);
                 goto Exit;
             }
           
@@ -1402,6 +1422,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             if (sessionIdString == NULL) {
                 Limelog("Failed to duplicate session ID string\n");
                 ret = -1;
+                freeMessage(&response);
                 goto Exit;
             }
           
@@ -1436,6 +1457,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("RTSP SETUP streamid=video request failed: %d\n",
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
+            freeMessage(&response);
             goto Exit;
         }
 
@@ -1483,18 +1505,21 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             if (sessionId == NULL) {
                 Limelog("RTSP SETUP streamid=video is missing session attribute\n");
                 ret = -1;
+                freeMessage(&response);
                 goto Exit;
             }
             sessionToken = strtok_r(sessionId, ";", &strtokCtx);
             if (sessionToken == NULL || sessionToken[0] == '\0') {
                 Limelog("RTSP SETUP streamid=video has malformed session attribute\n");
                 ret = -1;
+                freeMessage(&response);
                 goto Exit;
             }
             sessionIdString = strdup(sessionToken);
             if (sessionIdString == NULL) {
                 Limelog("Failed to duplicate RTSP session ID\n");
                 ret = -1;
+                freeMessage(&response);
                 goto Exit;
             }
             hasSessionId = true;
@@ -1520,6 +1545,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("RTSP SETUP streamid=control request failed: %d\n",
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
+            freeMessage(&response);
             goto Exit;
         }
 
@@ -1561,6 +1587,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("RTSP ANNOUNCE request failed: %d\n",
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
+            freeMessage(&response);
             goto Exit;
         }
 
@@ -1634,6 +1661,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             Limelog("RTSP PLAY failed: %d\n",
                 response.message.response.statusCode);
             ret = response.message.response.statusCode;
+            freeMessage(&response);
             goto Exit;
         }
 
@@ -1657,6 +1685,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                 Limelog("RTSP PLAY streamid=video failed: %d\n",
                     response.message.response.statusCode);
                 ret = response.message.response.statusCode;
+                freeMessage(&response);
                 goto Exit;
             }
 
@@ -1678,6 +1707,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
                     Limelog("RTSP PLAY streamid=audio failed: %d\n",
                         response.message.response.statusCode);
                     ret = response.message.response.statusCode;
+                    freeMessage(&response);
                     goto Exit;
                 }
     

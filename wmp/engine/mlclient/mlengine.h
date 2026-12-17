@@ -73,7 +73,6 @@ void ml_engine_set_connection_warnings_enabled(int enabled);
 /* Select whether the WMP audio renderer may advertise optional AC-3/E-AC-3
  * passthrough during the next session's RTSP negotiation. */
 void ml_engine_set_dolby_passthrough_enabled(int enabled);
-/* The optional WMP video frame pacer is configured by the versioned session field below. */
 /* Enable/disable the live performance-statistics sampling path. */
 void ml_engine_set_performance_stats_enabled(int enabled);
 

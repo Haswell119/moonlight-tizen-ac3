@@ -1404,7 +1404,7 @@ NvHTTP.prototype = {
 
       // Carry the actual server metadata through to native code. In particular,
       // never infer the HTTPS port from the HTTP port or reconstruct appVersion.
-      if (!/^\\d+(?:\\.\\d+)+$/.test(this.appVersion)) {
+      if (!/^\d+(?:\.\d+)+$/.test(this.appVersion)) {
         throw new Error('The host did not provide a valid application version.');
       }
       var appVersionMajor = parseInt(this.appVersion.split('.')[0], 10);

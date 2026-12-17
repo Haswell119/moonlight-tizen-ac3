@@ -24,7 +24,7 @@ unsigned esplus_player_generation(void);
 int AudEsplus_BeginAudioRebuild(void);
 void AudEsplus_EndAudioRebuild(unsigned generation);
 
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
 #define ESPLUS_TEST_WATCHDOG_PREROLL 1
 #define ESPLUS_TEST_WATCHDOG_AUDIO_REGISTRATION 2
 #define ESPLUS_TEST_WATCHDOG_PREPARE 3
@@ -35,7 +35,7 @@ int esplus_prepare_watchdog_test_is_armed(void);
 void esplus_prepare_watchdog_test_set_call_inflight(int active);
 int esplus_prepare_watchdog_test_is_waiting_for_call(void);
 #endif
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
 void esplus_video_feed_test_set(int enabled);
 #define ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS 1
 #define ESPLUS_TEST_STARTUP_SYNCED 2

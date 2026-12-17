@@ -110,7 +110,7 @@ static void test_large_pts_regression_reanchors(void)
     wmp_frame_pacer_state_t state = {0};
     wmp_frame_pacer_plan_t plan;
     assert(wmp_frame_pacer_plan(&state, 1, 500000000ull,
-                                1000000000ull, &plan) == 0);
+                                16666667ull, 1000000000ull, &plan) == 0);
     state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, 400000000ull,
                                 16666667ull, 1200000000ull, &plan) == 0);

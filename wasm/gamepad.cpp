@@ -206,7 +206,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void setStreamMenuInputBlocked(int blocked) {
   streamMenuInputBlocked.store(newState, std::memory_order_release);
 }
 
-static void ApplyRadialStickDeadzone(float& x,float& y,float d){if(d<=0.0f)return;const float m=std::sqrt(x*x+y*y);if(m<=d||m==0.0f){x=0.0f;y=0.0f;return;}const float c=std::max(std::abs(x),std::abs(y));if(c<=0.0f)return;const float r=m/c,o=((m-d)/(r-d))*r,s=o/m;x*=s;y*=s;}
+static void ApplyRadialStickDeadzone(float& x,float& y,float d){if(d>0.0f&&std::sqrt(x*x+y*y)<=d){x=0.0f;y=0.0f;}}
 static bool IsGamepadNeutral(const EmscriptenGamepadEvent& gamepad) {
   for(int i=0;i<gamepad.numButtons;++i)if(gamepad.digitalButton[i]==EM_TRUE||std::abs(gamepad.analogButton[i])>0.05f)return false;
   if(gamepad.numAxes>GamepadAxis::LeftY){float x=gamepad.axis[GamepadAxis::LeftX],y=gamepad.axis[GamepadAxis::LeftY];if((std::abs(x)>0.15f||std::abs(y)>0.15f)&&std::sqrt(x*x+y*y)>leftStickDeadzone)return false;}

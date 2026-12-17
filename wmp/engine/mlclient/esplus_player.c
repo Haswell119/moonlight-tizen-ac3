@@ -590,6 +590,7 @@ int esplus_video_ready(void)
 }
 
 
+#ifndef WMP_ESPLUS_TRANSPORT_TEST
 void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
 {
     (void)pts_ms; /* Used only by optional diagnostics builds. */
@@ -601,10 +602,11 @@ void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
         __atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_idr_ready, 1, __ATOMIC_RELEASE);
-        MLT_DIAG("startup sync: accepted target-generation IDR generation=%llu pts_ms=%lld",
+        MLT_DIAG_DIAG("startup sync: accepted target-generation IDR generation=%llu pts_ms=%lld",
             (unsigned long long)generation, (long long)pts_ms);
     }
 }
+#endif
 
 static uint64_t esplus_mono_ns(void)
 {
@@ -2765,6 +2767,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     return result;
 }
 
+#ifndef WMP_ESPLUS_TRANSPORT_TEST
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 {
     return esplus_submit_internal(packet, NULL, NULL);
@@ -2784,6 +2787,7 @@ wmp_esplus_submit_result_t esplus_submit_video(
     }
     return esplus_submit_internal(packet, diagnostic, NULL);
 }
+#endif
 
 wmp_esplus_submit_result_t esplus_submit_audio(
     const wmp_esplus_packet_t *packet,
@@ -2817,10 +2821,12 @@ uint64_t esplus_video_start_completed_mono_ms(void)
     return __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
 }
 
+#ifndef WMP_ESPLUS_TRANSPORT_TEST
 int esplus_low_latency_mode_active(void)
 {
     return __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE);
 }
+#endif
 
 int esplus_opus_fallback_ready(void)
 {

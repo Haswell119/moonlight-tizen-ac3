@@ -602,7 +602,7 @@ void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
         __atomic_load_n(&s_startup_seek_started, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&s_startup_clock_sample_valid, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_idr_ready, 1, __ATOMIC_RELEASE);
-        MLT_DIAG_DIAG("startup sync: accepted target-generation IDR generation=%llu pts_ms=%lld",
+        MLT_DIAG("startup sync: accepted target-generation IDR generation=%llu pts_ms=%lld",
             (unsigned long long)generation, (long long)pts_ms);
     }
 }

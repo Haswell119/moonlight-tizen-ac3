@@ -180,10 +180,11 @@ int ml_engine_pair(int server_major, const char *app_version, const char *gfe_ve
   MLT("ml_engine_pair major=%d appVersion=%s family=%d httpsPort=%d addr=%s port=%d pin=%s",
       server_major, app_version ? app_version : "(null)", server_family, https_port,
       address ? address : "(null)", http_port, pin ? "(set)" : "(null)");
-  if (!app_version || !address || !pin || !server_cert_pem ||
+  if (server_cert_pem == NULL) return GS_INVALID;
+  *server_cert_pem = NULL;
+  if (!app_version || !address || !pin ||
       http_port <= 0 || http_port > 65535 || https_port < 0 || https_port > 65535)
     return GS_INVALID;
-  *server_cert_pem = NULL;
   GS_PAIRING_SERVER_INFO server_info;
   server_info.server_major_version = server_major;
   server_info.app_version = app_version;

@@ -35,8 +35,7 @@ MessageResult MoonlightInstance::MakeCert() {
     return MessageResult::Reject(emscripten::val(std::string("Error serializing client certificate")));
   }
 
-  BIO_get_mem_ptr(bio, &mem);
-  if (mem == NULL) {
+  if (BIO_get_mem_ptr(bio, &mem) <= 0 || mem == NULL) {
     BIO_free(bio);
     mkcert_free(certKeyPair);
     return MessageResult::Reject(emscripten::val(std::string("Error serializing client certificate")));
@@ -53,8 +52,7 @@ MessageResult MoonlightInstance::MakeCert() {
   }
 
   mem = NULL;
-  BIO_get_mem_ptr(biokey, &mem);
-  if (mem == NULL) {
+  if (BIO_get_mem_ptr(biokey, &mem) <= 0 || mem == NULL) {
     BIO_free(biokey);
     mkcert_free(certKeyPair);
     return MessageResult::Reject(emscripten::val(std::string("Error serializing client private key")));
@@ -71,7 +69,7 @@ MessageResult MoonlightInstance::MakeCert() {
 }
 
 LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) {
-  if (certStr == NULL || keyStr == NULL || certStr[0] == '\\0' || keyStr[0] == '\\0')
+  if (certStr == NULL || keyStr == NULL || certStr[0] == '\0' || keyStr[0] == '\0')
     return LoadResult::CertErr;
 
   BIO* certBio = BIO_new_mem_buf((void*)certStr, -1);
@@ -117,7 +115,7 @@ LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) 
     certHex[i * 2] = hexDigits[value >> 4];
     certHex[i * 2 + 1] = hexDigits[value & 0x0f];
   }
-  certHex[certLen * 2] = '\\0';
+  certHex[certLen * 2] = '\0';
 
   /* Publish the new credential set only after every validation/allocation succeeds. */
   X509* oldCert = g_Cert;
@@ -134,6 +132,7 @@ LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) 
 }
 
 MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateKey, std::string myUniqueId) {
+  static bool curlInitialized = false;
   if (myUniqueId.empty()) {
     return MessageResult::Reject(emscripten::val(std::string("Invalid client identifier")));
   }
@@ -143,9 +142,12 @@ MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateK
     return MessageResult::Reject(emscripten::val(std::string("Out of memory initializing client credentials")));
   }
 
-  if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-    free(uniqueId);
-    return MessageResult::Reject(emscripten::val(std::string("Error initializing HTTP library")));
+  if (!curlInitialized) {
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+      free(uniqueId);
+      return MessageResult::Reject(emscripten::val(std::string("Error initializing HTTP library")));
+    }
+    curlInitialized = true;
   }
 
   LoadResult res = LoadCert(cert.c_str(), privateKey.c_str());

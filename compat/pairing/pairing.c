@@ -17,8 +17,7 @@
  * along with Moonlight; if not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "http.h"
-#include "mkcert.h"
+#include "pairing_http.h"
 #include "pairing.h"
 #include "errors.h"
 
@@ -554,7 +553,7 @@ int gs_unpair(const char* address, unsigned short httpPort) {
   format_address_for_url(address, host_for_url, sizeof(host_for_url));
 
   snprintf(url, sizeof(url), "http://%s:%u/unpair?uniqueid=%s", host_for_url, sanitizedHttpPort, g_UniqueId);
-  ret = http_request(url, NULL, data);
+  ret = ml_http_request(url, NULL, data);
 
   http_free_data(data);
   return ret;

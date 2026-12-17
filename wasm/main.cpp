@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <pairing.h>
+#include <http/http_compat.h>
 #include <iostream>
 
 extern char* g_UniqueId;
@@ -774,12 +775,10 @@ MessageResult MoonlightInstance::StopStream() {
   return MessageResult::Resolve();
 }
 
-extern "C" void http_cancel_request();
-
 MessageResult MoonlightInstance::CancelRequest() {
   ClLogMessage("%s: Canceling any ongoing HTTP request...\n", __func__);
   // Begin canceling the HTTP request
-  http_cancel_request();
+  ml_http_cancel_request();
   gs_pair_cancel();
 
   return MessageResult::Resolve();

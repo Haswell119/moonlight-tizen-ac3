@@ -87,12 +87,15 @@ set_target_properties(moonlight-common-c
             "-s USE_CRYPTO=1 -s USE_SSL=1")
 
 add_library(libgamestream STATIC
+    # Upstream HTTP transport. The client/XML layer remains excluded until
+    # the Expat dependency has an acceptable security baseline.
     libgamestream/http.c
-    libgamestream/mkcert.c
-    libgamestream/pairing.c
+    # Project-owned libuuid compatibility, kept outside upstream libgamestream.
+    compat/uuid/uuid.c
 )
 target_include_directories(libgamestream PUBLIC
-    libgamestream)
+    libgamestream
+    compat)
 set_target_properties(libgamestream
     PROPERTIES
         COMPILE_FLAGS
@@ -266,6 +269,8 @@ foreach(component avfilter avcodec swresample avutil)
 endforeach()
 
 add_executable(moonlight-wasm
+    compat/http/http_compat.c
+    compat/pairing/pairing.c
     wasm/libchelper.c
     wasm/auddec.cpp
     wasm/dolby_decoder.cpp
@@ -290,6 +295,8 @@ target_include_directories(moonlight-wasm PUBLIC
     moonlight-common-c/nanors/deps
     moonlight-common-c/nanors/deps/obl
     libgamestream
+    compat
+    compat/pairing
     h264bitstream
     opus/include
     opus/src

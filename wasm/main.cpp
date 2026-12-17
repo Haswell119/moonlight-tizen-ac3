@@ -180,7 +180,13 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
     std::to_string(LiGetNegotiatedAudioQuality());
 }
 
-void MoonlightInstance::OnConnectionStopped(uint32_t error) {
+void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation) {
+  if (m_ConnectionGeneration.load(std::memory_order_acquire) != generation) {
+    return;
+  }
+
+  CancelPendingSetup();
+
   // Publish teardown ownership before EMSS callbacks can be classified as unsolicited.
   {
     std::lock_guard<std::mutex> stateLock(m_Mutex);
@@ -223,7 +229,7 @@ void MoonlightInstance::StopConnection() {
 
   // We'll need to call the listener ourselves since our connection terminated
   // callback won't be invoked for a manually requested termination.
-  OnConnectionStopped(0);
+  OnConnectionStopped(0, m_ConnectionGeneration.load(std::memory_order_acquire));
 }
 
 void* MoonlightInstance::StopThreadFunc(void* context) {
@@ -493,6 +499,9 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
    std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
    bool hostUsageStatsEnabled) {
   
+  // Invalidate callbacks from the previous stream before waiting for its
+  // teardown worker or preparing the next connection attempt.
+  m_ConnectionGeneration.store(0, std::memory_order_release);
   m_StatsLayoutSessionId = statsSessionId;
   m_HostUsageStatsEnabled = hostUsageStatsEnabled;
   m_HardwareMetricsUrl = m_HostUsageStatsEnabled && hardwareMetricsSupported ? hardwareMetricsUrl : std::string();

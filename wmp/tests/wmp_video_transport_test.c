@@ -284,11 +284,17 @@ static int run_watchdog_close_submit_race(void)
     thread_started = 0;
     CHECK(args.result == 1);
     get_state(&state);
-    CHECK(state.submit_inflight == 0 && state.queue_depth == 0);
-    CHECK(state.buffers_inflight == 0);
+    /* The watchdog starts a player rebuild: the interrupted AU remains owned
+     * by the paused transport until the session performs its final stop. */
+    CHECK(state.submit_inflight == 0 && state.queue_depth == 1);
+    CHECK(state.buffers_inflight == 1);
     CHECK(video_mock_calls() == 1);
     CHECK(video_mock_errors() == 1);
     video_transport_stop();
+    get_state(&state);
+    CHECK(state.submit_inflight == 0 && state.queue_depth == 0);
+    CHECK(state.buffers_inflight == 0);
+    CHECK(state.free_buffers == VIDEO_TRANSPORT_CAPACITY);
     esplus_close();
     return 0;
 fail:

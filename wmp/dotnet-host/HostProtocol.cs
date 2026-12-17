@@ -216,7 +216,6 @@ namespace MoonlightWmpHost
             internal int PerformanceStats;
             internal int GameMode;
             internal int LowLatencyMode;
-            internal int FramePacing;
             internal int DisableWarnings;
             internal int DebugMode;
             internal int DeferExitUntilReleased;
@@ -569,14 +568,6 @@ namespace MoonlightWmpHost
                      value.VideoCodec != "AV1") invalidField = "videoCodec";
             else if (value.AudioConfig != "Stereo" && value.AudioConfig != "51Surround" &&
                      value.AudioConfig != "71Surround") invalidField = "audioConfig";
-
-            if (invalidField == null)
-            {
-                string framePacing = Arg(bundle, "framePacing");
-                if (!String.IsNullOrEmpty(framePacing) &&
-                    !TryBool(framePacing, out value.FramePacing))
-                    invalidField = "framePacing";
-            }
 
             if (invalidField == null)
             {
@@ -2499,7 +2490,6 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
                 nativeConfig.LowLatencyMode = request.LowLatencyMode;
-                nativeConfig.FramePacingEnabled = request.FramePacing;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));

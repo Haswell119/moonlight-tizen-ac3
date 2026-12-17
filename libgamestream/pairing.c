@@ -75,6 +75,7 @@ static int xml_search(const char* data, size_t len, const char* node, char** res
     const char* data_end;
     size_t node_len;
     bool found = false;
+    bool root_closed = false;
     char wanted_start[64];
     char wanted_end[64];
 
@@ -134,6 +135,7 @@ static int xml_search(const char* data, size_t len, const char* node, char** res
             p++;
         if ((size_t)(data_end - p) >= 7 && memcmp(p, "</root>", 7) == 0) {
             p += 7;
+            root_closed = true;
             break;
         }
         if (p >= data_end || *p != '<' || (p + 1 < data_end && p[1] == '/'))
@@ -186,7 +188,7 @@ static int xml_search(const char* data, size_t len, const char* node, char** res
 
     while (p < data_end && is_xml_space(*p))
         p++;
-    if (p != data_end) {
+    if (!root_closed || p != data_end) {
         free(*result);
         *result = NULL;
         return GS_INVALID;

@@ -259,12 +259,9 @@ assert.ok(
   transportRetrySleep > transportRetryGuard &&
   transportTransitionOutcome > transportRetrySleep &&
   !transportConsumer.includes('esplus_video_pts_correction_snapshot(') &&
-  transportConsumer.includes('video_transport_wait_for_presentation_locked(&entry)') &&
-  transportConsumer.indexOf('video_transport_wait_for_presentation_locked(&entry)') <
-    transportConsumer.indexOf('s_video_transport_submit_inflight = 1;') &&
-  !videoEsplus.includes('wmp_frame_pacer_plan') &&
-  videoEsplus.includes('(void)entry;\\n    return 1;'),
-  'live video must pace the unchanged source PTS before reserving native submit, independently of NUDGE');
+  !videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
+  !videoEsplus.includes('wmp_frame_pacer_plan'),
+  'native video submit must not include a frame-pacing stage');
 const transportCleanupStart = transportConsumer.indexOf(
   'video_transport_release_slot();',
   transportTransitionOutcome
@@ -307,9 +304,9 @@ assert.ok(esplusPlayer.includes('esplus_startup_sync_tick') &&
   audioOpus.includes('if (esplus_low_latency_mode_active())') &&
   videoEsplus.includes('if (esplus_low_latency_mode_active())') &&
   videoEsplus.includes('esplus_startup_idr_accepted(entry.generation') &&
-  videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
+  !videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
   !videoEsplus.includes('esplus_frame_pace'),
-  'ordinary-preroll sync corrections remain isolated from the independent video transport pacer');
+  'ordinary-preroll sync corrections remain isolated from video packet submission');
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
@@ -390,11 +387,11 @@ assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
   'WMP capture-timing capability must be reported independently of overlay collection');
 
 assert.ok(videoEsplus.includes('esplus_submit_video(&entry.packet, &submit_diagnostic)') &&
-  videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
+  !videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
   !videoEsplus.includes('wmp_frame_pacer_plan') &&
   !videoEsplus.includes('pacing_correction_us') &&
   videoEsplus.includes('frame_queue_delay_window_total_us'),
-  'WMP video packets must use independent PTS pacing without PTS correction while retaining queue-residence telemetry');
+  'WMP video packets must be submitted without frame pacing or PTS correction while retaining queue-residence telemetry');
 
 assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
   engineApiHeader.includes('uint32_t frame_queue_delay_sample_count;') &&

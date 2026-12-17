@@ -3778,12 +3778,19 @@ function updateGamepadTestStick(stickIndex, x, y) {
   if (!arrow) return;
   x = Number.isFinite(x) ? x : 0;
   y = Number.isFinite(y) ? y : 0;
+  var deadzoneSettings = window.GamepadDeadzone ? window.GamepadDeadzone.getSettings() : { left: 0, right: 0 };
+  var deadzone = stickIndex === 0 ? deadzoneSettings.left : deadzoneSettings.right;
+  if (window.GamepadDeadzone) {
+    var filteredVector = window.GamepadDeadzone.applyVector(x, y, deadzone);
+    x = filteredVector.x;
+    y = filteredVector.y;
+  }
   var magnitude = Math.sqrt(x * x + y * y);
-  if (magnitude < 0.16) {
+  if (magnitude <= 0.0001) {
     arrow.setAttribute('opacity', '0');
     return;
   }
-  var length = Math.min(1, magnitude) * 23;
+  var length = Math.min(1, magnitude) * 28;
   var controllerType = gamepadTestDialogState && gamepadTestDialogState.controllerType;
   var isPlayStation = controllerType === 'ps';
   var isNintendoSwitch = controllerType === 'switch';
@@ -3794,8 +3801,8 @@ function updateGamepadTestStick(stickIndex, x, y) {
   var endX = x / magnitude * length;
   var endY = y / magnitude * length;
   arrow.setAttribute('d', 'M ' + centerX + ' ' + centerY + ' L ' + (centerX + endX) + ' ' + (centerY + endY) +
-    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 6 - endY / length * 4) + ' ' + (-endY / length * 6 + endX / length * 4) +
-    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 6 + endY / length * 4) + ' ' + (-endY / length * 6 - endX / length * 4));
+    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 8 - endY / length * 5) + ' ' + (-endY / length * 8 + endX / length * 5) +
+    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 8 + endY / length * 5) + ' ' + (-endY / length * 8 - endX / length * 5));
   arrow.setAttribute('opacity', '1');
 }
 

@@ -174,7 +174,7 @@ static void esplus_format_low_latency_flags(int mode, char *buffer, size_t buffe
 
     if (buffer_size == 0)
         return;
-    buffer[0] = '\\0';
+    buffer[0] = '\0';
     APPEND_LOW_LATENCY_FLAG(ESPLUS_LOW_LATENCY_AUDIO, "ESPLUS_LOW_LATENCY_AUDIO");
     APPEND_LOW_LATENCY_FLAG(ESPLUS_LOW_LATENCY_VIDEO, "ESPLUS_LOW_LATENCY_VIDEO");
     APPEND_LOW_LATENCY_FLAG(ESPLUS_LOW_LATENCY_DISABLE_SYNC, "ESPLUS_LOW_LATENCY_DISABLE_SYNC");

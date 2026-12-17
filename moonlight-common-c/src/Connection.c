@@ -1,8 +1,6 @@
 #include "Limelight-internal.h"
 
 static int stage = STAGE_NONE;
-static ConnListenerConnectionTerminated originalTerminationCallback;
-static PLT_THREAD terminationCallbackThread;
 
 #define TERMINATION_MEDIA_ERROR_GRACE_PERIOD_MS 2000
 
@@ -14,14 +12,31 @@ typedef enum {
     TERMINATION_STATE_DISPATCHED
 } TERMINATION_STATE;
 
-// The lock protects the state, selected error code, and worker-started flag.
-// It is held only for short state transitions; external callbacks run unlocked.
+typedef enum {
+    CONNECTION_LIFECYCLE_STARTING,
+    CONNECTION_LIFECYCLE_ESTABLISHED,
+    CONNECTION_LIFECYCLE_FAILED
+} CONNECTION_LIFECYCLE_STATE;
+
+typedef struct {
+    uint64_t generation;
+    ConnListenerConnectionTerminated legacyCallback;
+    ConnListenerConnectionTerminatedEx extendedCallback;
+    ConnListenerConnectionGenerationStarted generationStartedCallback;
+    TERMINATION_STATE state;
+    CONNECTION_LIFECYCLE_STATE lifecycleState;
+    int errorCode;
+    bool workerStarted;
+    unsigned int refCount;
+    uint64_t deadlineMs;
+} TERMINATION_CONTEXT;
+
+// The mutex protects publication, generation allocation, references, lifecycle
+// transitions, and callback commitment. External callbacks always run unlocked.
 static PLT_MUTEX terminationMutex;
 static atomic_bool terminationMutexInitialized;
-static TERMINATION_STATE terminationState = TERMINATION_STATE_ACTIVE;
-static int terminationErrorCode;
-static bool terminationWorkerStarted;
-static uint64_t terminationDeadlineMs;
+static uint64_t nextConnectionGeneration;
+static TERMINATION_CONTEXT* activeTerminationContext;
 
 static void lockTerminationState(void) {
     PltLockMutex(&terminationMutex);
@@ -29,6 +44,29 @@ static void lockTerminationState(void) {
 
 static void unlockTerminationState(void) {
     PltUnlockMutex(&terminationMutex);
+}
+
+static void releaseTerminationContextLocked(TERMINATION_CONTEXT* context) {
+    LC_ASSERT(context->refCount > 0);
+    if (--context->refCount == 0) {
+        free(context);
+    }
+}
+
+static void retireActiveTerminationContext(void) {
+    TERMINATION_CONTEXT* context;
+
+    if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
+        return;
+    }
+
+    lockTerminationState();
+    context = activeTerminationContext;
+    activeTerminationContext = NULL;
+    if (context != NULL) {
+        releaseTerminationContextLocked(context);
+    }
+    unlockTerminationState();
 }
 
 // Common globals
@@ -201,8 +239,9 @@ void LiInterruptConnection(void) {
     // operation acquires the mutex first determines whether cancellation wins.
     lockTerminationState();
     ConnectionInterrupted = true;
-    if (terminationState != TERMINATION_STATE_DISPATCHED) {
-        terminationState = TERMINATION_STATE_CANCELLED;
+    if (activeTerminationContext != NULL &&
+            activeTerminationContext->state != TERMINATION_STATE_DISPATCHED) {
+        activeTerminationContext->state = TERMINATION_STATE_CANCELLED;
     }
     unlockTerminationState();
 }
@@ -283,63 +322,85 @@ void LiStopConnection(void) {
         free(RemoteAddrString);
         RemoteAddrString = NULL;
     }
+
+    // Detached workers retain their own reference after the published
+    // context is retired here.
+    retireActiveTerminationContext();
 }
 
 static void terminationCallbackThreadFunc(void* context)
 {
+    TERMINATION_CONTEXT* terminationContext = (TERMINATION_CONTEXT*)context;
+
     for (;;) {
+        int waitMs = 1;
         int errorCode = 0;
-        int waitMs = 0;
+        uint64_t generation = 0;
+        ConnListenerConnectionTerminated legacyCallback = NULL;
+        ConnListenerConnectionTerminatedEx extendedCallback = NULL;
         bool dispatchCallback = false;
+        bool exitWorker = false;
 
         lockTerminationState();
 
-        // Cancellation wins until the callback is committed below.
-        if (ConnectionInterrupted && terminationState != TERMINATION_STATE_DISPATCHED) {
-            terminationState = TERMINATION_STATE_CANCELLED;
+        if (terminationContext->state == TERMINATION_STATE_CANCELLED ||
+                terminationContext->lifecycleState == CONNECTION_LIFECYCLE_FAILED ||
+                terminationContext->state == TERMINATION_STATE_DISPATCHED) {
+            exitWorker = true;
         }
-
-        if (terminationState == TERMINATION_STATE_MEDIA_ERROR_PENDING) {
-            uint64_t nowMs = PltGetMillis();
-            if (nowMs >= terminationDeadlineMs) {
-                terminationState = TERMINATION_STATE_FINAL_PENDING;
+        else if (terminationContext->lifecycleState == CONNECTION_LIFECYCLE_ESTABLISHED) {
+            if (terminationContext->state == TERMINATION_STATE_MEDIA_ERROR_PENDING) {
+                uint64_t nowMs = PltGetMillis();
+                if (nowMs >= terminationContext->deadlineMs) {
+                    terminationContext->state = TERMINATION_STATE_FINAL_PENDING;
+                }
+                else {
+                    uint64_t remainingMs = terminationContext->deadlineMs - nowMs;
+                    waitMs = remainingMs > 10 ? 10 : (int)remainingMs;
+                }
             }
-            else {
-                uint64_t remainingMs = terminationDeadlineMs - nowMs;
-                // Poll briefly so an authoritative control result can supersede
-                // the pending media error without waiting the full two seconds.
-                waitMs = remainingMs > 10 ? 10 : (int)remainingMs;
-            }
-        }
 
-        if (terminationState == TERMINATION_STATE_FINAL_PENDING) {
-            errorCode = terminationErrorCode;
-            // Linearization point: after this transition, LiStopConnection()
-            // cannot revoke the callback.
-            terminationState = TERMINATION_STATE_DISPATCHED;
-            dispatchCallback = true;
-        }
-        else if (terminationState == TERMINATION_STATE_CANCELLED ||
-                 terminationState == TERMINATION_STATE_DISPATCHED) {
-            unlockTerminationState();
-            return;
+            if (terminationContext->state == TERMINATION_STATE_FINAL_PENDING) {
+                errorCode = terminationContext->errorCode;
+                generation = terminationContext->generation;
+                legacyCallback = terminationContext->legacyCallback;
+                extendedCallback = terminationContext->extendedCallback;
+                // Linearization point: cancellation can no longer revoke this callback.
+                terminationContext->state = TERMINATION_STATE_DISPATCHED;
+                dispatchCallback = true;
+            }
         }
 
         unlockTerminationState();
 
-        if (dispatchCallback) {
-            originalTerminationCallback(errorCode);
-            return;
+        if (exitWorker) {
+            break;
         }
 
-        PltSleepMs(waitMs > 0 ? waitMs : 1);
+        if (dispatchCallback) {
+            if (extendedCallback != NULL) {
+                extendedCallback(errorCode, generation);
+            }
+            else if (legacyCallback != NULL) {
+                legacyCallback(errorCode);
+            }
+            break;
+        }
+
+        PltSleepMs(waitMs);
     }
+
+    lockTerminationState();
+    releaseTerminationContextLocked(terminationContext);
+    unlockTerminationState();
 }
 
 // Keep the external callback off internal receive/decode threads. The callback
 // may call LiStopConnection(), so it must never run while the state lock is held.
 static void reportConnectionTermination(int errorCode, bool mediaError)
 {
+    TERMINATION_CONTEXT* terminationContext;
+    PLT_THREAD workerThread;
     int err;
     bool startWorker = false;
 
@@ -348,34 +409,35 @@ static void reportConnectionTermination(int errorCode, bool mediaError)
     }
 
     lockTerminationState();
+    terminationContext = activeTerminationContext;
 
-    if (ConnectionInterrupted || terminationState == TERMINATION_STATE_CANCELLED ||
-            terminationState == TERMINATION_STATE_DISPATCHED) {
+    if (ConnectionInterrupted || terminationContext == NULL ||
+            terminationContext->state == TERMINATION_STATE_CANCELLED ||
+            terminationContext->state == TERMINATION_STATE_DISPATCHED ||
+            terminationContext->lifecycleState == CONNECTION_LIFECYCLE_FAILED) {
         unlockTerminationState();
         return;
     }
 
-    if (terminationState == TERMINATION_STATE_ACTIVE) {
-        terminationErrorCode = errorCode;
+    if (terminationContext->state == TERMINATION_STATE_ACTIVE) {
+        terminationContext->errorCode = errorCode;
         if (mediaError) {
-            terminationState = TERMINATION_STATE_MEDIA_ERROR_PENDING;
-            terminationDeadlineMs = PltGetMillis() + TERMINATION_MEDIA_ERROR_GRACE_PERIOD_MS;
+            terminationContext->state = TERMINATION_STATE_MEDIA_ERROR_PENDING;
+            terminationContext->deadlineMs = PltGetMillis() + TERMINATION_MEDIA_ERROR_GRACE_PERIOD_MS;
         }
         else {
-            // Control-stream termination, including IDX_TERMINATION, is
-            // authoritative and does not incur the media-error grace period.
-            terminationState = TERMINATION_STATE_FINAL_PENDING;
+            terminationContext->state = TERMINATION_STATE_FINAL_PENDING;
         }
 
-        if (!terminationWorkerStarted) {
-            terminationWorkerStarted = true;
+        if (!terminationContext->workerStarted) {
+            terminationContext->workerStarted = true;
+            terminationContext->refCount++;
             startWorker = true;
         }
     }
-    else if (terminationState == TERMINATION_STATE_MEDIA_ERROR_PENDING && !mediaError) {
-        // A control-stream result supersedes a pending media error.
-        terminationErrorCode = errorCode;
-        terminationState = TERMINATION_STATE_FINAL_PENDING;
+    else if (terminationContext->state == TERMINATION_STATE_MEDIA_ERROR_PENDING && !mediaError) {
+        terminationContext->errorCode = errorCode;
+        terminationContext->state = TERMINATION_STATE_FINAL_PENDING;
     }
 
     unlockTerminationState();
@@ -384,15 +446,17 @@ static void reportConnectionTermination(int errorCode, bool mediaError)
         return;
     }
 
-    err = PltCreateThread("AsyncTerm", terminationCallbackThreadFunc, NULL, &terminationCallbackThread);
+    err = PltCreateThread("AsyncTerm", terminationCallbackThreadFunc, terminationContext, &workerThread);
     if (err != 0) {
         Limelog("Failed to create termination thread: %d\n", err);
-        LC_ASSERT(err == 0);
+        lockTerminationState();
+        terminationContext->workerStarted = false;
+        releaseTerminationContextLocked(terminationContext);
+        unlockTerminationState();
         return;
     }
 
-    // Detach the thread since we never wait on it.
-    PltDetachThread(&terminationCallbackThread);
+    PltDetachThread(&workerThread);
 }
 
 static void ClInternalConnectionTerminated(int errorCode)
@@ -438,13 +502,11 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
     void* audioContext, int arFlags, int audioOutputEnabled) {
     int err;
+    uint64_t generation;
+    TERMINATION_CONTEXT* terminationContext = NULL;
 
-    // Reset the previous connection's interruption state before exposing this
-    // new start attempt to LiInterruptConnection().
-    ConnectionInterrupted = false;
-
-    // Keep the coordination mutex for the process lifetime. The detached
-    // termination worker may still be unwinding after LiStopConnection().
+    // Keep the coordination mutex for the process lifetime. Detached workers
+    // may outlive LiStopConnection(), but retain their own context reference.
     if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
         err = PltCreateMutex(&terminationMutex);
         if (err != 0) {
@@ -452,6 +514,16 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
         }
         atomic_store_explicit(&terminationMutexInitialized, true, memory_order_release);
     }
+
+    // Reserve an ID for every attempt. Failed attempts consume IDs but never
+    // publish a context as the active connection.
+    lockTerminationState();
+    generation = ++nextConnectionGeneration;
+    if (generation == 0) {
+        generation = ++nextConnectionGeneration;
+    }
+    ConnectionInterrupted = false;
+    unlockTerminationState();
 
     AudioTransportEnabled = true;
     AudioOutputEnabled = audioOutputEnabled != 0;
@@ -499,13 +571,11 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     setRecorderCallbacks(&VideoCallbacks, &AudioCallbacks);
 #endif
 
-    // Hook the termination callback so we can avoid issuing a termination callback
-    // after LiStopConnection() is called.
-    //
     // Initialize ListenerCallbacks before anything that could call Limelog().
-    originalTerminationCallback = clCallbacks->connectionTerminated;
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;
+    ListenerCallbacks.connectionTerminatedEx = NULL;
+    ListenerCallbacks.connectionGenerationStarted = NULL;
 
     memset(&LocalAddr, 0, sizeof(LocalAddr));
     NegotiatedVideoFormat = 0;
@@ -528,16 +598,6 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
         Limelog("RTSP port: %u\n", RtspPortNumber);
     }
 
-    lockTerminationState();
-    terminationState = TERMINATION_STATE_ACTIVE;
-    terminationErrorCode = 0;
-    terminationWorkerStarted = false;
-    terminationDeadlineMs = 0;
-    if (ConnectionInterrupted) {
-        terminationState = TERMINATION_STATE_CANCELLED;
-    }
-    unlockTerminationState();
-    
     // Validate the audio configuration
     if (MAGIC_BYTE_FROM_AUDIO_CONFIG(StreamConfig.audioConfiguration) != 0xCA ||
             CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration) > AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT) {
@@ -585,6 +645,40 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
         VideoCallbacks.capabilities &= ~CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC;
     }
     
+    terminationContext = (TERMINATION_CONTEXT*)calloc(1, sizeof(*terminationContext));
+    if (terminationContext == NULL) {
+        err = -1;
+        goto Cleanup;
+    }
+    terminationContext->generation = generation;
+    terminationContext->legacyCallback = clCallbacks->connectionTerminated;
+    terminationContext->extendedCallback = clCallbacks->connectionTerminatedEx;
+    terminationContext->generationStartedCallback = clCallbacks->connectionGenerationStarted;
+    terminationContext->state = TERMINATION_STATE_ACTIVE;
+    terminationContext->lifecycleState = CONNECTION_LIFECYCLE_STARTING;
+    terminationContext->refCount = 1; // Published-context ownership.
+
+    lockTerminationState();
+    if (activeTerminationContext != NULL) {
+        unlockTerminationState();
+        free(terminationContext);
+        terminationContext = NULL;
+        err = -1;
+        goto Cleanup;
+    }
+    activeTerminationContext = terminationContext;
+    if (ConnectionInterrupted) {
+        terminationContext->state = TERMINATION_STATE_CANCELLED;
+    }
+    unlockTerminationState();
+
+    // Publish the identity before platform initialization can trigger an
+    // asynchronous termination. The callback must not perform teardown itself.
+    if (terminationContext->generationStartedCallback != NULL &&
+            terminationContext->state != TERMINATION_STATE_CANCELLED) {
+        terminationContext->generationStartedCallback(generation);
+    }
+
     Limelog("Initializing platform...");
     ListenerCallbacks.stageStarting(STAGE_PLATFORM_INIT);
     err = initializePlatform();
@@ -795,9 +889,25 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
 
     ListenerCallbacks.connectionStarted();
 
+    // A termination reported during STARTING may be dispatched only after the
+    // public start callback has completed successfully.
+    lockTerminationState();
+    if (activeTerminationContext == terminationContext &&
+            terminationContext->state != TERMINATION_STATE_CANCELLED) {
+        terminationContext->lifecycleState = CONNECTION_LIFECYCLE_ESTABLISHED;
+    }
+    unlockTerminationState();
+
 Cleanup:
     if (err != 0) {
-        // Undo any work we've done here before failing
+        // Initialization failures are not connection terminations.
+        lockTerminationState();
+        if (terminationContext != NULL && activeTerminationContext == terminationContext) {
+            terminationContext->lifecycleState = CONNECTION_LIFECYCLE_FAILED;
+            terminationContext->state = TERMINATION_STATE_CANCELLED;
+        }
+        unlockTerminationState();
+
         LiStopConnection();
     }
     return err;

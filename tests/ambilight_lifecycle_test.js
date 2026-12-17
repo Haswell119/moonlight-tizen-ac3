@@ -48,13 +48,14 @@ assert(messagesSource.includes('window._ambilightStreamStartRequested = false;')
 // Capture preload, packaging and HDR regression coverage.
 assert(preloadSource.includes('libvideo-capture-impl-sec.so.0.1.0') &&
   preloadSource.includes('RTLD_GLOBAL') &&
-  preloadSource.includes('f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0'),
+  preloadSource.includes('Path.Combine(StubDir, TzLib)'),
   'capture preload must probe SEC library paths and verify the bundled upstream stub');
-assert(projectSource.includes('TizenTpkFiles Include="res/libtzcapturec.so.b64"') &&
+assert(projectSource.includes('TizenTpkFiles Include="res/libtzcapturec.so"') &&
   packageSource.includes('VideoPlanePreload.cs') &&
   packageSource.includes('VideoPlaneHdr.cs') &&
   packageSource.includes('VideoPlaneHdrSelfTest.cs') &&
-  packageSource.includes('res/libtzcapturec.so.b64'),
+  packageSource.includes('base64 --decode ambilight-service/res/libtzcapturec.so.b64') &&
+  packageSource.includes('sha256sum -c -'),
   'the hybrid packager must stage every new capture source and the stub payload');
 assert(hdrSource.includes('PqDecodeLinear') &&
   hdrSource.includes('LinearHdrDecode') &&

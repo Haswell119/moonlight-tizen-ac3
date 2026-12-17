@@ -227,21 +227,13 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void esplus_configure_low_latency_mode_for_next_player(int mode)
+void esplus_configure_low_latency_mode_for_next_player(int enabled)
 {
-    if (mode != 0 &&
-        mode != ESPLUS_LOW_LATENCY_BASIC_MASK &&
-        mode != ESPLUS_LOW_LATENCY_GAME_MASK) {
-        char mode_flags[192];
-        esplus_format_low_latency_flags(mode, mode_flags, sizeof(mode_flags));
-        MLT_DIAG("ESPlus low-latency configuration rejected flags=[%s]", mode_flags);
-        mode = 0;
-    }
     pthread_mutex_lock(&s_lock);
-    s_low_latency_enabled = mode != 0;
+    s_low_latency_enabled = enabled != 0;
     pthread_mutex_unlock(&s_lock);
     MLT_DIAG("ESPlus low-latency session configuration enabled=%d",
-             mode != 0);
+             enabled != 0);
 }
 
 /*

@@ -70,6 +70,7 @@ static void retireActiveTerminationContext(void) {
 }
 
 // Common globals
+LiLogMessage LogMessageCb;
 char* RemoteAddrString;
 struct sockaddr_storage RemoteAddr;
 struct sockaddr_storage LocalAddr;

@@ -318,6 +318,9 @@ static int run_transport_pacing_lifecycle(void)
     CHECK(wmp_frame_pacer_test_clock_enable(1000000000ull) == 0);
     CHECK(video_transport_start() == 0);
     transport_started = 1;
+    /* This lifecycle test exercises pacing in the low-latency path, where
+     * startup preroll synchronization is intentionally bypassed. */
+    esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
     VidEsplus_SetFramePacingEnabled(1);
     CHECK(pace_anchor(pts0) == 0);
 
@@ -407,12 +410,29 @@ static int run_transport_pacing_sync_gate(void)
     /* Both terminal startup outcomes enable the independent frame pacer. */
     esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNCED, 0);
     CHECK(esplus_frame_pacing_ready() == 1);
+    pthread_mutex_lock(&s_video_transport_mutex);
+    result = video_transport_wait_for_presentation_locked(&entry);
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    CHECK(result == 1 && s_video_frame_pacer_state.origin_set == 1);
+
+    /* DEGRADED is also terminal for the initial gate: later correction runs
+     * independently while the same pacer remains available. */
+    VidEsplus_SetFramePacingEnabled(1);
     esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 0);
     CHECK(esplus_frame_pacing_ready() == 1);
+    pthread_mutex_lock(&s_video_transport_mutex);
+    result = video_transport_wait_for_presentation_locked(&entry);
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    CHECK(result == 1 && s_video_frame_pacer_state.origin_set == 1);
 
     /* Effective DisablePreroll bypasses startup sync, but not the user toggle. */
+    VidEsplus_SetFramePacingEnabled(1);
     esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
     CHECK(esplus_frame_pacing_ready() == 1);
+    pthread_mutex_lock(&s_video_transport_mutex);
+    result = video_transport_wait_for_presentation_locked(&entry);
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    CHECK(result == 1 && s_video_frame_pacer_state.origin_set == 1);
     VidEsplus_SetFramePacingEnabled(0);
     esplus_frame_pacing_test_set_state(0, 0, 0);
     video_transport_stop();
@@ -432,6 +452,9 @@ static int run_transport_pacing_clock_fallback(void)
     memset(&entry, 0, sizeof(entry));
     CHECK(video_transport_start() == 0);
     transport_started = 1;
+    /* Clock-failure coverage must reach the pacer, not the normal-mode
+     * startup gate. */
+    esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
     VidEsplus_SetFramePacingEnabled(1);
     entry.generation = s_video_transport_generation;
     entry.packet.pts_ns = 10000000000ull;

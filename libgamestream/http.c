@@ -20,42 +20,107 @@
 #include "http.h"
 #include "errors.h"
 
-#include <string.h>
+#include <limits.h>
+#include <stdbool.h>
 #include <stdio.h>
-#include <stdint.h>
+#include <string.h>
 #include <curl/curl.h>
-#include <pthread.h>
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #define HTTP_MAX_RESPONSE_SIZE (16 * 1024 * 1024)
 
-#include <openssl/ssl.h>
-#include <openssl/x509v3.h>
-#include <openssl/pem.h>
+static CURL *curl;
 
-extern X509 *g_Cert;
-extern EVP_PKEY *g_PrivateKey;
+static bool debug;
+
+static int compute_pinned_pubkey(const char* certPem, char* out, size_t outSize)
+{
+  BIO* bio = NULL;
+  X509* x509 = NULL;
+  unsigned char* spki = NULL;
+  unsigned char* p = NULL;
+  int spkiLen = 0;
+  unsigned char digest[32];
+  unsigned int digestLen = 0;
+  int ret = GS_FAILED;
+
+  if (certPem == NULL || out == NULL || outSize < 53) {
+    gs_error = "Invalid pinned certificate buffer";
+    return GS_FAILED;
+  }
+
+  bio = BIO_new_mem_buf(certPem, -1);
+  if (bio == NULL) {
+    gs_error = "Out of memory";
+    return GS_OUT_OF_MEMORY;
+  }
+
+  x509 = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+  if (x509 == NULL || X509_get_X509_PUBKEY(x509) == NULL) {
+    gs_error = "Failed to parse server certificate";
+    goto cleanup;
+  }
+
+  spkiLen = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(x509), NULL);
+  if (spkiLen <= 0) {
+    gs_error = "Failed to encode server public key";
+    goto cleanup;
+  }
+
+  spki = malloc((size_t)spkiLen);
+  if (spki == NULL) {
+    gs_error = "Out of memory";
+    ret = GS_OUT_OF_MEMORY;
+    goto cleanup;
+  }
+
+  p = spki;
+  if (i2d_X509_PUBKEY(X509_get_X509_PUBKEY(x509), &p) != spkiLen) {
+    gs_error = "Failed to encode server public key";
+    goto cleanup;
+  }
+
+  if (EVP_Digest(spki, (size_t)spkiLen, digest, &digestLen, EVP_sha256(), NULL) != 1 || digestLen != 32) {
+    gs_error = "Failed to hash server public key";
+    goto cleanup;
+  }
+
+  memcpy(out, "sha256//", 8);
+  if (EVP_EncodeBlock((unsigned char*)(out + 8), digest, (int)digestLen) != 44) {
+    gs_error = "Failed to encode server public key hash";
+    goto cleanup;
+  }
+
+  ret = GS_OK;
+
+cleanup:
+  free(spki);
+  X509_free(x509);
+  BIO_free(bio);
+  return ret;
+}
 
 static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp)
 {
-  PHTTP_DATA mem = (PHTTP_DATA)userp;
-  size_t realsize;
-  void *new_memory;
-
   if (size != 0 && nmemb > SIZE_MAX / size)
     return 0;
 
-  realsize = size * nmemb;
-  if (realsize > HTTP_MAX_RESPONSE_SIZE ||
-      mem->size > HTTP_MAX_RESPONSE_SIZE - realsize)
-    return 0;
-  if (mem->size == SIZE_MAX || realsize > SIZE_MAX - mem->size - 1)
+  size_t realsize = size * nmemb;
+  if (realsize == 0)
     return 0;
 
-  new_memory = realloc(mem->memory, mem->size + realsize + 1);
-  if (new_memory == NULL)
+  PHTTP_DATA mem = (PHTTP_DATA)userp;
+  if (realsize > HTTP_MAX_RESPONSE_SIZE || mem->size > HTTP_MAX_RESPONSE_SIZE - realsize)
     return 0;
 
-  mem->memory = new_memory;
+  char *new_mem = realloc(mem->memory, mem->size + realsize + 1);
+  if (new_mem == NULL)
+    return 0;
+
+  mem->memory = new_mem;
   memcpy(&(mem->memory[mem->size]), contents, realsize);
   mem->size += realsize;
   mem->memory[mem->size] = 0;
@@ -63,247 +128,174 @@ static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp
   return realsize;
 }
 
-static CURLcode sslctx_function(CURL * curl, void * sslctx, void * parm)
-{
-    SSL_CTX* ctx = (SSL_CTX*)sslctx;
+int http_init(const char* keyDirectory, int logLevel) {
+  curl = curl_easy_init();
+  debug = logLevel >= 2;
+  if (!curl)
+    return GS_FAILED;
 
-    /* Ordinary HTTPS requests may run before client credentials are loaded.
-     * Pairing validates both objects before its mandatory mutual-TLS phase. */
-    if (g_Cert == NULL && g_PrivateKey == NULL)
-        return CURLE_OK;
-    if (g_Cert == NULL || g_PrivateKey == NULL)
-        return CURLE_SSL_CERTPROBLEM;
-    if (SSL_CTX_use_certificate(ctx, g_Cert) != 1 ||
-        SSL_CTX_use_PrivateKey(ctx, g_PrivateKey) != 1 ||
-        SSL_CTX_check_private_key(ctx) != 1)
-        return CURLE_SSL_CERTPROBLEM;
+  char certificateFilePath[4096];
+  snprintf(certificateFilePath, sizeof(certificateFilePath), "%s/%s", keyDirectory, CERTIFICATE_FILE_NAME);
 
-    return CURLE_OK;
-}
+  char keyFilePath[4096];
+  snprintf(keyFilePath, sizeof(keyFilePath), "%s/%s", keyDirectory, KEY_FILE_NAME);
 
-volatile int g_CancelHttpRequest = 0;
-
-struct _HTTP_REQUEST_CONTEXT {
-  pthread_mutex_t mutex;
-  int cancelled;
-  CURL* curl;
-};
-
-HTTP_REQUEST_CONTEXT* http_request_context_create(void) {
-  HTTP_REQUEST_CONTEXT* context = calloc(1, sizeof(*context));
-  if (context == NULL) return NULL;
-  if (pthread_mutex_init(&context->mutex, NULL) != 0) {
-    free(context);
-    return NULL;
-  }
-  // The context belongs to one serialized request owner (hardware metrics or
-  // pairing). Reusing its easy handle preserves libcurl's connection cache
-  // across that owner's sequential requests.
-  context->curl = curl_easy_init();
-  if (context->curl == NULL) {
-    pthread_mutex_destroy(&context->mutex);
-    free(context);
-    return NULL;
-  }
-  return context;
-}
-
-void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context) {
-  if (context == NULL) return;
-  pthread_mutex_lock(&context->mutex);
-  context->cancelled = 1;
-  pthread_mutex_unlock(&context->mutex);
-}
-
-void http_request_context_reset(HTTP_REQUEST_CONTEXT* context) {
-  if (context == NULL) return;
-  pthread_mutex_lock(&context->mutex);
-  context->cancelled = 0;
-  pthread_mutex_unlock(&context->mutex);
-}
-
-void http_request_context_free(HTTP_REQUEST_CONTEXT* context) {
-  if (context == NULL) return;
-  if (context->curl != NULL) {
-    curl_easy_cleanup(context->curl);
-    context->curl = NULL;
-  }
-  pthread_mutex_destroy(&context->mutex);
-  free(context);
-}
-
-static int http_request_context_is_cancelled(HTTP_REQUEST_CONTEXT* context) {
-  int cancelled;
-  if (context == NULL) return 0;
-  pthread_mutex_lock(&context->mutex);
-  cancelled = context->cancelled;
-  pthread_mutex_unlock(&context->mutex);
-  return cancelled;
-}
-
-void http_cancel_request() {
-  g_CancelHttpRequest = 1;
-}
-
-void http_reset_cancel() {
-  g_CancelHttpRequest = 0;
-}
-
-static int _progress_callback(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow) {
-  HTTP_REQUEST_CONTEXT* context = (HTTP_REQUEST_CONTEXT*)clientp;
-  if (context != NULL) {
-    return http_request_context_is_cancelled(context);
-  }
-  return g_CancelHttpRequest ? 1 : 0;
-}
-
-static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA data,
-                                 HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
-  int ret;
-  CURL *curl;
-  const char* real_url = url;
-  char* rewritten_url = NULL;
-  char* resolve_string = NULL;
-  struct curl_slist *resolve_list = NULL;
-  char curl_error_buffer[CURL_ERROR_SIZE] = {0};
-
-  if (context == NULL) {
-    http_reset_cancel();
-  }
-
-  if (context != NULL) {
-    curl = context->curl;
-    if (curl == NULL) return GS_FAILED;
-    // Reset per-request options without discarding libcurl's connection cache.
-    curl_easy_reset(curl);
-  } else {
-    curl = curl_easy_init();
-    if (curl == NULL) return GS_FAILED;
-  }
-
-  curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_error_buffer);
-  curl_easy_setopt(curl, CURLOPT_CAINFO, "/curl/ca-bundle.crt");
+  curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+  curl_easy_setopt(curl, CURLOPT_SSLCERTTYPE,"PEM");
+  curl_easy_setopt(curl, CURLOPT_SSLCERT, certificateFilePath);
+  curl_easy_setopt(curl, CURLOPT_SSLKEYTYPE, "PEM");
+  curl_easy_setopt(curl, CURLOPT_SSLKEY, keyFilePath);
+  curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_curl);
   curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)HTTP_MAX_RESPONSE_SIZE);
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
-  curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-  curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, _progress_callback);
-  if (context != NULL) {
-    curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, context);
-    if (timeout_ms > 0) {
-      curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout_ms);
-    }
+  curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
+
+  return GS_OK;
+}
+
+int http_request_ex(const char* url,
+                    const uint8_t* postBody,
+                    size_t postBodyLength,
+                    const char* contentType,
+                    uint32_t timeoutMs,
+                    const char* pinnedCertPem,
+                    PHTTP_DATA data) {
+  int ret = GS_OK;
+  struct curl_slist* headers = NULL;
+  char pinnedPubKey[64];
+
+  if (curl == NULL || url == NULL || data == NULL) {
+    gs_error = "Invalid HTTP request";
+    return GS_FAILED;
   }
-  curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
-  if (context == NULL) {
-    // Preserve the legacy isolation behavior for ordinary Moonlight requests.
-    curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
-    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 0L);
+
+  if (pinnedCertPem != NULL) {
+    ret = compute_pinned_pubkey(pinnedCertPem, pinnedPubKey, sizeof(pinnedPubKey));
+    if (ret != GS_OK) {
+      return ret;
+    }
+
+    CURLcode pinRes = curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, pinnedPubKey);
+    if (pinRes != CURLE_OK) {
+      gs_error = curl_easy_strerror(pinRes);
+      return GS_FAILED;
+    }
+
     curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
   }
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
-  curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(curl, CURLOPT_SSL_ENABLE_ALPN, 0L);
+
+  long curlTimeoutMs = LONG_MAX;
+#if LONG_MAX >= UINT32_MAX
+  curlTimeoutMs = (long)timeoutMs;
+#else
+  if (timeoutMs <= (uint32_t)LONG_MAX)
+    curlTimeoutMs = (long)timeoutMs;
+#endif
+
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, data);
+  curl_easy_setopt(curl, CURLOPT_URL, url);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, curlTimeoutMs);
+#ifdef __FreeBSD__
+  curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+#endif
 
-  const char* bracket_start = strchr(url, '[');
-  const char* bracket_end = strchr(url, ']');
+  if (postBody != NULL) {
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, postBody);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)postBodyLength);
 
-  if (bracket_start != NULL && bracket_end != NULL && bracket_end > bracket_start) {
-    int ipv6_len = bracket_end - bracket_start - 1;
-    char ipv6_raw[128] = {0};
-    if (ipv6_len < sizeof(ipv6_raw)) {
-      strncpy(ipv6_raw, bracket_start + 1, ipv6_len);
+    if (contentType != NULL && contentType[0] != '\0') {
+      size_t headerLen = strlen("Content-Type: ") + strlen(contentType) + 1;
+      char* contentTypeHeader = malloc(headerLen);
+      if (contentTypeHeader == NULL) {
+        gs_error = "Out of memory";
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+      }
+
+      snprintf(contentTypeHeader, headerLen, "Content-Type: %s", contentType);
+      struct curl_slist* nextHeaders = curl_slist_append(headers, contentTypeHeader);
+      free(contentTypeHeader);
+      if (nextHeaders == NULL) {
+        gs_error = "Out of memory";
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+      }
+      headers = nextHeaders;
     }
 
-    const char* port_and_path = bracket_end + 1;
-    int scheme_len = bracket_start - url;
-    char scheme[32] = {0};
-    if (scheme_len < sizeof(scheme)) {
-      strncpy(scheme, url, scheme_len);
-    }
-
-    int port = 80;
-    if (port_and_path[0] == ':') {
-      port = atoi(port_and_path + 1);
-    } else if (strncmp(scheme, "https://", 8) == 0) {
-      port = 443;
-    }
-
-    const char* dummy_host = "moonlight-ipv6-host";
-    rewritten_url = malloc(strlen(url) + strlen(dummy_host) + 1);
-    if (rewritten_url == NULL) {
+    struct curl_slist* nextHeaders = curl_slist_append(headers, "Expect:");
+    if (nextHeaders == NULL) {
+      gs_error = "Out of memory";
       ret = GS_OUT_OF_MEMORY;
       goto cleanup;
     }
-    sprintf(rewritten_url, "%s%s%s", scheme, dummy_host, port_and_path);
+    headers = nextHeaders;
 
-    resolve_string = malloc(strlen(dummy_host) + strlen(ipv6_raw) + 32);
-    if (resolve_string == NULL) {
-      ret = GS_OUT_OF_MEMORY;
-      goto cleanup;
-    }
-    sprintf(resolve_string, "%s:%d:%s", dummy_host, port, ipv6_raw);
-
-    resolve_list = curl_slist_append(NULL, resolve_string);
-    if (resolve_list == NULL) {
-      ret = GS_OUT_OF_MEMORY;
-      goto cleanup;
-    }
-    real_url = rewritten_url;
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  } else {
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, NULL);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)-1);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, NULL);
+    curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
   }
 
-  curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve_list);
-  curl_easy_setopt(curl, CURLOPT_URL, real_url);
-
-  // Use the pinned certificate for HTTPS
-  if (ppkstr != NULL) {
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, ppkstr);
-  }
+  if (debug)
+    printf("Request %s\n", url);
 
   if (data->size > 0) {
     free(data->memory);
     data->memory = malloc(1);
     if (data->memory == NULL) {
+      gs_error = "Out of memory";
       ret = GS_OUT_OF_MEMORY;
       goto cleanup;
     }
+
+    data->memory[0] = 0;
     data->size = 0;
   }
 
   CURLcode res = curl_easy_perform(curl);
 
-  if (res == CURLE_SSL_PINNEDPUBKEYNOTMATCH) {
-    ret = GS_CERT_MISMATCH;
-  } else if (res != CURLE_OK) {
+  if (res != CURLE_OK) {
+    gs_error = curl_easy_strerror(res);
     ret = GS_FAILED;
+    goto cleanup;
   } else if (data->memory == NULL) {
+    gs_error = "Out of memory";
     ret = GS_OUT_OF_MEMORY;
-  } else {
-    ret = GS_OK;
+    goto cleanup;
   }
 
+  if (debug)
+    printf("Response:\n%s\n\n", data->memory);
+
 cleanup:
-  if (rewritten_url) free(rewritten_url);
-  if (resolve_string) free(resolve_string);
-  if (resolve_list) curl_slist_free_all(resolve_list);
-  // Context-owned handles stay alive between polls so their connection cache
-  // can be reused. Legacy one-shot requests still destroy their own handle.
-  if (context == NULL) curl_easy_cleanup(curl);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, NULL);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, NULL);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)-1);
+  curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 0L);
+  curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, NULL);
+  curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 0L);
+#ifndef __FreeBSD__
+  curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 0L);
+#endif
+  if (headers != NULL)
+    curl_slist_free_all(headers);
+
   return ret;
 }
 
-int http_request(const char* url, const char* ppkstr, PHTTP_DATA data) {
-  return http_request_internal(url, ppkstr, data, NULL, 0);
+int http_request(char* url, PHTTP_DATA data) {
+  return http_request_ex(url, NULL, 0, NULL, 0, NULL, data);
 }
 
-int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
-                              HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
-  if (context == NULL) return GS_INVALID;
-  return http_request_internal(url, ppkstr, data, context, timeout_ms);
+void http_cleanup() {
+  curl_easy_cleanup(curl);
 }
 
 PHTTP_DATA http_create_data() {
@@ -316,6 +308,7 @@ PHTTP_DATA http_create_data() {
     free(data);
     return NULL;
   }
+  data->memory[0] = 0;
   data->size = 0;
 
   return data;

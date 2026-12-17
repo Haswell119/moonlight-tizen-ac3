@@ -19,31 +19,25 @@
 
 #pragma once
 
+#include <stdint.h>
 #include <stdlib.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#define CERTIFICATE_FILE_NAME "client.pem"
+#define KEY_FILE_NAME "key.pem"
 
 typedef struct _HTTP_DATA {
   char *memory;
   size_t size;
 } HTTP_DATA, *PHTTP_DATA;
 
-typedef struct _HTTP_REQUEST_CONTEXT HTTP_REQUEST_CONTEXT;
-
+int http_init(const char* keyDirectory, int logLevel);
 PHTTP_DATA http_create_data();
-int http_request(const char* url, const char* ppkstr, PHTTP_DATA data);
-/* Independent cancellation and timeout for background requests. This does not
- * read or modify the legacy process-wide cancellation flag. */
-HTTP_REQUEST_CONTEXT* http_request_context_create(void);
-void http_request_context_cancel(HTTP_REQUEST_CONTEXT* context);
-void http_request_context_reset(HTTP_REQUEST_CONTEXT* context);
-void http_request_context_free(HTTP_REQUEST_CONTEXT* context);
-int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
-                              HTTP_REQUEST_CONTEXT* context, int timeout_ms);
+int http_request(char* url, PHTTP_DATA data);
+int http_request_ex(const char* url,
+                    const uint8_t* postBody,
+                    size_t postBodyLength,
+                    const char* contentType,
+                    uint32_t timeoutMs,
+                    const char* pinnedCertPem,
+                    PHTTP_DATA data);
 void http_free_data(PHTTP_DATA data);
-
-#ifdef __cplusplus
-}
-#endif

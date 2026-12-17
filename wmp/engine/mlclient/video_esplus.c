@@ -240,11 +240,18 @@ static int video_transport_wait_for_presentation_locked(
     }
 
     plan_result = wmp_frame_pacer_plan(&s_video_frame_pacer_state, 1,
-        entry->packet.pts_ns, now_ns, &plan);
+        entry->packet.pts_ns, entry->packet.duration_ns, now_ns, &plan);
     if (plan_result < 0) {
         __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
         memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
         MLT("frame pacing disabled: invalid deadline; submitting without pacing");
+        return 1;
+    }
+
+    if (!wmp_frame_pacer_should_wait(plan_result, video_transport_queue_depth())) {
+        /* Either the frame is already due, its PTS is discontinuous, or a
+         * later frame is queued. Commit the timeline and drain immediately. */
+        s_video_frame_pacer_state = plan.next;
         return 1;
     }
 
@@ -316,6 +323,16 @@ static int video_transport_wait_for_presentation_locked(
             return 0;
         if (!__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE))
             return 1;
+
+        /* A producer may publish another AU while timedwait releases the
+         * mutex. Do not hold the current payload and grow queue latency:
+         * commit this PTS and immediately drain the accumulated burst. */
+        if (!wmp_frame_pacer_should_wait(plan_result, video_transport_queue_depth())) {
+            s_video_frame_pacer_state = plan.next;
+            MLT("frame pacer bypassed wait for queued burst frame=%u queue_depth=%u",
+                entry->frame_number, video_transport_queue_depth());
+            return 1;
+        }
 
         now_ns = video_monotonic_ns();
         if (!now_ns) {

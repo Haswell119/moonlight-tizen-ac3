@@ -9349,6 +9349,7 @@ function saveStreamingEngine() {
     return storeData('streamingEngine', chosenEngine, null).then(function() {
       snapshot.streamingEngine = chosenEngine;
       if (snapshot.preferences) snapshot.preferences.streamingEngine = chosenEngine;
+      updateFramePacingSettingAvailability(chosenEngine);
       updateAudioPlaybackModeMenuAvailability();
       updateAudioBackendSettings();
     });

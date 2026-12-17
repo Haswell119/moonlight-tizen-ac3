@@ -27,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <stdint.h>
 #include <openssl/sha.h>
 #include <openssl/aes.h>
 #include <openssl/rand.h>
@@ -42,174 +44,346 @@ extern EVP_PKEY *g_PrivateKey;
 extern char* g_UniqueId;
 extern char* g_CertHex;
 
-static int xml_search(char* data, size_t len, char* node, char** result) {
-    char startTag[256];
-    char endTag[256];
-    char* startOffset;
-    char* endOffset;
-    
-    data = strdup(data);
-    
-    sprintf(startTag, "<%s>", node);
-    sprintf(endTag, "</%s>", node);
-    
-    startOffset = strstr(data, startTag);
-    if (startOffset == NULL) {
-        free(data);
-        return GS_FAILED;
+#define PAIRING_XML_MAX_SIZE (16u * 1024u * 1024u)
+#define PAIRING_CERT_MAX_SIZE (1024u * 1024u)
+#define PAIRING_DATA_MAX_SIZE 4096u
+
+static const char* find_bytes(const char* data, size_t len, const char* needle, size_t needle_len) {
+    size_t i;
+    if (needle_len == 0 || len < needle_len)
+        return NULL;
+    for (i = 0; i <= len - needle_len; i++) {
+        if (memcmp(data + i, needle, needle_len) == 0)
+            return data + i;
     }
-    
-    endOffset = strstr(data, endTag);
-    if (endOffset == NULL) {
-        free(data);
-        return GS_FAILED;
+    return NULL;
+}
+
+static bool is_xml_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/*
+ * Extracts one scalar element from the small XML envelope returned by GFE.
+ * This deliberately is not a general XML parser: it accepts the expected
+ * <root ...><field>value</field></root> form and rejects markup/entities in
+ * scalar values, declarations other than the XML declaration, and ambiguity.
+ */
+static int xml_search(const char* data, size_t len, const char* node, char** result) {
+    const char* p;
+    const char* root_open;
+    const char* root_close;
+    const char* root_end;
+    const char* value_start;
+    const char* value_end;
+    const char* node_open;
+    const char* node_close;
+    char start_tag[64];
+    char end_tag[64];
+    size_t node_len;
+    size_t value_len;
+    size_t i;
+
+    if (result == NULL)
+        return GS_INVALID;
+    *result = NULL;
+    if (data == NULL || len == 0 || len > PAIRING_XML_MAX_SIZE)
+        return GS_INVALID;
+    if (memchr(data, '\0', len) != NULL)
+        return GS_INVALID;
+
+    node_len = strlen(node);
+    if (node_len == 0 || node_len > 48)
+        return GS_INVALID;
+    if (snprintf(start_tag, sizeof(start_tag), "<%s>", node) >= (int)sizeof(start_tag) ||
+        snprintf(end_tag, sizeof(end_tag), "</%s>", node) >= (int)sizeof(end_tag))
+        return GS_INVALID;
+
+    p = data;
+    while ((size_t)(p - data) < len && is_xml_space(*p))
+        p++;
+    if ((size_t)(p - data) + 5 <= len && memcmp(p, "<?xml", 5) == 0) {
+        const char* declaration_end = find_bytes(p, len - (size_t)(p - data), "?>", 2);
+        if (declaration_end == NULL)
+            return GS_INVALID;
+        p = declaration_end + 2;
+        while ((size_t)(p - data) < len && is_xml_space(*p))
+            p++;
     }
-    
-    *endOffset = 0;
-    
-    *result = malloc(strlen(startOffset + strlen(startTag)) + 1);
-    strcpy(*result, startOffset + strlen(startTag));
-    
-    free(data);
+
+    if ((size_t)(p - data) + 5 > len || memcmp(p, "<root", 5) != 0)
+        return GS_INVALID;
+    if ((size_t)(p - data) + 5 < len &&
+        p[5] != '>' && !is_xml_space(p[5]))
+        return GS_INVALID;
+    root_open = p;
+    root_end = memchr(root_open, '>', len - (size_t)(root_open - data));
+    if (root_end == NULL || root_end == root_open || root_end[-1] == '/')
+        return GS_INVALID;
+
+    root_close = find_bytes(root_end + 1,
+        len - (size_t)((root_end + 1) - data), "</root>", 7);
+    if (root_close == NULL)
+        return GS_INVALID;
+    p = root_close + 7;
+    while ((size_t)(p - data) < len && is_xml_space(*p))
+        p++;
+    if ((size_t)(p - data) != len)
+        return GS_INVALID;
+
+    node_open = find_bytes(root_end + 1,
+        (size_t)(root_close - (root_end + 1)), start_tag, strlen(start_tag));
+    if (node_open == NULL)
+        return GS_FAILED;
+    if (find_bytes(node_open + strlen(start_tag),
+        (size_t)(root_close - (node_open + strlen(start_tag))),
+        start_tag, strlen(start_tag)) != NULL)
+        return GS_INVALID;
+
+    value_start = node_open + strlen(start_tag);
+    node_close = find_bytes(value_start,
+        (size_t)(root_close - value_start), end_tag, strlen(end_tag));
+    if (node_close == NULL)
+        return GS_INVALID;
+    if (find_bytes(node_close + strlen(end_tag),
+        (size_t)(root_close - (node_close + strlen(end_tag))),
+        end_tag, strlen(end_tag)) != NULL)
+        return GS_INVALID;
+
+    value_end = node_close;
+    while (value_start < value_end && is_xml_space(*value_start))
+        value_start++;
+    while (value_end > value_start && is_xml_space(value_end[-1]))
+        value_end--;
+    value_len = (size_t)(value_end - value_start);
+    if (value_len == 0)
+        return GS_INVALID;
+
+    for (i = 0; i < value_len; i++) {
+        if (value_start[i] == '<' || value_start[i] == '>' || value_start[i] == '&')
+            return GS_INVALID;
+    }
+
+    *result = malloc(value_len + 1);
+    if (*result == NULL)
+        return GS_OUT_OF_MEMORY;
+    memcpy(*result, value_start, value_len);
+    (*result)[value_len] = '\0';
     return GS_OK;
 }
 
-static void bytes_to_hex(unsigned char *in, char *out, size_t len) {
-    for (int i = 0; i < len; i++) {
-        sprintf(out + i * 2, "%02x", in[i]);
-    }
-    out[len * 2] = 0;
+static int hex_value(char c) {
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
 }
 
-static int sign_it(const unsigned char *msg, size_t mlen, unsigned char **sig, size_t *slen, EVP_PKEY *pkey) {
+static int hex_decode(const char* input, size_t max_bytes,
+                      unsigned char** output, size_t* output_len) {
+    size_t input_len;
+    size_t i;
+    unsigned char* decoded;
+
+    if (output == NULL || output_len == NULL)
+        return GS_INVALID;
+    *output = NULL;
+    *output_len = 0;
+    if (input == NULL)
+        return GS_INVALID;
+
+    input_len = strlen(input);
+    if (input_len == 0 || (input_len & 1) != 0 ||
+        input_len / 2 > max_bytes)
+        return GS_INVALID;
+
+    decoded = malloc(input_len / 2);
+    if (decoded == NULL)
+        return GS_OUT_OF_MEMORY;
+
+    for (i = 0; i < input_len; i += 2) {
+        int high = hex_value(input[i]);
+        int low = hex_value(input[i + 1]);
+        if (high < 0 || low < 0) {
+            free(decoded);
+            return GS_INVALID;
+        }
+        decoded[i / 2] = (unsigned char)((high << 4) | low);
+    }
+
+    *output = decoded;
+    *output_len = input_len / 2;
+    return GS_OK;
+}
+
+static void bytes_to_hex(const unsigned char* in, char* out, size_t len) {
+    static const char digits[] = "0123456789abcdef";
+    size_t i;
+    for (i = 0; i < len; i++) {
+        out[i * 2] = digits[in[i] >> 4];
+        out[i * 2 + 1] = digits[in[i] & 0x0f];
+    }
+    out[len * 2] = '\0';
+}
+
+static int sign_it(const unsigned char* msg, size_t mlen,
+                   unsigned char** sig, size_t* slen, EVP_PKEY* pkey) {
     int result = GS_FAILED;
-    
+    EVP_MD_CTX* ctx = NULL;
+    size_t required = 0;
+
+    if (sig == NULL || slen == NULL || pkey == NULL)
+        return GS_INVALID;
     *sig = NULL;
     *slen = 0;
-    
-    EVP_MD_CTX *ctx = EVP_MD_CTX_create();
+
+    ctx = EVP_MD_CTX_create();
     if (ctx == NULL)
-        return GS_FAILED;
-    
-    const EVP_MD *md = EVP_get_digestbyname("SHA256");
-    if (md == NULL)
+        return GS_OUT_OF_MEMORY;
+    if (EVP_DigestSignInit(ctx, NULL, EVP_sha256(), NULL, pkey) != 1 ||
+        EVP_DigestSignUpdate(ctx, msg, mlen) != 1 ||
+        EVP_DigestSignFinal(ctx, NULL, &required) != 1 ||
+        required == 0)
         goto cleanup;
-    
-    int rc = EVP_DigestInit_ex(ctx, md, NULL);
-    if (rc != 1)
+
+    *sig = OPENSSL_malloc(required);
+    if (*sig == NULL) {
+        result = GS_OUT_OF_MEMORY;
         goto cleanup;
-    
-    rc = EVP_DigestSignInit(ctx, NULL, md, NULL, pkey);
-    if (rc != 1)
+    }
+    *slen = required;
+    if (EVP_DigestSignFinal(ctx, *sig, slen) != 1 || *slen != required)
         goto cleanup;
-    
-    rc = EVP_DigestSignUpdate(ctx, msg, mlen);
-    if (rc != 1)
-        goto cleanup;
-    
-    size_t req = 0;
-    rc = EVP_DigestSignFinal(ctx, NULL, &req);
-    if (rc != 1 || !(req > 0))
-        goto cleanup;
-    
-    *sig = OPENSSL_malloc(req);
-    if (*sig == NULL)
-        goto cleanup;
-    
-    *slen = req;
-    rc = EVP_DigestSignFinal(ctx, *sig, slen);
-    if (rc != 1 || req != *slen)
-        goto cleanup;
-    
+
     result = GS_OK;
-    
+
 cleanup:
+    if (result != GS_OK && *sig != NULL) {
+        OPENSSL_free(*sig);
+        *sig = NULL;
+        *slen = 0;
+    }
     EVP_MD_CTX_destroy(ctx);
-    ctx = NULL;
-    
     return result;
 }
 
-static bool verifySignature(const unsigned char *data, int dataLength, unsigned char *signature, int signatureLength, X509 *cert) {
-    EVP_PKEY* pubKey = X509_get_pubkey(cert);
-    EVP_MD_CTX *mdctx = NULL;
-    mdctx = EVP_MD_CTX_create();
-    EVP_DigestVerifyInit(mdctx, NULL, EVP_sha256(), NULL, pubKey);
-    EVP_DigestVerifyUpdate(mdctx, data, dataLength);
-    int result = EVP_DigestVerifyFinal(mdctx, signature, signatureLength);
+static bool verifySignature(const unsigned char* data, size_t dataLength,
+                            const unsigned char* signature, size_t signatureLength,
+                            X509* cert) {
+    EVP_PKEY* pubKey = NULL;
+    EVP_MD_CTX* mdctx = NULL;
+    bool valid = false;
+    int key_size;
 
-    EVP_PKEY_free(pubKey);
+    if (data == NULL || signature == NULL || cert == NULL ||
+        dataLength > INT_MAX || signatureLength > INT_MAX)
+        return false;
+
+    pubKey = X509_get_pubkey(cert);
+    if (pubKey == NULL)
+        goto cleanup;
+    if (EVP_PKEY_base_id(pubKey) != EVP_PKEY_RSA)
+        goto cleanup;
+    key_size = EVP_PKEY_size(pubKey);
+    if (key_size <= 0 || signatureLength != (size_t)key_size)
+        goto cleanup;
+
+    mdctx = EVP_MD_CTX_create();
+    if (mdctx == NULL)
+        goto cleanup;
+    if (EVP_DigestVerifyInit(mdctx, NULL, EVP_sha256(), NULL, pubKey) != 1 ||
+        EVP_DigestVerifyUpdate(mdctx, data, dataLength) != 1)
+        goto cleanup;
+    valid = EVP_DigestVerifyFinal(mdctx, signature, signatureLength) == 1;
+
+cleanup:
     EVP_MD_CTX_destroy(mdctx);
-    
-    return result > 0;
+    EVP_PKEY_free(pubKey);
+    return valid;
 }
 
 X509* get_cert(PHTTP_DATA data) {
-    char *pemcerthex;
+    char* pemcerthex = NULL;
+    unsigned char* pemcert = NULL;
+    size_t pemcert_len = 0;
+    BIO* bio = NULL;
+    X509* cert = NULL;
 
-    if (xml_search(data->memory, data->size, "plaincert", &pemcerthex) != GS_OK)
-        return NULL;
+    if (data == NULL ||
+        xml_search(data->memory, data->size, "plaincert", &pemcerthex) != GS_OK)
+        goto cleanup;
+    if (hex_decode(pemcerthex, PAIRING_CERT_MAX_SIZE, &pemcert, &pemcert_len) != GS_OK)
+        goto cleanup;
+    if (pemcert_len > INT_MAX || memchr(pemcert, '\0', pemcert_len) != NULL)
+        goto cleanup;
 
-    // Convert cert from hex string to the PEM string and null terminate
-    int hexstrlen = strlen(pemcerthex);
-    char *pemcert = malloc(hexstrlen / 2 + 1);
-    for (int count = 0; count < hexstrlen; count += 2) {
-        sscanf(&pemcerthex[count], "%2hhx", &pemcert[count / 2]);
-    }
-    pemcert[hexstrlen / 2] = 0;
+    bio = BIO_new_mem_buf(pemcert, (int)pemcert_len);
+    if (bio == NULL)
+        goto cleanup;
+    cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+
+cleanup:
+    BIO_free(bio);
+    free(pemcert);
     free(pemcerthex);
-
-    // pemcert is referenced, but NOT copied!
-    BIO* bio = BIO_new_mem_buf(pemcert, -1);
-
-    if (bio) {
-        X509* cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
-        BIO_free_all(bio);
-        free(pemcert);
-        return cert;
-    }
-    else {
-        free(pemcert);
-        return NULL;
-    }
+    return cert;
 }
 
 static char* x509_to_curl_ppk_string(X509* x509) {
-    BIO* bio = BIO_new(BIO_s_mem());
-
-    // Get x509 public key alone in DER format
-    EVP_PKEY* pubkey = X509_get_pubkey(x509);
-    i2d_PUBKEY_bio(bio, pubkey);
-    EVP_PKEY_free(pubkey);
-
-    BUF_MEM* mem;
-    BIO_get_mem_ptr(bio, &mem);
-
-    // SHA256 hash the resulting DER string
-    unsigned char pubkeyhash[32];
-    SHA256((unsigned char*)mem->data, mem->length, pubkeyhash);
-    BIO_free(bio);
-
-    // Base64-encode the resulting SHA256 hash
-    bio = BIO_new(BIO_s_mem());
-    BIO* b64 = BIO_new(BIO_f_base64());
-    bio = BIO_push(b64, bio);
-    BIO_set_flags(bio, BIO_FLAGS_BASE64_NO_NL);
-    BIO_write(bio, pubkeyhash, sizeof(pubkeyhash));
-    BIO_flush(bio);
-
-    BIO_get_mem_ptr(bio, &mem);
-
-    // Assemble the final curl PPK string
+    BIO* der_bio = NULL;
+    BIO* b64_bio = NULL;
+    BIO* filter_bio = NULL;
+    BUF_MEM* mem = NULL;
+    EVP_PKEY* pubkey = NULL;
+    unsigned char pubkeyhash[SHA256_DIGEST_LENGTH];
+    char* result = NULL;
     const char* prefix = "sha256//";
-    char* ret = malloc(strlen(prefix) + mem->length + 1);
-    memcpy(ret, prefix, strlen(prefix));
-    memcpy(&ret[strlen(prefix)], mem->data, mem->length);
-    ret[strlen(prefix) + mem->length] = 0;
+    size_t prefix_len = strlen(prefix);
 
-    BIO_free_all(bio);
+    if (x509 == NULL)
+        return NULL;
+    der_bio = BIO_new(BIO_s_mem());
+    if (der_bio == NULL)
+        goto cleanup;
+    pubkey = X509_get_pubkey(x509);
+    if (pubkey == NULL || i2d_PUBKEY_bio(der_bio, pubkey) != 1)
+        goto cleanup;
+    BIO_get_mem_ptr(der_bio, &mem);
+    if (mem == NULL || mem->data == NULL || mem->length == 0 ||
+        SHA256((unsigned char*)mem->data, mem->length, pubkeyhash) == NULL)
+        goto cleanup;
 
-    return ret;
+    b64_bio = BIO_new(BIO_s_mem());
+    filter_bio = BIO_new(BIO_f_base64());
+    if (b64_bio == NULL || filter_bio == NULL)
+        goto cleanup;
+    BIO_set_flags(filter_bio, BIO_FLAGS_BASE64_NO_NL);
+    filter_bio = BIO_push(filter_bio, b64_bio);
+    b64_bio = NULL; /* owned by filter_bio after BIO_push */
+    if (BIO_write(filter_bio, pubkeyhash, sizeof(pubkeyhash)) != (int)sizeof(pubkeyhash) ||
+        BIO_flush(filter_bio) != 1)
+        goto cleanup;
+    BIO_get_mem_ptr(filter_bio, &mem);
+    if (mem == NULL || mem->data == NULL || mem->length == 0 ||
+        mem->length > SIZE_MAX - prefix_len - 1)
+        goto cleanup;
+
+    result = malloc(prefix_len + mem->length + 1);
+    if (result == NULL)
+        goto cleanup;
+    memcpy(result, prefix, prefix_len);
+    memcpy(result + prefix_len, mem->data, mem->length);
+    result[prefix_len + mem->length] = '\0';
+
+cleanup:
+    EVP_PKEY_free(pubkey);
+    BIO_free(der_bio);
+    BIO_free_all(filter_bio);
+    BIO_free(b64_bio);
+    return result;
 }
 
 // Safely wraps IPv6 addresses in brackets for URL construction.
@@ -252,190 +426,344 @@ int gs_unpair(const char* address, unsigned short httpPort) {
   return ret;
 }
 
-int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort, const char* pin, char** curl_ppk_string) {
-  int ret = GS_OK;
-  char* result = NULL;
-  X509* server_cert = NULL;
-  char url[4096];
-  unsigned short sanitizedHttpPort = sanitize_http_port(httpPort);
-  unsigned char salt_data[16];
-  char salt_hex[33];
-  RAND_bytes(salt_data, 16);
-  bytes_to_hex(salt_data, salt_hex, 16);
+int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort,
+            const char* pin, char** curl_ppk_string) {
+    int ret = GS_FAILED;
+    char* result = NULL;
+    X509* server_cert = NULL;
+    PHTTP_DATA data = NULL;
+    unsigned char* challenge_response_enc = NULL;
+    unsigned char* challenge_response_data = NULL;
+    size_t challenge_response_len = 0;
+    unsigned char* pairing_secret = NULL;
+    size_t pairing_secret_len = 0;
+    unsigned char* signature = NULL;
+    size_t signature_len = 0;
+    unsigned char* client_pairing_secret = NULL;
+    char* client_pairing_secret_hex = NULL;
+    unsigned char* hash_input = NULL;
+    size_t hash_input_len = 0;
+    unsigned char* server_hash_input = NULL;
+    size_t server_hash_input_len = 0;
+    char url[4096];
+    char host_for_url[256];
+    unsigned short sanitizedHttpPort = sanitize_http_port(httpPort);
+    unsigned char salt_data[16];
+    char salt_hex[33];
+    unsigned char salt_pin[20];
+    unsigned char aes_key_hash[SHA256_DIGEST_LENGTH];
+    AES_KEY enc_key, dec_key;
+    unsigned char challenge_data[16];
+    unsigned char challenge_enc[16];
+    char challenge_hex[33];
+    unsigned char client_secret_data[16];
+    unsigned char challenge_response_hash[32] = {0};
+    unsigned char challenge_response_hash_enc[32];
+    char challenge_response_hex[65];
+    const ASN1_BIT_STRING* client_cert_signature = NULL;
+    const ASN1_BIT_STRING* server_cert_signature = NULL;
+    const unsigned char* client_cert_signature_data;
+    const unsigned char* server_cert_signature_data;
+    int client_cert_signature_len;
+    int server_cert_signature_len;
+    int hash_length = serverMajorVersion >= 7 ? SHA256_DIGEST_LENGTH : SHA_DIGEST_LENGTH;
+    EVP_PKEY* server_pubkey = NULL;
+    int server_signature_len;
+    size_t i;
 
-  char host_for_url[256];
-  format_address_for_url(address, host_for_url, sizeof(host_for_url));
+    if (curl_ppk_string == NULL || address == NULL || pin == NULL ||
+        g_Cert == NULL || g_PrivateKey == NULL || g_UniqueId == NULL || g_CertHex == NULL)
+        return GS_INVALID;
+    *curl_ppk_string = NULL;
+    if (strlen(pin) != 4)
+        return GS_INVALID;
 
-  snprintf(url, sizeof(url), "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=getservercert&salt=%s&clientcert=%s", host_for_url, sanitizedHttpPort, g_UniqueId, salt_hex, g_CertHex);
-  PHTTP_DATA data = http_create_data();
-  if (data == NULL)
-    return GS_OUT_OF_MEMORY;
-  else if ((ret = http_request(url, NULL, data)) != GS_OK)
-    goto cleanup;
+    data = http_create_data();
+    if (data == NULL)
+        return GS_OUT_OF_MEMORY;
 
-  if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
-    goto cleanup;
+    format_address_for_url(address, host_for_url, sizeof(host_for_url));
+    if (RAND_bytes(salt_data, sizeof(salt_data)) != 1) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    bytes_to_hex(salt_data, salt_hex, sizeof(salt_data));
 
-  if (strcmp(result, "1") != 0) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
+    snprintf(url, sizeof(url),
+        "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=getservercert&salt=%s&clientcert=%s",
+        host_for_url, sanitizedHttpPort, g_UniqueId, salt_hex, g_CertHex);
+    if ((ret = http_request(url, NULL, data)) != GS_OK)
+        goto cleanup;
 
-  free(result);
-  result = NULL;
-  server_cert = get_cert(data);
-  if (server_cert == NULL) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
-
-  unsigned char salt_pin[20];
-  unsigned char aes_key_hash[32];
-  AES_KEY enc_key, dec_key;
-  memcpy(salt_pin, salt_data, 16);
-  memcpy(salt_pin+16, pin, 4);
-
-  int hash_length = serverMajorVersion >= 7 ? 32 : 20;
-  if (serverMajorVersion >= 7)
-    SHA256(salt_pin, 20, aes_key_hash);
-  else
-    SHA1(salt_pin, 20, aes_key_hash);
-
-  AES_set_encrypt_key((unsigned char *)aes_key_hash, 128, &enc_key);
-  AES_set_decrypt_key((unsigned char *)aes_key_hash, 128, &dec_key);
-
-  unsigned char challenge_data[16];
-  unsigned char challenge_enc[16];
-  char challenge_hex[33];
-  RAND_bytes(challenge_data, 16);
-  AES_encrypt(challenge_data, challenge_enc, &enc_key);
-  bytes_to_hex(challenge_enc, challenge_hex, 16);
-
-  snprintf(url, sizeof(url), "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientchallenge=%s", host_for_url, sanitizedHttpPort, g_UniqueId, challenge_hex);
-  if ((ret = http_request(url, NULL, data)) != GS_OK)
-    goto cleanup;
-
-  free(result);
-  result = NULL;
-  if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
-    goto cleanup;
-
-  if (strcmp(result, "1") != 0) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
-
-  free(result);
-  result = NULL;
-  if (xml_search(data->memory, data->size, "challengeresponse", &result) != GS_OK) {
-    ret = GS_INVALID;
-    goto cleanup;
-  }
-
-  unsigned char challenge_response_data_enc[48];
-  unsigned char challenge_response_data[48];
-  for (int count = 0; count < strlen(result); count += 2) {
-    sscanf(&result[count], "%2hhx", &challenge_response_data_enc[count / 2]);
-  }
-
-  for (int i = 0; i < 48; i += 16) {
-    AES_decrypt(&challenge_response_data_enc[i], &challenge_response_data[i], &dec_key);
-  }
-
-  unsigned char client_secret_data[16];
-  RAND_bytes(client_secret_data, 16);
-
-  const ASN1_BIT_STRING *asnSignature;
-  X509_get0_signature(&asnSignature, NULL, g_Cert);
-
-  unsigned char challenge_response[16 + 256 + 16];
-  unsigned char challenge_response_hash[32];
-  unsigned char challenge_response_hash_enc[32];
-  char challenge_response_hex[65];
-  memcpy(challenge_response, challenge_response_data + hash_length, 16);
-  memcpy(challenge_response + 16, ASN1_STRING_get0_data(asnSignature), 256);
-  memcpy(challenge_response + 16 + 256, client_secret_data, 16);
-  if (serverMajorVersion >= 7)
-    SHA256(challenge_response, 16 + 256 + 16, challenge_response_hash);
-  else
-    SHA1(challenge_response, 16 + 256 + 16, challenge_response_hash);
-
-  for (int i = 0; i < 32; i += 16) {
-    AES_encrypt(&challenge_response_hash[i], &challenge_response_hash_enc[i], &enc_key);
-  }
-  bytes_to_hex(challenge_response_hash_enc, challenge_response_hex, 32);
-
-  snprintf(url, sizeof(url), "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&serverchallengeresp=%s", host_for_url, sanitizedHttpPort, g_UniqueId, challenge_response_hex);
-  if ((ret = http_request(url, NULL, data)) != GS_OK)
-    goto cleanup;
-
-  free(result);
-  result = NULL;
-  if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
-    goto cleanup;
-
-  if (strcmp(result, "1") != 0) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
-
-  free(result);
-  result = NULL;
-  if (xml_search(data->memory, data->size, "pairingsecret", &result) != GS_OK) {
-    ret = GS_INVALID;
-    goto cleanup;
-  }
-
-  unsigned char pairing_secret[16 + 256];
-  for (int count = 0; count < strlen(result); count += 2) {
-    sscanf(&result[count], "%2hhx", &pairing_secret[count / 2]);
-  }
-
-  if (!verifySignature(pairing_secret, 16, pairing_secret+16, 256, server_cert)) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
-
-  unsigned char *signature = NULL;
-  size_t s_len;
-  if (sign_it(client_secret_data, 16, &signature, &s_len, g_PrivateKey) != GS_OK) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
-
-  unsigned char client_pairing_secret[16 + 256];
-  char client_pairing_secret_hex[(16 + 256) * 2 + 1];
-  memcpy(client_pairing_secret, client_secret_data, 16);
-  memcpy(client_pairing_secret + 16, signature, 256);
-  bytes_to_hex(client_pairing_secret, client_pairing_secret_hex, 16 + 256);
-
-  snprintf(url, sizeof(url), "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientpairingsecret=%s", host_for_url, sanitizedHttpPort, g_UniqueId, client_pairing_secret_hex);
-  if ((ret = http_request(url, NULL, data)) != GS_OK)
-    goto cleanup;
-
-  free(result);
-  result = NULL;
-  if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
-    goto cleanup;
-
-  if (strcmp(result, "1") != 0) {
-    ret = GS_FAILED;
-    goto cleanup;
-  }
-
-  *curl_ppk_string = x509_to_curl_ppk_string(server_cert);
-
-  cleanup:
-  if (ret != GS_OK)
-    gs_unpair(address, sanitizedHttpPort);
-  
-  if (result != NULL)
+    if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
+        goto cleanup;
+    if (strcmp(result, "1") != 0) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
     free(result);
+    result = NULL;
 
-  if (server_cert != NULL)
+    server_cert = get_cert(data);
+    if (server_cert == NULL) {
+        ret = GS_INVALID;
+        goto cleanup;
+    }
+
+    memcpy(salt_pin, salt_data, sizeof(salt_data));
+    memcpy(salt_pin + sizeof(salt_data), pin, 4);
+    if (serverMajorVersion >= 7) {
+        if (SHA256(salt_pin, sizeof(salt_pin), aes_key_hash) == NULL) {
+            ret = GS_FAILED;
+            goto cleanup;
+        }
+    } else if (SHA1(salt_pin, sizeof(salt_pin), aes_key_hash) == NULL) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    if (AES_set_encrypt_key(aes_key_hash, 128, &enc_key) != 0 ||
+        AES_set_decrypt_key(aes_key_hash, 128, &dec_key) != 0) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+
+    if (RAND_bytes(challenge_data, sizeof(challenge_data)) != 1) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    AES_encrypt(challenge_data, challenge_enc, &enc_key);
+    bytes_to_hex(challenge_enc, challenge_hex, sizeof(challenge_enc));
+
+    snprintf(url, sizeof(url),
+        "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientchallenge=%s",
+        host_for_url, sanitizedHttpPort, g_UniqueId, challenge_hex);
+    if ((ret = http_request(url, NULL, data)) != GS_OK)
+        goto cleanup;
+
+    if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
+        goto cleanup;
+    if (strcmp(result, "1") != 0) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    free(result);
+    result = NULL;
+
+    if ((ret = xml_search(data->memory, data->size, "challengeresponse", &result)) != GS_OK)
+        goto cleanup;
+    ret = hex_decode(result, PAIRING_DATA_MAX_SIZE, &challenge_response_enc, &challenge_response_len);
+    free(result);
+    result = NULL;
+    if (ret != GS_OK)
+        goto cleanup;
+    if (challenge_response_len < (size_t)(hash_length + 16) ||
+        (challenge_response_len % AES_BLOCK_SIZE) != 0) {
+        ret = GS_INVALID;
+        goto cleanup;
+    }
+
+    challenge_response_data = malloc(challenge_response_len);
+    if (challenge_response_data == NULL) {
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    for (i = 0; i < challenge_response_len; i += AES_BLOCK_SIZE)
+        AES_decrypt(challenge_response_enc + i, challenge_response_data + i, &dec_key);
+
+    if (RAND_bytes(client_secret_data, sizeof(client_secret_data)) != 1) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+
+    X509_get0_signature(&client_cert_signature, NULL, g_Cert);
+    client_cert_signature_data = client_cert_signature != NULL ?
+        ASN1_STRING_get0_data(client_cert_signature) : NULL;
+    client_cert_signature_len = client_cert_signature != NULL ?
+        ASN1_STRING_length(client_cert_signature) : 0;
+    if (client_cert_signature_data == NULL || client_cert_signature_len <= 0 ||
+        EVP_PKEY_base_id(g_PrivateKey) != EVP_PKEY_RSA ||
+        EVP_PKEY_size(g_PrivateKey) != 256 ||
+        client_cert_signature_len != EVP_PKEY_size(g_PrivateKey)) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+
+    hash_input_len = 16u + (size_t)client_cert_signature_len + sizeof(client_secret_data);
+    hash_input = malloc(hash_input_len);
+    if (hash_input == NULL) {
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    memcpy(hash_input, challenge_response_data + hash_length, 16);
+    memcpy(hash_input + 16, client_cert_signature_data, (size_t)client_cert_signature_len);
+    memcpy(hash_input + 16 + client_cert_signature_len, client_secret_data, sizeof(client_secret_data));
+
+    memset(challenge_response_hash, 0, sizeof(challenge_response_hash));
+    if (serverMajorVersion >= 7) {
+        if (SHA256(hash_input, hash_input_len, challenge_response_hash) == NULL) {
+            ret = GS_FAILED;
+            goto cleanup;
+        }
+    } else {
+        if (SHA1(hash_input, hash_input_len, challenge_response_hash) == NULL) {
+            ret = GS_FAILED;
+            goto cleanup;
+        }
+    }
+    for (i = 0; i < sizeof(challenge_response_hash); i += AES_BLOCK_SIZE)
+        AES_encrypt(challenge_response_hash + i, challenge_response_hash_enc + i, &enc_key);
+    bytes_to_hex(challenge_response_hash_enc, challenge_response_hex, sizeof(challenge_response_hash_enc));
+
+    snprintf(url, sizeof(url),
+        "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&serverchallengeresp=%s",
+        host_for_url, sanitizedHttpPort, g_UniqueId, challenge_response_hex);
+    if ((ret = http_request(url, NULL, data)) != GS_OK)
+        goto cleanup;
+
+    if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
+        goto cleanup;
+    if (strcmp(result, "1") != 0) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    free(result);
+    result = NULL;
+
+    if ((ret = xml_search(data->memory, data->size, "pairingsecret", &result)) != GS_OK)
+        goto cleanup;
+    ret = hex_decode(result, PAIRING_DATA_MAX_SIZE, &pairing_secret, &pairing_secret_len);
+    free(result);
+    result = NULL;
+    if (ret != GS_OK)
+        goto cleanup;
+
+    server_pubkey = X509_get_pubkey(server_cert);
+    if (server_pubkey == NULL || EVP_PKEY_base_id(server_pubkey) != EVP_PKEY_RSA) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    server_signature_len = EVP_PKEY_size(server_pubkey);
+    if (server_signature_len <= 0 ||
+        pairing_secret_len != sizeof(client_secret_data) + (size_t)server_signature_len) {
+        ret = GS_INVALID;
+        goto cleanup;
+    }
+    if (!verifySignature(pairing_secret, sizeof(client_secret_data),
+                         pairing_secret + sizeof(client_secret_data),
+                         (size_t)server_signature_len, server_cert)) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+
+    /*
+     * The server's challenge response carries H(clientChallenge ||
+     * serverCertificateSignature || serverSecret). Verify it only after
+     * authenticating the server secret's signature.
+     */
+    X509_get0_signature(&server_cert_signature, NULL, server_cert);
+    server_cert_signature_data = server_cert_signature != NULL ?
+        ASN1_STRING_get0_data(server_cert_signature) : NULL;
+    server_cert_signature_len = server_cert_signature != NULL ?
+        ASN1_STRING_length(server_cert_signature) : 0;
+    if (server_cert_signature_data == NULL || server_cert_signature_len <= 0) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+
+    server_hash_input_len = sizeof(challenge_data) +
+        (size_t)server_cert_signature_len + sizeof(client_secret_data);
+    server_hash_input = malloc(server_hash_input_len);
+    if (server_hash_input == NULL) {
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    memcpy(server_hash_input, challenge_data, sizeof(challenge_data));
+    memcpy(server_hash_input + sizeof(challenge_data),
+           server_cert_signature_data, (size_t)server_cert_signature_len);
+    memcpy(server_hash_input + sizeof(challenge_data) + (size_t)server_cert_signature_len,
+           pairing_secret, sizeof(client_secret_data));
+
+    {
+        unsigned char expected_server_hash[SHA256_DIGEST_LENGTH] = {0};
+        if (serverMajorVersion >= 7) {
+            if (SHA256(server_hash_input, server_hash_input_len, expected_server_hash) == NULL) {
+                ret = GS_FAILED;
+                goto cleanup;
+            }
+        } else {
+            if (SHA1(server_hash_input, server_hash_input_len, expected_server_hash) == NULL) {
+                ret = GS_FAILED;
+                goto cleanup;
+            }
+        }
+        if (memcmp(expected_server_hash, challenge_response_data, (size_t)hash_length) != 0) {
+            ret = GS_FAILED;
+            goto cleanup;
+        }
+    }
+
+    ret = sign_it(client_secret_data, sizeof(client_secret_data),
+                  &signature, &signature_len, g_PrivateKey);
+    if (ret != GS_OK)
+        goto cleanup;
+    if (signature_len != (size_t)EVP_PKEY_size(g_PrivateKey)) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+
+    client_pairing_secret = malloc(sizeof(client_secret_data) + signature_len);
+    if (client_pairing_secret == NULL) {
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    memcpy(client_pairing_secret, client_secret_data, sizeof(client_secret_data));
+    memcpy(client_pairing_secret + sizeof(client_secret_data), signature, signature_len);
+
+    client_pairing_secret_hex = malloc((sizeof(client_secret_data) + signature_len) * 2 + 1);
+    if (client_pairing_secret_hex == NULL) {
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+    bytes_to_hex(client_pairing_secret, client_pairing_secret_hex,
+                 sizeof(client_secret_data) + signature_len);
+
+    snprintf(url, sizeof(url),
+        "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientpairingsecret=%s",
+        host_for_url, sanitizedHttpPort, g_UniqueId, client_pairing_secret_hex);
+    if ((ret = http_request(url, NULL, data)) != GS_OK)
+        goto cleanup;
+
+    if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
+        goto cleanup;
+    if (strcmp(result, "1") != 0) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    free(result);
+    result = NULL;
+
+    *curl_ppk_string = x509_to_curl_ppk_string(server_cert);
+    if (*curl_ppk_string == NULL) {
+        ret = GS_FAILED;
+        goto cleanup;
+    }
+    ret = GS_OK;
+
+cleanup:
+    if (ret != GS_OK)
+        gs_unpair(address, sanitizedHttpPort);
+
+    free(result);
+    free(challenge_response_enc);
+    free(challenge_response_data);
+    free(pairing_secret);
+    free(client_pairing_secret);
+    free(client_pairing_secret_hex);
+    free(hash_input);
+    free(server_hash_input);
+    OPENSSL_free(signature);
+    EVP_PKEY_free(server_pubkey);
     X509_free(server_cert);
-
-  http_free_data(data);
-
-  return ret;
+    http_free_data(data);
+    return ret;
 }

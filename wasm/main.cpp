@@ -185,6 +185,7 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation)
     return;
   }
 
+  m_ConnectionEstablished.store(false, std::memory_order_release);
   CancelPendingSetup();
 
   // Publish teardown ownership before EMSS callbacks can be classified as unsolicited.
@@ -487,6 +488,7 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
 
   // Set running state before starting connection-specific threads
   me->m_Running = true;
+  me->m_ConnectionEstablished.store(true, std::memory_order_release);
 
   pthread_create(&me->m_InputThread, NULL, MoonlightInstance::InputThreadFunc, me);
   me->m_ConnectionStartInProgress.store(false, std::memory_order_release);
@@ -512,7 +514,8 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   // Do not overlap a new Common C start with a previous connection whose
   // termination callback has not yet initiated teardown.
   if (m_ConnectionStartInProgress.load(std::memory_order_acquire) ||
-      (m_Running && !m_TeardownStarted.load(std::memory_order_acquire))) {
+      (m_ConnectionEstablished.load(std::memory_order_acquire) &&
+       !m_TeardownStarted.load(std::memory_order_acquire))) {
     return MessageResult::Reject();
   }
 
@@ -527,6 +530,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   // Invalidate callbacks from the previous stream before waiting for its
   // teardown worker or preparing the next connection attempt.
   m_ConnectionGeneration.store(0, std::memory_order_release);
+  m_ConnectionEstablished.store(false, std::memory_order_release);
   m_StatsLayoutSessionId = statsSessionId;
   m_HostUsageStatsEnabled = hostUsageStatsEnabled;
   m_HardwareMetricsUrl = m_HostUsageStatsEnabled && hardwareMetricsSupported ? hardwareMetricsUrl : std::string();

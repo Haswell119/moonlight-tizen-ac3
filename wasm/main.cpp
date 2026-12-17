@@ -72,6 +72,8 @@ MoonlightInstance::MoonlightInstance()
     m_StopThread(0),
     m_SourceClosed(false),
     m_SourceAttached(false) {
+      // Configure Common C logging before any library operation can emit a message.
+      LiSetLoggingCallback(MoonlightInstance::ClLogMessage);
       m_MediaElement.SetListener(&m_MediaElementListener);
       m_Dispatcher.start();
     }

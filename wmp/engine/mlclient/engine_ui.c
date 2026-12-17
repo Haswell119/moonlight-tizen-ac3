@@ -17,7 +17,7 @@
 #include "Limelight.h"
 #include "errors.h"
 #include "http.h"
-#include "http_compat.h"
+#include "http/http_compat.h"
 #include "mlengine.h"
 #include "mldiag.h"
 #include "mltrace.h"

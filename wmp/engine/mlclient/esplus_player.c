@@ -252,6 +252,8 @@ enum {
 };
 
 static volatile int s_startup_sync_state = STARTUP_SYNC_CLOSED;
+static volatile int s_startup_sync_recovered;
+static unsigned s_startup_sync_recovery_hits;
 static volatile int s_session_active;
 static uint64_t s_startup_expected_gen;
 static volatile int s_startup_idr_ready;
@@ -948,6 +950,44 @@ uint64_t esplus_mono_ms(void)
 
 
 
+int esplus_frame_pacing_ready(void)
+{
+    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
+        return 1;
+    {
+        int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
+        return state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
+    }
+}
+
+int esplus_video_sync_status(void)
+{
+    int state;
+    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
+        return 1;
+    state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
+    if (state == STARTUP_SYNCED)
+        return 1;
+    if (state == STARTUP_SYNC_DEGRADED)
+        return __atomic_load_n(&s_startup_sync_recovered, __ATOMIC_ACQUIRE) ? 1 : 3;
+    if (state == STARTUP_SYNC_IN_PROGRESS)
+        return __atomic_load_n(&s_native_seek_owner, __ATOMIC_ACQUIRE) ==
+                   NATIVE_SEEK_OWNER_STARTUP &&
+               __atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) ? 2 : 0;
+    return 4;
+}
+
+#ifdef WMP_ESPLUS_PACING_HARNESS
+void esplus_frame_pacing_test_set_state(int low_latency, int startup_state,
+                                        int recovered)
+{
+    __atomic_store_n(&s_disable_preroll, low_latency != 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_sync_state, startup_state, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_sync_recovered, recovered != 0, __ATOMIC_RELEASE);
+    s_startup_sync_recovery_hits = 0;
+}
+#endif
+
 static void esplus_startup_sync_tick(uint64_t now_ms)
 {
     uint64_t target_pts_ms = 0;
@@ -972,6 +1012,8 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
         STARTUP_SYNC_CLOSED) {
         start_ms = __atomic_load_n(&s_video_start_completed_ms, __ATOMIC_ACQUIRE);
         __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_IN_PROGRESS, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_startup_sync_recovered, 0, __ATOMIC_RELEASE);
+        s_startup_sync_recovery_hits = 0;
         __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_seek_started, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&s_startup_seek_required, 0, __ATOMIC_RELEASE);
@@ -1219,6 +1261,37 @@ void esplus_sample_tick(uint64_t now_ms)
                     !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE) &&
                     catchup_state != CATCHUP_PENDING)
                     nudge_update(lead, now_ms);
+
+                if (__atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) ==
+                        STARTUP_SYNC_DEGRADED &&
+                    !__atomic_load_n(&s_startup_sync_recovered, __ATOMIC_ACQUIRE) &&
+                    play > 0 && fresh &&
+                    !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {
+                    int recovered_by_catchup =
+                        catchup_state == CATCHUP_COMPLETED &&
+                        esplus_cfg.catchup_ms > 0 &&
+                        depth_ms <= esplus_cfg.catchup_ms;
+                    int64_t nudge_error =
+                        (int64_t)lead - esplus_cfg.target_depth_ms;
+                    int recovered_by_nudge =
+                        esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE &&
+                        s_base_n >= NUDGE_BASE_TICKS &&
+                        nudge_error >= -NUDGE_HYST_MS &&
+                        nudge_error <= NUDGE_HYST_MS;
+                    if (recovered_by_catchup || recovered_by_nudge) {
+                        if (s_startup_sync_recovery_hits < 4)
+                            ++s_startup_sync_recovery_hits;
+                        if (s_startup_sync_recovery_hits >=
+                            (recovered_by_catchup ? 2u : 4u)) {
+                            __atomic_store_n(&s_startup_sync_recovered, 1,
+                                             __ATOMIC_RELEASE);
+                            MLT("startup sync: DEGRADED state recovered by %s; clearing convergence indicator",
+                                recovered_by_catchup ? "catch-up" : "NUDGE");
+                        }
+                    } else {
+                        s_startup_sync_recovery_hits = 0;
+                    }
+                }
 
                 if (play > 0 && esplus_cfg.catchup_ms > 0 &&
                     catchup_state == CATCHUP_IDLE &&
@@ -1861,6 +1934,8 @@ int esplus_create_open(void)
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
 
     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_sync_recovered, 0, __ATOMIC_RELEASE);
+    s_startup_sync_recovery_hits = 0;
     __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);
@@ -3062,6 +3137,8 @@ static void esplus_close_internal(void)
     __atomic_store_n(&s_video_start_completed_ms, 0, __ATOMIC_RELEASE);
 
     __atomic_store_n(&s_startup_sync_state, STARTUP_SYNC_CLOSED, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_startup_sync_recovered, 0, __ATOMIC_RELEASE);
+    s_startup_sync_recovery_hits = 0;
     __atomic_store_n(&s_session_active, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_expected_gen, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_startup_idr_ready, 0, __ATOMIC_RELEASE);

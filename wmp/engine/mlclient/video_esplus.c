@@ -223,6 +223,10 @@ static int video_transport_wait_for_presentation_locked(
 
     if (!entry || !__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE))
         return 1;
+    /* In ordinary preroll mode, do not establish a pacing epoch or delay
+     * packets until startup synchronization has reached a terminal state. */
+    if (!esplus_frame_pacing_ready())
+        return 1;
 
     now_ns = video_monotonic_ns();
     if (!now_ns) {

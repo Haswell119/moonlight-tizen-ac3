@@ -446,6 +446,10 @@ int ml_engine_low_latency_mode_active(void) {
   return esplus_low_latency_mode_active();
 }
 
+int ml_engine_video_sync_status(void) {
+  return esplus_video_sync_status();
+}
+
 int ml_engine_get_encryption_status(void) {
   return LiGetEncryptionStatus();
 }
@@ -888,7 +892,11 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
                 sizeof(config->low_latency_mode));
   int requested_low_latency_mode = has_low_latency_mode
       ? config->low_latency_mode : 0;
-  int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;
+  /* GameMode is authoritative. HostProtocol translates legacy mask-only
+   * requests into this boolean before crossing the managed/native boundary;
+   * never let a stale optional mask re-enable low latency against the user's
+   * explicit disabled preference. */
+  int game_mode = config->game_mode != 0;
   int low_latency_mode = game_mode ? 0x310 : 0;
   int frame_pacing_enabled = config->struct_size >=
       (int32_t)(offsetof(ml_engine_session_config, frame_pacing_enabled) +
@@ -896,6 +904,9 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
       ? config->frame_pacing_enabled : 0;
   if (requested_low_latency_mode != 0 && requested_low_latency_mode != 0x310)
     return GS_INVALID;
+  MLT("WMP session config requested_game_mode=%d legacy_low_latency_mask=0x%x effective_game_mode=%d effective_mask=0x%x frame_pacing=%d",
+      config->game_mode != 0, requested_low_latency_mode, game_mode,
+      low_latency_mode, frame_pacing_enabled);
 
   /* Normal preroll sessions retain the bounded legacy NUDGE policy.
    * ESPlusPlayer gates it on the effective DisablePreroll state, not this

@@ -140,6 +140,9 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out);
 /* 1 once the preliminary startup seek (if needed), target-generation IDR and
  * advancing native clock have established an acceptable startup position. */
 int ml_engine_video_ready(void);
+/* 0=syncing, 1=SYNCED or subsequently recovered, 2=startup seek pending,
+ * 3=DEGRADED and still converging, 4=inactive/not initialized. */
+int ml_engine_video_sync_status(void);
 int ml_engine_low_latency_mode_active(void);
 /* Debug-only SET ABI validation: A=video, B=audio, C=sequential A/V, D=parallel A/V, E=repeated A/V. */
 /* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual

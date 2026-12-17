@@ -526,7 +526,6 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     if (generation == 0) {
         generation = ++nextConnectionGeneration;
     }
-    ConnectionInterrupted = false;
     unlockTerminationState();
 
     AudioTransportEnabled = true;

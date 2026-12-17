@@ -58,34 +58,59 @@ void gs_pair_cancel(void) {
     pthread_mutex_unlock(&pairing_context_mutex);
 }
 
-static int parse_app_version_major(const char* version, int* major) {
+/*
+ * Parses the four numeric components used by GameStream appversion strings.
+ * Like moonlight-common-c's extractVersionQuadFromString(), each component
+ * may have a sign (Sunshine uses a negative fourth component). Unlike the
+ * upstream helper, malformed input and integer overflow are rejected.
+ */
+static int parse_app_version_quad(const char* version, int quad[4]) {
     const char* p;
-    long value = 0;
-    if (version == NULL || major == NULL || version[0] == '\0' ||
+    int i;
+
+    if (version == NULL || quad == NULL || version[0] == '\0' ||
         strlen(version) > 64)
         return 0;
+
     p = version;
-    if (*p < '0' || *p > '9')
-        return 0;
-    while (*p >= '0' && *p <= '9') {
-        value = value * 10 + (*p - '0');
-        if (value > 255)
+    for (i = 0; i < 4; i++) {
+        unsigned long value = 0;
+        unsigned long limit;
+        int negative = 0;
+
+        if (*p == '+' || *p == '-') {
+            negative = (*p == '-');
+            p++;
+        }
+        if (*p < '0' || *p > '9')
             return 0;
-        p++;
-    }
-    if (*p != '.')
-        return 0;
-    while (*p != '\0') {
-        if (*p == '.') {
-            if (p[1] < '0' || p[1] > '9')
+
+        limit = negative ? (unsigned long)INT_MAX + 1UL : (unsigned long)INT_MAX;
+        do {
+            unsigned int digit = (unsigned int)(*p - '0');
+            if (value > (limit - digit) / 10UL)
                 return 0;
-        } else if (*p < '0' || *p > '9') {
+            value = value * 10UL + digit;
+            p++;
+        } while (*p >= '0' && *p <= '9');
+
+        if (negative) {
+            quad[i] = value == (unsigned long)INT_MAX + 1UL
+                          ? INT_MIN : -(int)value;
+        } else {
+            quad[i] = (int)value;
+        }
+
+        if (i < 3) {
+            if (*p != '.')
+                return 0;
+            p++;
+        } else if (*p != '\0') {
             return 0;
         }
-        p++;
     }
-    *major = (int)value;
-    return value > 0;
+
+    return 1;
 }
 
 static int pairing_http_request(const char* url, const char* ppk,
@@ -545,7 +570,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     char* temporary_ppk_string = NULL;
     bool pairing_started = false;
     int serverMajorVersion;
-    int parsedMajorVersion = 0;
+    int parsedVersion[4] = { 0 };
     int hash_length;
     unsigned char* challenge_response_enc = NULL;
     unsigned char* challenge_response_data = NULL;
@@ -601,9 +626,16 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
         (server_info->gfe_version != NULL && strlen(server_info->gfe_version) > 64))
         return GS_INVALID;
     if (server_info->app_version != NULL) {
-        if (!parse_app_version_major(server_info->app_version, &parsedMajorVersion) ||
-            parsedMajorVersion != serverMajorVersion)
+        if (!parse_app_version_quad(server_info->app_version, parsedVersion) ||
+            parsedVersion[0] <= 0)
             return GS_INVALID;
+
+        /*
+         * appversion is the protocol's authoritative version quad. The
+         * separate server_major_version metadata must not reject valid
+         * signed components or override the generation used by pairing.
+         */
+        serverMajorVersion = parsedVersion[0];
     } else if (serverMajorVersion >= 7) {
         return GS_INVALID;
     }

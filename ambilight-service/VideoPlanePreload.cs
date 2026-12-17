@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 namespace TizenAmbilight
 {
@@ -27,7 +28,12 @@ namespace TizenAmbilight
             if (tz == IntPtr.Zero)
             {
                 string systemError = DlErr();
-                string stubPath = Path.Combine(StubDir, TzLib);
+                string stubPath = EnsureStubFile();
+                if (stubPath == null)
+                {
+                    PreloadStatus = "tzcapturec system unavailable; bundled stub invalid or missing: " + found;
+                    return;
+                }
                 tz = dlopen(stubPath, RTLD_NOW | RTLD_GLOBAL);
                 tzState = tz != IntPtr.Zero
                     ? "stub (system: " + systemError + ")"
@@ -60,6 +66,27 @@ namespace TizenAmbilight
                 tries += candidate + "=" + DlErr() + "; ";
             }
             PreloadStatus = "tzcapturec " + tzState + ", impl-sec " + tries + " found=[" + found + "]";
+        }
+
+        static string EnsureStubFile()
+        {
+            try
+            {
+                string payload = Path.Combine(StubDir, TzLib + ".b64");
+                if (!File.Exists(payload)) return null;
+                byte[] bytes = Convert.FromBase64String(File.ReadAllText(payload).Trim());
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] digest = sha.ComputeHash(bytes);
+                    string hex = BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
+                    if (hex != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0")
+                        return null;
+                }
+                string destination = Path.Combine(Path.GetTempPath(), TzLib);
+                File.WriteAllBytes(destination, bytes);
+                return destination;
+            }
+            catch { return null; }
         }
 
         static string FindImplLibs()

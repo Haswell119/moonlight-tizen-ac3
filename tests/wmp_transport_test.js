@@ -41,6 +41,15 @@ const simpleStunSource = fs.readFileSync(path.join(__dirname, '../moonlight-comm
 const wasmHttp = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
 const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad.js'), 'utf8');
 
+const deadzoneTestWindow = {};
+vm.runInNewContext(gamepadJs, {window: deadzoneTestWindow});
+assert.strictEqual(deadzoneTestWindow.GamepadDeadzone.applyVector(0.1, 0.1, 20).x, 0,
+  'a vector inside the configured radial deadzone must be suppressed');
+assert.strictEqual(deadzoneTestWindow.GamepadDeadzone.applyVector(0.3, 0.1, 20).x, 0.3,
+  'a vector outside the configured radial deadzone must retain its original X value');
+assert.strictEqual(deadzoneTestWindow.GamepadDeadzone.applyVector(0.3, 0.1, 20).y, 0.1,
+  'a vector outside the configured radial deadzone must retain its original Y value');
+
 assert.ok(messagesJs.includes('hostUsageStatsEnabled, args[37], args[38]') &&
   emssMain.includes('args[39].as<int>(), args[40].as<int>()'),
   'EMSS startup must forward the two deadzone values after the existing 39-argument contract');
@@ -848,6 +857,8 @@ Object.defineProperty(transportContext, 'DEBUG_MODE', {
   get: function() { return window.DEBUG_MODE; },
   set: function(value) { window.DEBUG_MODE = value; }
 });
+window.GamepadDeadzone = deadzoneTestWindow.GamepadDeadzone;
+window.getGamepadDeadzoneSettings = function() { return {left: 20, right: 40}; };
 vm.runInNewContext(source, transportContext);
 
 (async function() {
@@ -1048,6 +1059,38 @@ vm.runInNewContext(source, transportContext);
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.strictEqual(gamepadStateMessages().length, 3,
     'an immediate button update must cancel the stale queued analog sample');
+
+  // Independent deadzones must gate each stick without changing any value
+  // outside its radius or crossing the left/right axis pairs.
+  window.dispatchEvent({
+    type: 'esplusgamepadstate',
+    detail: {gamepadIndex: 0, buttons: neutralButtons, axes: [0.1, 0.1, 0.6, 0.1]}
+  });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const rightOnlyState = gamepadStateMessages()[gamepadStateMessages().length - 1];
+  assert.strictEqual(Number(rightOnlyState.arg_lsX), 0,
+    'the left stick must be neutralized inside its own 20% deadzone');
+  assert.strictEqual(Number(rightOnlyState.arg_lsY), 0,
+    'both left-stick axes must be neutralized together');
+  assert.strictEqual(Number(rightOnlyState.arg_rsX), Math.round(0.6 * 32767),
+    'the right stick must retain its original X value outside its independent 40% deadzone');
+  assert.strictEqual(Number(rightOnlyState.arg_rsY), -Math.round(0.1 * 32767),
+    'the right stick must retain its original Y orientation and magnitude');
+
+  window.dispatchEvent({
+    type: 'esplusgamepadstate',
+    detail: {gamepadIndex: 0, buttons: neutralButtons, axes: [0.3, 0.1, 0.1, 0.1]}
+  });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const leftOnlyState = gamepadStateMessages()[gamepadStateMessages().length - 1];
+  assert.strictEqual(Number(leftOnlyState.arg_lsX), Math.round(0.3 * 32767),
+    'the left stick must retain its original X value outside its independent 20% deadzone');
+  assert.strictEqual(Number(leftOnlyState.arg_lsY), -Math.round(0.1 * 32767),
+    'the left stick must retain its original Y orientation and magnitude');
+  assert.strictEqual(Number(leftOnlyState.arg_rsX), 0,
+    'the right stick must be neutralized inside its own 40% deadzone');
+  assert.strictEqual(Number(leftOnlyState.arg_rsY), 0,
+    'both right-stick axes must be neutralized together');
 
 
 

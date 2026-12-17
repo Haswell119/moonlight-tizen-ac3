@@ -232,15 +232,16 @@ assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
   'EMSS must retain persisted frame pacing, while native WMP must receive an ineffective zero value');
 assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
-  hostProtocol.includes('value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;') &&
+  hostProtocol.includes('TryInt(lowLatencyMode, out value.LowLatencyMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
   hostProtocol.includes('(value.GameMode != 0) != (value.LowLatencyMode != 0)') &&
   engineApi.includes('int game_mode = config->game_mode != 0;') &&
   !engineApi.includes('int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;') &&
-  engineApi.includes('int low_latency_mode = game_mode ? 0x310 : 0;') &&
+  engineApi.includes('int low_latency_mode = game_mode ?') &&
+  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(low_latency_mode);') &&
   engineApi.includes('game_mode, low_latency_mode);'),
-  'Game Mode must cross the WMP boundary as a boolean and be converted to the ESPlus mask exactly once, with legacy-mask compatibility');
+  'Game Mode must cross the WMP boundary as a boolean and reach the native ESPlus policy without JavaScript-side mask construction');
 
 assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
@@ -291,12 +292,16 @@ assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGame
   'WMP Cloud Game Mode must no longer call or link the AVOC route');
 
 assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
-  esplusPlayer.includes('phase=post_open_pre_prepare') &&
-  esplusPlayer.includes('s_requested_low_latency_mode'),
-  'low-latency mode must be configured on the shared ESPlus player after open independently of the retired flush test controls');
+  esplusPlayer.includes('static int s_low_latency_enabled;') &&
+  esplusPlayer.includes('static const int s_low_latency_modes[]') &&
+  esplusPlayer.includes('ESPLUS_LOW_LATENCY_GAME_MASK') &&
+  esplusPlayer.includes('ESPLUS_LOW_LATENCY_BASIC_MASK | ESPLUS_LOW_LATENCY_AUDIO') &&
+  esplusPlayer.includes('ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_SYNC') &&
+  esplusPlayer.includes('wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, &raw_status)') &&
+  esplusPlayer.includes('phase=post_open_pre_prepare'),
+  'low-latency policy must negotiate named flag combinations on the shared ESPlus player after open');
 
-assert.ok(hostProtocol.includes('(value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310)') &&
-  hostProtocol.includes('value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;') &&
+assert.ok(hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
   engineApiHeader.includes('int32_t game_mode;') &&
@@ -304,16 +309,16 @@ assert.ok(hostProtocol.includes('(value.LowLatencyMode != 0 && value.LowLatencyM
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
   engineApiCs.includes('public int LowLatencyMode;') &&
   messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
-  !messagesJs.includes("(args[28] === true || args[28] === 1 || args[28] === 'true') ? 0x310 : 0") &&
   !messagesJs.includes('WMP_ESPLUS_LOW_LATENCY_MODE') &&
   engineApi.includes('MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x"') &&
   !engineApi.includes('MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode)'),
-  'the Game Mode boolean must cross the managed/native ABI and be converted to the approved ESPlus mask by the host/native policy, not JavaScript');
+  'the Game Mode boolean must cross the managed/native ABI, with mask construction kept out of JavaScript');
 
 assert.ok(esplusPlayer.includes('low_latency.status == WMP_ESPLUS_CALL_SUCCESS') &&
-  esplusPlayer.includes('(s_requested_low_latency_mode & 0x200) != 0') &&
-  esplusPlayer.includes('__atomic_store_n(&s_disable_preroll, 1, __ATOMIC_RELEASE)'),
-  'DisablePreroll startup policy must be enabled only after ESPlus accepts the requested native mask');
+  esplusPlayer.includes('(selected_mode & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) != 0') &&
+  esplusPlayer.includes('__atomic_store_n(&s_disable_preroll, 1, __ATOMIC_RELEASE)') &&
+  esplusPlayer.includes('__atomic_store_n(&s_disable_preroll, 0, __ATOMIC_RELEASE)'),
+  'DisablePreroll startup policy must be enabled only when ESPlus accepts a selected mode containing the named flag');
 
 assert.ok(esplusPlayer.includes('(!preroll_ready && !disable_preroll)') &&
   esplusPlayer.includes('audio_enabled && !disable_preroll') &&

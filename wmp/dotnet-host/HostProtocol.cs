@@ -2443,7 +2443,6 @@ namespace MoonlightWmpHost
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
             int lastAudioProcessingRoute = -1;
-            int lastStartupSyncIndicator = -1;
             string diagnostic = null;
             int terminationCode = 0;
             DateTime nextDiagnosticLog = DateTime.UtcNow.AddSeconds(1);

@@ -2146,7 +2146,7 @@ const Views = {
     },
   },
   InputSettings: {
-    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','leftStickDeadzoneSlider','rightStickDeadzoneSlider','selectHoldStreamMenuBtn','flipABfaceButtonsBtn','flipXYfaceButtonsBtn']),
+    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectHoldStreamMenuBtn','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','leftStickDeadzoneSlider','rightStickDeadzoneSlider']),
     up: function() { this.view.prevOption(); focusElement(this.view.current()); },
     down: function() { this.view.nextOption(); focusElement(this.view.current()); },
     left: function() { var e=document.getElementById(this.view.current()); if(e&&e.classList.contains('stick-deadzone-slider')){e.stepDown();e.dispatchEvent(new Event('input',{bubbles:true}));} },

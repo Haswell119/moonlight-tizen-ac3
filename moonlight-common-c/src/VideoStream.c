@@ -3,7 +3,7 @@
 
 /*
  * Route WMP video diagnostics through Common C's normal log callback.
- * Limelog() is wired to the application's logMessage callback by LC_LOG;
+ * Limelog() is wired to the process-wide LiSetLoggingCallback handler;
  * stderr and getenv() are not reliable channels in the Tizen WASM runtime.
  */
 #define WMP_VDIAG(format, ...) \

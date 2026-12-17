@@ -79,7 +79,6 @@ function startESPlusPlayerSession(args, sessionId) {
     gfeVer: args[9],
     rtspUrl: args[10],
     codecMode: args[11],
-    framePacing: args[12] === true || args[12] === 1 || args[12] === 'true',
     debugMode: typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE === true,
     audioEnabled: (args[18] === 'ESPLUSPLAYER' || args[18] === 'WMP') && args[35] !== 'DISABLED',
     mouseEmulation: args[15] === true || args[15] === 1 || args[15] === 'true',

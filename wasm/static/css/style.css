@@ -2660,6 +2660,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background-color: var(--theme-accent);
 }
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
+.leftStickDeadzoneMenu, .rightStickDeadzoneMenu,
 .languageMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
 .videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__container {
@@ -2667,6 +2668,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
+.leftStickDeadzoneMenu, .rightStickDeadzoneMenu,
 .languageMenu, .streamingEngineMenu, .ambientBackgroundMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
 .videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__outline {
@@ -2674,59 +2676,21 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     top: 2.5px !important;
     border-radius: 0 0 8px 8px;
 }
-.videoBitrateMenu, .performanceStatsOpacityMenu, .audioJitterMenu {
+.videoBitrateMenu, .performanceStatsOpacityMenu, .audioJitterMenu,
+.leftStickDeadzoneMenu, .rightStickDeadzoneMenu {
     background-color: var(--theme-surface-deep);
     display: flex;
     align-items: center;
 }
-.videoBitrateMenu, .audioJitterMenu, .mdl-menu__container {
+.videoBitrateMenu, .audioJitterMenu, .leftStickDeadzoneMenu, .rightStickDeadzoneMenu, .mdl-menu__container {
     height: 20% !important;
 }
 .mdl-slider {
     width: 74rem;
 }
-/* Inline stick deadzone sliders follow the same MDL sizing pattern as Video bitrate.
-   MDL wraps each upgraded input in .mdl-slider__container, so size that wrapper
-   and let the slider fill it instead of inheriting the global 74rem width. */
-.stick-deadzone-control {
-    display: flex;
-    align-items: center;
-    box-sizing: border-box;
-    width: 59.4%;
-    min-width: 0;
-    margin-top: 8px;
-}
-.stick-deadzone-control > .mdl-slider__container {
-    flex: 1 1 0;
-    width: auto !important;
-    min-width: 0;
-    max-width: 100%;
-    margin: 0;
-}
-.stick-deadzone-control > .mdl-slider__container > .stick-deadzone-slider,
-.stick-deadzone-control > .stick-deadzone-slider {
-    box-sizing: border-box;
-    display: block;
-    flex: 1 1 0;
-    width: 100% !important;
-    min-width: 0;
-    max-width: 100%;
-    margin: 0;
-}
-.stick-deadzone-control > span {
-    display: inline-block;
-    flex: 0 0 58px;
-    width: 58px;
-    margin-left: 12px;
-    color: var(--theme-text-primary);
-    font-size: 1.45rem;
-    text-align: right;
-}
-.stick-deadzone-slider:focus {
-    outline: 2px solid var(--theme-accent);
-    outline-offset: 7px;
-}
-.videoBitrateMenu > .mdl-slider__container {
+.videoBitrateMenu > .mdl-slider__container,
+.leftStickDeadzoneMenu > .mdl-slider__container,
+.rightStickDeadzoneMenu > .mdl-slider__container {
     flex: 1 1 0;
     width: auto !important;
     min-width: 0;

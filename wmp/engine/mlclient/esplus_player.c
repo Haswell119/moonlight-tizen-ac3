@@ -37,9 +37,6 @@
 #if defined(__GNUC__)
 extern uint64_t VidEsplus_GetTransportGeneration(void) __attribute__((weak));
 #endif
-#ifdef WMP_ESPLUS_PACING_HARNESS
-#endif
-
 #define WMP_ESPLUS_ERROR_NOT_SUPPORTED_FORMAT 0xfe6c1008u
 
 /*
@@ -342,7 +339,7 @@ static volatile uint64_t s_audio_preroll_first_ns, s_audio_preroll_packets, s_au
 static volatile uint64_t s_audio_before_prepare, s_audio_before_ready;
 static volatile uint32_t s_audio_preroll_codec;
 static int s_audio_preroll_timed_out;
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
 static volatile int s_test_video_feed_enabled = -1;
 static volatile int s_test_video_ready = -1;
 #endif
@@ -533,7 +530,7 @@ uint64_t esplus_mono_ms(void);
 
 int esplus_video_ready(void)
 {
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
     int test_override = __atomic_load_n(&s_test_video_ready, __ATOMIC_ACQUIRE);
     if (test_override >= 0)
         return test_override;
@@ -805,7 +802,7 @@ static void *prepare_watchdog_worker(void *unused)
     return NULL;
 }
 
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
 int esplus_prepare_watchdog_test_fire(int stage, unsigned callback_mask,
                                       int stale_player, int stale_transport)
 {
@@ -886,7 +883,7 @@ static int prepare_watchdog_worker_start(void)
 }
 int esplus_video_feed_enabled(void)
 {
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
     int override = __atomic_load_n(&s_test_video_feed_enabled, __ATOMIC_ACQUIRE);
     if (override >= 0) return override;
 #endif
@@ -894,7 +891,7 @@ int esplus_video_feed_enabled(void)
         (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
          __atomic_load_n(&s_prepared, __ATOMIC_ACQUIRE) && s_prepare_ok);
 }
-#ifdef WMP_ESPLUS_PACING_HARNESS
+#ifdef WMP_ESPLUS_TRANSPORT_TEST_HOOKS
 void esplus_video_feed_test_set(int enabled)
 {
     __atomic_store_n(&s_test_video_feed_enabled, enabled, __ATOMIC_RELEASE);

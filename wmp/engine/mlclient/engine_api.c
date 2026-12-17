@@ -231,11 +231,22 @@ static int cc_log_is_important(const char *line) {
   return 0;
 }
 
-/* Limelight passes a preformatted line; never interpret it as a format string. */
+/* Common C invokes this vprintf-style callback concurrently from its worker threads. */
 static void cl_logMessage(const char *format, ...) {
-  mldiag_cc_line(format);
-  if (!cc_log_is_important(format)) return;
-  MLT("cc: %s", format);
+  char message[1024];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+  mldiag_cc_line(message);
+  if (!cc_log_is_important(message)) return;
+  MLT("cc: %s", message);
+}
+
+static pthread_once_t g_common_c_logging_once = PTHREAD_ONCE_INIT;
+
+static void configure_common_c_logging(void) {
+  LiSetLoggingCallback(cl_logMessage);
 }
 
 static void cl_stageStarting(int stage) {
@@ -251,6 +262,8 @@ static void cl_stageComplete(int stage) {
 /* Shared tail of both start paths: callbacks, LiStartConnection, input.
    Uses g_sc/g_si. Returns 0 or 1 (LiStartConnection failed). */
 static int start_connection(void) {
+  /* Register once before any Common C API call; the callback is process-global. */
+  pthread_once(&g_common_c_logging_once, configure_common_c_logging);
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   g_stream_info_last_time_ms = 0;  /* First poll establishes the post-handshake baseline. */
   g_stream_info_last_video_bytes = 0;
@@ -329,7 +342,6 @@ static int start_connection(void) {
   cl.connectionTerminatedEx = cl_connTerminatedEx;
   cl.connectionGenerationStarted = cl_connectionGenerationStarted;
   cl.connectionStatusUpdate = cl_connectionStatusUpdate;
-  cl.logMessage = cl_logMessage;
 
   MLT("LiStartConnection %dx%d@%d %dkbps fmt=0x%x audio=0x%x pkt=%d", g_sc.width, g_sc.height, g_sc.fps,
       g_sc.bitrate, g_sc.supportedVideoFormats, g_sc.audioConfiguration, g_sc.packetSize);

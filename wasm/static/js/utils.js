@@ -571,11 +571,11 @@ NvHTTP.prototype = {
     }
 
     var serverStatus = $root.find('state').text().trim();
-    if (serverStatus) {
-      this.serverState = serverStatus;
-      // Detect GFE by its historical "MJOLNIR" codename, which was never used by any third-party server
-      this.isNvidiaServerSoftware = serverStatus.includes('MJOLNIR');
-    }
+    // Refresh family metadata on every server-info response. A missing state
+    // must clear an earlier classification rather than reuse stale evidence.
+    this.serverState = serverStatus;
+    // Detect GFE by its historical "MJOLNIR" codename, which was never used by any third-party server.
+    this.isNvidiaServerSoftware = serverStatus.includes('MJOLNIR');
 
     // GFE 2.8 started keeping current game set to the last game played. As a result, it no longer
     // has the semantics that its name would indicate. To contain the effects of this change as much

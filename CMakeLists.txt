@@ -87,9 +87,10 @@ set_target_properties(moonlight-common-c
             "-s USE_CRYPTO=1 -s USE_SSL=1")
 
 add_library(libgamestream STATIC
+    # Upstream HTTP transport. The client/XML layer remains excluded until
+    # the Expat dependency has an acceptable security baseline.
     libgamestream/http.c
-    libgamestream/mkcert.c
-    libgamestream/pairing.c
+    # Project-owned libuuid compatibility, kept outside upstream libgamestream.
     compat/uuid/uuid.c
 )
 target_include_directories(libgamestream PUBLIC

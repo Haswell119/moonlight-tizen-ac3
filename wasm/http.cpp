@@ -1,7 +1,7 @@
 #include "moonlight_wasm.hpp"
 
 #include <http.h>
-#include <http_compat.h>
+#include <http/http_compat.h>
 #include <errors.h>
 #include <string.h>
 

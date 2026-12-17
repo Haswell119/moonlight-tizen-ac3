@@ -1,6 +1,7 @@
 const Controller = (function() {
   let pollingInterval = null;
   const gamepads = {};
+  // Gate-only radial filtering: preserve the original axis response outside the configured radius.
   const gamepadDeadzone = {
     getSettings:function(){return typeof window.getGamepadDeadzoneSettings==='function'?window.getGamepadDeadzoneSettings():{left:0,right:0};},
     isOutside:function(x,y,p){var d=Math.max(0,Math.min(50,Number(p)||0))/100;return Math.sqrt(x*x+y*y)>d;},

@@ -653,11 +653,11 @@ bool PltGenerateRandomData(unsigned char* data, int length) {
     if (length == 0) return true;
 #ifdef USE_PSA_CRYPTO
     if (psa_crypto_init() != PSA_SUCCESS) {
-        Limelog("Initializing PSA crypto failed!\\n");
+        Limelog("Initializing PSA crypto failed!\n");
         return false;
     }
     if (psa_generate_random(data, (size_t)length) != PSA_SUCCESS) {
-        Limelog("Generating random data failed!\\n");
+        Limelog("Generating random data failed!\n");
         return false;
     }
     return true;
@@ -702,7 +702,7 @@ static char* copyBioToString(BIO* bio) {
     result = malloc(mem->length + 1);
     if (result == NULL) return NULL;
     memcpy(result, mem->data, mem->length);
-    result[mem->length] = '\\0';
+    result[mem->length] = '\0';
     return result;
 }
 
@@ -784,7 +784,7 @@ bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
     *certPem = NULL;
     *keyPem = NULL;
     if (key == NULL || key->pkey == NULL || commonName == NULL ||
-        commonName[0] == '\\0' || strlen(commonName) > 64 ||
+        commonName[0] == '\0' || strlen(commonName) > 64 ||
         validityDays == 0 || validityDays > (uint32_t)(INT_MAX - 2)) return false;
 
     now = time(NULL);
@@ -845,19 +845,3 @@ cleanup:
     return success;
 }
 #endif
-void PltGenerateRandomData(unsigned char* data, int length) {
-#ifdef USE_PSA_CRYPTO
-    if (psa_crypto_init() != PSA_SUCCESS) {
-        Limelog("Initializing PSA crypto failed!\n");
-        LC_ASSERT(false);
-        return;
-    }
-
-    if (psa_generate_random(data, length) != PSA_SUCCESS) {
-        Limelog("Generating random data failed!\n");
-        LC_ASSERT(false);
-    }
-#else
-    RAND_bytes(data, length);
-#endif
-}

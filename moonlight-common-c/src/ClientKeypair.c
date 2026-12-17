@@ -31,43 +31,43 @@ PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG* config) {
     char* certPem = NULL;
     char* keyPem = NULL;
 
-    if (algorithm != NULL && algorithm[0] != '\\0' && strcmp(algorithm, "RSA") != 0) {
-        Limelog("Unsupported client key algorithm: %s\\n", algorithm);
+    if (algorithm != NULL && algorithm[0] != '\0' && strcmp(algorithm, "RSA") != 0) {
+        Limelog("Unsupported client key algorithm: %s\n", algorithm);
         return NULL;
     }
-    if ((algorithm == NULL || algorithm[0] == '\\0') &&
-        parameter != NULL && parameter[0] != '\\0') {
-        Limelog("Client key parameter requires an explicit algorithm\\n");
+    if ((algorithm == NULL || algorithm[0] == '\0') &&
+        parameter != NULL && parameter[0] != '\0') {
+        Limelog("Client key parameter requires an explicit algorithm\n");
         return NULL;
     }
-    if (parameter != NULL && parameter[0] != '\\0') {
+    if (parameter != NULL && parameter[0] != '\0') {
         parsedBits = strtol(parameter, &end, 10);
-        if (end == parameter || *end != '\\0' || parsedBits <= 0 || parsedBits > INT_MAX) {
-            Limelog("Invalid RSA client key size\\n");
+        if (end == parameter || *end != '\0' || parsedBits <= 0 || parsedBits > INT_MAX) {
+            Limelog("Invalid RSA client key size\n");
             return NULL;
         }
         keyBits = (int)parsedBits;
     }
 
-    if (commonName == NULL || commonName[0] == '\\0') commonName = DEFAULT_CLIENT_CERT_CN;
+    if (commonName == NULL || commonName[0] == '\0') commonName = DEFAULT_CLIENT_CERT_CN;
     if (strlen(commonName) > 64) {
-        Limelog("Client certificate Common Name exceeds 64 bytes\\n");
+        Limelog("Client certificate Common Name exceeds 64 bytes\n");
         return NULL;
     }
     if (validityDays == 0) validityDays = DEFAULT_CLIENT_CERT_VALIDITY_DAYS;
     if (validityDays > (uint32_t)(INT_MAX - 2)) {
-        Limelog("Invalid client certificate validity period\\n");
+        Limelog("Invalid client certificate validity period\n");
         return NULL;
     }
 
     privateKey = PltGenerateRsaPrivateKey(keyBits);
     if (privateKey == NULL) {
-        Limelog("Failed to generate RSA client private key\\n");
+        Limelog("Failed to generate RSA client private key\n");
         goto cleanup;
     }
     if (!PltGenerateSelfSignedCertAndKeyPem(privateKey, commonName, validityDays,
                                              &certPem, &keyPem)) {
-        Limelog("Failed to generate client certificate PEM\\n");
+        Limelog("Failed to generate client certificate PEM\n");
         goto cleanup;
     }
 

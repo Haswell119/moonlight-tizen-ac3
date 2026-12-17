@@ -22,6 +22,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <curl/curl.h>
 #include <pthread.h>
 
@@ -34,17 +35,26 @@ extern EVP_PKEY *g_PrivateKey;
 
 static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp)
 {
-  size_t realsize = size * nmemb;
   PHTTP_DATA mem = (PHTTP_DATA)userp;
- 
-  mem->memory = realloc(mem->memory, mem->size + realsize + 1);
-  if(mem->memory == NULL)
+  size_t realsize;
+  void *new_memory;
+
+  if (size != 0 && nmemb > SIZE_MAX / size)
     return 0;
- 
+
+  realsize = size * nmemb;
+  if (mem->size == SIZE_MAX || realsize > SIZE_MAX - mem->size - 1)
+    return 0;
+
+  new_memory = realloc(mem->memory, mem->size + realsize + 1);
+  if (new_memory == NULL)
+    return 0;
+
+  mem->memory = new_memory;
   memcpy(&(mem->memory[mem->size]), contents, realsize);
   mem->size += realsize;
   mem->memory[mem->size] = 0;
- 
+
   return realsize;
 }
 

@@ -1,0 +1,126 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../wmp/engine/mlclient/frame_pacer_runtime.h"
+
+#define NS_PER_MS 1000000ull
+#define NS_PER_S 1000000000ull
+
+static void test_first_frame_never_waits(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    assert(wmp_frame_pacer_plan(&state, 1, 0, 16666667ull,
+                                NS_PER_S, &plan) == 0);
+    assert(plan.next.origin_set);
+    assert(plan.next.pts_origin_ns == 0);
+    assert(plan.next.mono_origin_ns == NS_PER_S);
+}
+
+static void test_early_frames_wait_only_until_deadline(void)
+{
+    static const uint64_t durations[] = {
+        8333333ull, 16666667ull, 33333333ull
+    };
+    size_t i;
+    for (i = 0; i < sizeof(durations) / sizeof(durations[0]); ++i) {
+        wmp_frame_pacer_state_t state = {0};
+        wmp_frame_pacer_plan_t plan;
+        uint64_t duration = durations[i];
+        uint64_t now = 10 * NS_PER_S;
+        assert(wmp_frame_pacer_plan(&state, 1, 0, duration, now, &plan) == 0);
+        state = plan.next;
+        assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
+                                     now + duration / 4, &plan) == 1);
+        assert(plan.wait);
+        assert(plan.deadline_ns > now + duration / 4);
+        assert(plan.deadline_ns - (now + duration / 4) <= duration);
+        assert(plan.deadline_ns - (now + duration / 4) <=
+               WMP_FRAME_PACING_MAX_WAIT_NS);
+    }
+}
+
+static void test_on_time_and_late_frames_are_immediate(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    const uint64_t duration = 16666667ull;
+    const uint64_t origin = 20 * NS_PER_S;
+    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
+    state = plan.next;
+    assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
+        origin + duration - WMP_FRAME_PACING_MARGIN_NS, &plan) == 0);
+    assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
+        origin + duration + 2 * NS_PER_MS, &plan) == 0);
+}
+
+static void test_discontinuities_never_create_long_waits(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    const uint64_t duration = 16666667ull;
+    const uint64_t origin = 30 * NS_PER_S;
+    const uint64_t discontinuity_now = origin + 2 * NS_PER_MS;
+    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
+    state = plan.next;
+    assert(wmp_frame_pacer_plan(&state, 1, duration * 8, duration,
+                                discontinuity_now, &plan) == 0);
+    assert(plan.next.pts_origin_ns == duration * 8);
+    assert(plan.next.mono_origin_ns == discontinuity_now);
+}
+
+static void test_stale_epoch_is_bounded_to_one_frame(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    const uint64_t duration = 16666667ull;
+    const uint64_t origin = 40 * NS_PER_S;
+    const uint64_t now = origin + duration * 4;
+    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
+    state = plan.next;
+    /* A one-frame PTS step whose absolute deadline is now stale must not
+     * trigger a wait beyond one nominal frame interval. */
+    assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
+                                now - duration / 4, &plan) == 0);
+    assert(plan.next.pts_origin_ns == duration);
+    assert(plan.next.mono_origin_ns == now - duration / 4);
+}
+
+static void test_bursts_bypass_wait_and_drain(void)
+{
+    assert(wmp_frame_pacer_should_wait(1, 1));
+    assert(!wmp_frame_pacer_should_wait(1, 2));
+    assert(!wmp_frame_pacer_should_wait(1, 8));
+    assert(!wmp_frame_pacer_should_wait(0, 1));
+    assert(!wmp_frame_pacer_should_wait(-1, 1));
+}
+
+static void test_regressions_and_unknown_duration_fail_open(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    const uint64_t duration = 16666667ull;
+    const uint64_t origin = 50 * NS_PER_S;
+    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
+    state = plan.next;
+    assert(wmp_frame_pacer_plan(&state, 1, duration / 2, 0,
+                                origin + NS_PER_MS, &plan) == 0);
+    assert(plan.next.mono_origin_ns == origin + NS_PER_MS);
+    assert(wmp_frame_pacer_plan(&state, 1, duration / 2, duration,
+                                origin + 2 * NS_PER_MS, &plan) == 0);
+}
+
+int main(void)
+{
+    test_first_frame_never_waits();
+    test_early_frames_wait_only_until_deadline();
+    test_on_time_and_late_frames_are_immediate();
+    test_discontinuities_never_create_long_waits();
+    test_stale_epoch_is_bounded_to_one_frame();
+    test_bursts_bypass_wait_and_drain();
+    test_regressions_and_unknown_duration_fail_open();
+    puts("frame_pacer_runtime_test: all tests passed");
+    return 0;
+}

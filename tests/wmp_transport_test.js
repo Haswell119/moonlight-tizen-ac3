@@ -114,6 +114,24 @@ assert.ok(messagesJs.includes("framePacing: args[12] === true || args[12] === 1 
   engineApi.includes('VidEsplus_SetFramePacingEnabled(frame_pacing_enabled)'),
   'the existing frame-pacing preference must cross the web, managed host and versioned native session ABI exactly once');
 
+assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
+  hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
+  hostProtocol.includes('value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;') &&
+  hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
+  hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
+  hostProtocol.includes('(value.GameMode != 0) != (value.LowLatencyMode != 0)') &&
+  engineApi.includes('config->game_mode, low_latency_mode);'),
+  'Game Mode must cross the WMP boundary as a boolean and be converted to the ESPlus mask exactly once, with legacy-mask compatibility');
+
+assert.ok(settingsJs.includes('gameModePreferenceWritePromise = gameModePreferenceWritePromise.then') &&
+  settingsJs.includes('gameModePreferenceWritePromise\n    ])') &&
+  !settingsJs.includes('function saveGameMode() {\n  setTimeout(() => {'),
+  'a just-disabled Game Mode preference must be committed before a new stream snapshot can read it');
+
+assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
+  !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
+  'WMP diagnostics must describe the native synchronization policy rather than the obsolete disabled-policy message');
+
 const framePacingWaitStart = videoEsplus.indexOf('static int video_transport_wait_for_presentation_locked(');
 const framePacingWaitEnd = videoEsplus.indexOf('void VidEsplus_SetFramePacingEnabled', framePacingWaitStart);
 const framePacingWait = videoEsplus.slice(framePacingWaitStart, framePacingWaitEnd);

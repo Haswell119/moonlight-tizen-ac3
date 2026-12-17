@@ -790,5 +790,8 @@
   "channels (few)": "canaux",
   "Left stick deadzone": "Zone morte du stick gauche",
   "Right stick deadzone": "Zone morte du stick droit",
-  "- Ignores small stick movements within the selected radius.": "- Ignore les petits mouvements du stick qui restent dans le rayon sélectionné."
+  "- Ignores small stick movements within the selected radius.": "- Ignore les petits mouvements du stick qui restent dans le rayon sélectionné.",
+  "Left gamepad stick deadzone": "Zone morte du stick gauche de la manette",
+  "Right gamepad stick deadzone": "Zone morte du stick droit de la manette",
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignore les petits mouvements du stick de la manette dans le rayon sélectionné."
 }

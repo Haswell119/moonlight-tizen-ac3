@@ -325,6 +325,8 @@ static void VideoReceiveThreadProc(void* context) {
             continue;
         }
 
+        atomic_fetch_add_explicit(&rtpQueue.stats.byteCountReceived, (uint32_t)err, memory_order_relaxed);
+
         receivedPackets++;
         receivedBytes += (uint64_t)err;
         lastPacketMs = PltGetMillis();

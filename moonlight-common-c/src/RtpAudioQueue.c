@@ -29,6 +29,7 @@ void RtpaInitializeQueue(PRTP_AUDIO_QUEUE queue) {
     atomic_init(&queue->stats.packetCountOOS, 0);
     atomic_init(&queue->stats.packetCountInvalid, 0);
     atomic_init(&queue->stats.packetCountFecInvalid, 0);
+    atomic_init(&queue->stats.byteCountReceived, 0);
 
     // We will start in the synchronizing state, where we wait for the first
     // full FEC block before reporting losses, out of order packets, etc.
@@ -789,4 +790,5 @@ void RtpaGetStats(PRTP_AUDIO_QUEUE queue, PRTP_AUDIO_STATS stats) {
     stats->packetCountOOS = atomic_load_explicit(&queue->stats.packetCountOOS, memory_order_relaxed);
     stats->packetCountInvalid = atomic_load_explicit(&queue->stats.packetCountInvalid, memory_order_relaxed);
     stats->packetCountFecInvalid = atomic_load_explicit(&queue->stats.packetCountFecInvalid, memory_order_relaxed);
+    stats->byteCountReceived = atomic_load_explicit(&queue->stats.byteCountReceived, memory_order_relaxed);
 }

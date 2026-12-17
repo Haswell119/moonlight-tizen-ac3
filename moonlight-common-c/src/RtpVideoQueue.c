@@ -27,6 +27,7 @@ void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue) {
     atomic_init(&queue->stats.packetCountOOS, 0);
     atomic_init(&queue->stats.packetCountInvalid, 0);
     atomic_init(&queue->stats.packetCountFecInvalid, 0);
+    atomic_init(&queue->stats.byteCountReceived, 0);
 
     queue->currentFrameNumber = 1;
     queue->multiFecCapable = APP_VERSION_AT_LEAST(7, 1, 431);
@@ -848,4 +849,5 @@ void RtpvGetStats(PRTP_VIDEO_QUEUE queue, PRTP_VIDEO_STATS stats) {
     stats->packetCountOOS = atomic_load_explicit(&queue->stats.packetCountOOS, memory_order_relaxed);
     stats->packetCountInvalid = atomic_load_explicit(&queue->stats.packetCountInvalid, memory_order_relaxed);
     stats->packetCountFecInvalid = atomic_load_explicit(&queue->stats.packetCountFecInvalid, memory_order_relaxed);
+    stats->byteCountReceived = atomic_load_explicit(&queue->stats.byteCountReceived, memory_order_relaxed);
 }

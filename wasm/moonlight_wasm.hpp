@@ -174,7 +174,7 @@ class MoonlightInstance {
   MessageResult CancelRequest();
 
   void STUN(int callbackId);
-  void Pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
+  void Pair(int callbackId, std::string serverMajorVersion, std::string appVersion, std::string gfeVersion, int serverFamily, int httpsPort, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan(int callbackId, std::string macAddress);
 
   virtual ~MoonlightInstance();
@@ -314,7 +314,7 @@ class MoonlightInstance {
 
   void OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse);
   void STUN_private(int callbackId);
-  void Pair_private(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
+  void Pair_private(int callbackId, std::string serverMajorVersion, std::string appVersion, std::string gfeVersion, int serverFamily, int httpsPort, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan_private(int callbackId, std::string macAddress);
 
   void LockMouse();

@@ -4,8 +4,6 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const os = require('os');
-const { execFileSync } = require('child_process');
 
 const pendingMessages = [];
 const debugEntries = [];
@@ -19,8 +17,9 @@ const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlcl
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
-const framePacerRuntime = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/frame_pacer_runtime.h'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
+const navigationJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
 const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/audio_opus.c'), 'utf8');
@@ -105,18 +104,28 @@ assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
   engineApi.includes('(long long)combined_decoded - (long long)combined_rendered'),
   'persistent pipeline telemetry must expose the signed decoded/rendered interval delta');
 
-assert.ok(messagesJs.includes("framePacing: args[12] === true || args[12] === 1 || args[12] === 'true'") &&
-  hostProtocol.includes('TryBool(framePacing, out value.FramePacing)') &&
-  hostProtocol.includes('nativeConfig.FramePacingEnabled = request.FramePacing') &&
+assert.ok(!messagesJs.includes('framePacing: args[12]') &&
+  !hostProtocol.includes('FramePacing') &&
   engineApiCs.includes('public int ReservedFramePacingAbi;') &&
-  engineApiCs.includes('public int FramePacingEnabled;') &&
+  engineApiCs.includes('public int ReservedFramePacing;') &&
   engineApiHeader.includes('int32_t reserved_frame_pacing_abi;') &&
-  engineApiHeader.includes('int32_t frame_pacing_enabled;') &&
-  engineApi.includes('offsetof(ml_engine_session_config, frame_pacing_enabled) +') &&
-  engineApi.includes('sizeof(config->frame_pacing_enabled)') &&
-  engineApi.includes('VidEsplus_SetFramePacingEnabled(frame_pacing_enabled)'),
-  'the existing frame-pacing preference must cross the web, managed host and versioned native session ABI exactly once');
+  engineApiHeader.includes('int32_t reserved_frame_pacing;') &&
+  !engineApi.includes('frame_pacing_enabled') &&
+  !engineApi.includes('VidEsplus_SetFramePacingEnabled'),
+  'the native WMP protocol and ABI must not consume the persisted EMSS frame-pacing preference');
 
+assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
+  settingsJs.includes("$('#videoFramePacingOption').toggle(selectedEngine === 'EMSS')") &&
+  settingsJs.includes('updateFramePacingSettingAvailability(engine);') &&
+  navigationJs.includes("document.getElementById('videoFramePacingOption').style.display === 'none'") &&
+  !videoEsplus.includes('frame_pacer') &&
+  !videoEsplus.includes('VidEsplus_SetFramePacingEnabled') &&
+  videoEsplus.includes('(void)entry;\n    return 1;'),
+  'frame pacing must be visible and navigable only for EMSS, and the native ESPlus transport must submit without pacing');
+
+assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
+  messagesJs.includes('return Module.startStream(startStreamArgs);'),
+  'EMSS must continue receiving the persisted frame-pacing preference through its existing startStream arguments');
 assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;') &&
@@ -133,20 +142,6 @@ assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up 
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
   'WMP diagnostics must describe the native synchronization policy rather than the obsolete disabled-policy message');
 
-const framePacingWaitStart = videoEsplus.indexOf('static int video_transport_wait_for_presentation_locked(');
-const framePacingWaitEnd = videoEsplus.indexOf('void VidEsplus_SetFramePacingEnabled', framePacingWaitStart);
-const framePacingWait = videoEsplus.slice(framePacingWaitStart, framePacingWaitEnd);
-assert.ok(framePacingWait.includes('!esplus_frame_pacing_ready()') &&
-  esplusPlayer.includes('int esplus_frame_pacing_ready(void)') &&
-  esplusPlayer.includes('state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED'),
-  'normal-mode frame pacing must wait until startup sync is SYNCED or DEGRADED, while DisablePreroll bypasses that gate');
-
-assert.ok(framePacerRuntime.includes('pts_ns - plan->next.last_pts_ns > frame_duration_ns') &&
-  framePacerRuntime.includes('deadline_ns - now_ns > frame_duration_ns') &&
-  framePacerRuntime.includes('wmp_frame_pacer_should_wait(int plan_result, uint32_t queue_depth)') &&
-  videoEsplus.includes('entry->packet.pts_ns, entry->packet.duration_ns, now_ns, &plan') &&
-  framePacingWait.split('wmp_frame_pacer_should_wait(plan_result, video_transport_queue_depth())').length - 1 === 2,
-  'frame pacing must bound waits to one frame interval, re-anchor discontinuities, and bypass waits when a burst is queued');
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
 const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);
@@ -1532,19 +1527,6 @@ vm.runInNewContext(source, transportContext);
   assert.ok(settingsJs.includes("selectedEngineForAudioWarmup !== 'ESPLUSPLAYER'") &&
     settingsJs.includes('startAudioScheduler();'),
     'the WASM stream audio scheduler must not be initialized for native ESPlusPlayer sessions');
-
-  const framePacerTestDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmp-frame-pacer-'));
-  const framePacerTestBinary = path.join(framePacerTestDir, 'frame_pacer_runtime_test');
-  try {
-    execFileSync('cc', [
-      '-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic',
-      path.join(__dirname, 'frame_pacer_runtime_test.c'),
-      '-o', framePacerTestBinary
-    ], { stdio: 'inherit' });
-    execFileSync(framePacerTestBinary, [], { stdio: 'inherit' });
-  } finally {
-    fs.rmSync(framePacerTestDir, { recursive: true, force: true });
-  }
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

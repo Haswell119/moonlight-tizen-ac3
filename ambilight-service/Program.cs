@@ -27,17 +27,14 @@ namespace MoonlightAmbilight
             base.OnCreate();
             // The preload must know the TPK resource directory before any capture Init().
             string resourceDir = null;
-            string dataDir = null;
             try
             {
                 resourceDir = Application.Current?.DirectoryInfo?.Resource;
-                dataDir = Application.Current?.DirectoryInfo?.Data;
             }
             catch { }
             if (String.IsNullOrEmpty(resourceDir))
                 resourceDir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? "", "..", "res");
             VideoPlaneCapture.StubDir = resourceDir;
-            VideoPlaneCapture.StubOutputDir = dataDir;
         }
 
         protected override void OnAppControlReceived(AppControlReceivedEventArgs e)

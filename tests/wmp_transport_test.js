@@ -195,14 +195,20 @@ assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   esplusPlayer.includes('s_requested_low_latency_mode'),
   'low-latency mode must be configured on the shared ESPlus player after open independently of the retired flush test controls');
 
-assert.ok(hostProtocol.includes('value.LowLatencyMode != 0x310') &&
-  hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode') &&
+assert.ok(hostProtocol.includes('(value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310)') &&
+  hostProtocol.includes('value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;') &&
+  hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
+  hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
+  engineApiHeader.includes('int32_t game_mode;') &&
   engineApiHeader.includes('int32_t low_latency_mode;') &&
+  engineApiCs.includes('public int GameMode;') &&
   engineApiCs.includes('public int LowLatencyMode;') &&
-  messagesJs.includes("(args[28] === true || args[28] === 1 || args[28] === 'true') ? 0x310 : 0") &&
+  messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
+  !messagesJs.includes("(args[28] === true || args[28] === 1 || args[28] === 'true') ? 0x310 : 0") &&
   !messagesJs.includes('WMP_ESPLUS_LOW_LATENCY_MODE') &&
-  engineApi.includes('MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode)'),
-  'the persisted Game Mode preference must map to the approved ESPlus mask and be visible at the native ABI boundary');
+  engineApi.includes('MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x"') &&
+  !engineApi.includes('MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode)'),
+  'the Game Mode boolean must cross the managed/native ABI and be converted to the approved ESPlus mask by the host/native policy, not JavaScript');
 
 assert.ok(esplusPlayer.includes('low_latency.status == WMP_ESPLUS_CALL_SUCCESS') &&
   esplusPlayer.includes('(s_requested_low_latency_mode & 0x200) != 0') &&

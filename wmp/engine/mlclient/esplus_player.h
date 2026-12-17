@@ -40,8 +40,6 @@ void esplus_video_feed_test_set(int enabled);
 #define ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS 1
 #define ESPLUS_TEST_STARTUP_SYNCED 2
 #define ESPLUS_TEST_STARTUP_SYNC_DEGRADED 3
-void esplus_frame_pacing_test_set_state(int low_latency, int startup_state,
-                                        int recovered);
 #endif
 void esplus_set_audio_enabled(int enabled);
 void esplus_audio_registration_complete(int success);
@@ -50,7 +48,6 @@ int esplus_opus_fallback_ready(void);
 int esplus_recover_opus_as_pcm(const wmp_esplus_audio_info_t *pcm_info);
 /* Shared monotonic PTS origin: set by the first video frame, read by audio. */
 void esplus_stream_clock_reset(void);
-void VidEsplus_SetFramePacingEnabled(int enabled);
 void esplus_stream_clock_start(void);
 uint64_t esplus_stream_clock_pts_ns(void);
 typedef struct {

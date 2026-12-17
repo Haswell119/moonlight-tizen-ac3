@@ -1,6 +1,7 @@
 #include "moonlight_wasm.hpp"
 
 #include <http.h>
+#include <http_compat.h>
 #include <errors.h>
 #include <string.h>
 
@@ -163,7 +164,7 @@ void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::st
   }
 
   ClLogMessage("[http] Request started callback=%d path=%s\n", callbackId, requestPath.c_str());
-  err = http_request(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data);
+  err = ml_http_request(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data);
   ClLogMessage("[http] Request finished callback=%d path=%s result=%d responseBytes=%zu\n",
                callbackId, requestPath.c_str(), err, data->size);
   if (err) {

@@ -232,16 +232,14 @@ assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
   'EMSS must retain persisted frame pacing, while native WMP must receive an ineffective zero value');
 assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
-  hostProtocol.includes('TryInt(lowLatencyMode, out value.LowLatencyMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
-  hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
-  hostProtocol.includes('(value.GameMode != 0) != (value.LowLatencyMode != 0)') &&
+  hostProtocol.includes('nativeConfig.ReservedLowLatencyMode = 0;') &&
   engineApi.includes('int game_mode = config->game_mode != 0;') &&
-  !engineApi.includes('int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;') &&
-  engineApi.includes('int low_latency_mode = game_mode ?') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(low_latency_mode);') &&
-  engineApi.includes('game_mode, low_latency_mode);'),
-  'Game Mode must cross the WMP boundary as a boolean and reach the native ESPlus policy without JavaScript-side mask construction');
+  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
+  engineApi.includes('game_mode);') &&
+  !hostProtocol.includes('lowLatencyMode') &&
+  !engineApi.includes('low_latency_mode')),
+  'Game Mode is the sole low-latency preference crossing managed/native code');
 
 assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
@@ -301,25 +299,15 @@ assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   esplusPlayer.includes('phase=post_open_pre_prepare'),
   'low-latency policy must negotiate named flag combinations on the shared ESPlus player after open');
 
-assert.ok(hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
-  hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
-  hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
-  hostProtocol.includes('LegacyLowLatencyMask =') &&
-  hostProtocol.includes('LowLatencyVideo | LowLatencyDisableSync | LowLatencyDisablePreroll') &&
-  engineApiHeader.includes('ML_ENGINE_LEGACY_LOW_LATENCY_MASK =') &&
-  engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_VIDEO |') &&
-  engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_DISABLE_SYNC |') &&
-  engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_DISABLE_PREROLL') &&
-  engineApi.includes('ML_ENGINE_LEGACY_LOW_LATENCY_MASK') &&
+assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
+  !hostProtocol.includes('lowLatencyMode') &&
   engineApiHeader.includes('int32_t game_mode;') &&
-  engineApiHeader.includes('int32_t low_latency_mode;') &&
+  engineApiHeader.includes('int32_t reserved_low_latency_mode;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
-  engineApiCs.includes('public int LowLatencyMode;') &&
-  messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
-  !messagesJs.includes('WMP_ESPLUS_LOW_LATENCY_MODE') &&
-  engineApi.includes('MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x"') &&
-  !engineApi.includes('MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode)'),
-  'the Game Mode boolean must cross the managed/native ABI, with mask construction kept out of JavaScript');
+  engineApiCs.includes('public int ReservedLowLatencyMode;') &&
+  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
+  !engineApi.includes('low_latency_mode')),
+  'obsolete mask path removed while preserving the session-config ABI slot');
 
 assert.ok(esplusPlayer.includes('low_latency.status == WMP_ESPLUS_CALL_SUCCESS') &&
   esplusPlayer.includes('(selected_mode & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) != 0') &&

@@ -29,12 +29,10 @@ const emssMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8
 const emssPlayer = fs.readFileSync(path.join(__dirname, '../wasm/wasmplayer.cpp'), 'utf8');
 const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpSupervisor.cs'), 'utf8');
 const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
-const pairingSource = fs.readFileSync(path.join(__dirname, '../libgamestream/pairing.c'), 'utf8');
-const pairingHeader = fs.readFileSync(path.join(__dirname, '../libgamestream/pairing.h'), 'utf8');
-const httpSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.c'), 'utf8');
+const pairingSource = fs.readFileSync(path.join(__dirname, '../compat/pairing/pairing.c'), 'utf8');
+const pairingHeader = fs.readFileSync(path.join(__dirname, '../compat/pairing/pairing.h'), 'utf8');
+const httpSource = fs.readFileSync(path.join(__dirname, '../compat/http/http_compat.c'), 'utf8');
 const engineUi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
-const mkcertSource = fs.readFileSync(path.join(__dirname, '../libgamestream/mkcert.c'), 'utf8');
-const mkcertHeader = fs.readFileSync(path.join(__dirname, '../libgamestream/mkcert.h'), 'utf8');
 const commonCryptoHeader = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/PlatformCrypto.h'), 'utf8');
 const commonCryptoSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/PlatformCrypto.c'), 'utf8');
 const commonKeypairSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/ClientKeypair.c'), 'utf8');
@@ -86,13 +84,11 @@ assert.ok(wmpTransport.includes('serverFamily: serverFamily') &&
   engineUi.includes('gs_pair_ex(&server_info'),
   'WMP managed and native pairing boundaries must preserve the same metadata contract');
 
-assert.ok(!mkcertSource.includes('PKCS12') &&
-  !mkcertHeader.includes('PKCS12') &&
-  mkcertSource.includes('static const int NUM_BITS = 2048') &&
-  mkcertSource.includes('static const int NUM_YEARS = 10') &&
-  mkcertSource.includes('int mkcert_save(') &&
-  mkcertSource.includes('return ret;'),
-  'client credentials must remain RSA-2048/ten-year PEM without unused PKCS12 and save errors must propagate');
+assert.ok(wasmHttp.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
+  engineUi.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
+  !wasmHttp.includes('mkcert_generate()') &&
+  !engineUi.includes('mkcert_generate()'),
+  'WASM and WMP must request the established RSA-2048, ten-year PEM credentials from Common C');
 assert.ok(commonLimelightHeader.includes('LiGenerateClientKeyPair') &&
   commonLimelightHeader.includes('CLIENT_KEYPAIR_CONFIG') &&
   commonKeypairSource.includes('PltGenerateSelfSignedCertAndKeyPem') &&

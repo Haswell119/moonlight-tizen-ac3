@@ -26,6 +26,8 @@
 #include <curl/curl.h>
 #include <pthread.h>
 
+#define HTTP_MAX_RESPONSE_SIZE (16 * 1024 * 1024)
+
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <openssl/pem.h>
@@ -43,6 +45,9 @@ static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp
     return 0;
 
   realsize = size * nmemb;
+  if (realsize > HTTP_MAX_RESPONSE_SIZE ||
+      mem->size > HTTP_MAX_RESPONSE_SIZE - realsize)
+    return 0;
   if (mem->size == SIZE_MAX || realsize > SIZE_MAX - mem->size - 1)
     return 0;
 
@@ -174,6 +179,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_error_buffer);
   curl_easy_setopt(curl, CURLOPT_CAINFO, "/curl/ca-bundle.crt");
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_curl);
+  curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)HTTP_MAX_RESPONSE_SIZE);
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, _progress_callback);

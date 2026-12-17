@@ -37,16 +37,33 @@ int ml_engine_make_cert(char **cert_pem, char **key_pem) {
   MLT("ml_engine_make_cert");
   if (!cert_pem || !key_pem) return GS_INVALID;
   *cert_pem = *key_pem = NULL;
+
   CERT_KEY_PAIR ck = mkcert_generate();
-  BIO *bc = BIO_new(BIO_s_mem()), *bk = BIO_new(BIO_s_mem());
-  if (bc && bk && PEM_write_bio_X509(bc, ck.x509) &&
-      PEM_write_bio_PrivateKey(bk, ck.pkey, NULL, NULL, 0, NULL, NULL)) {
-    *cert_pem = bio_to_str(bc); *key_pem = bio_to_str(bk);
+  if (!ck.x509 || !ck.pkey || !ck.p12) {
+    mkcert_free(ck);
+    MLT("ml_engine_make_cert -> %d (certificate generation)", GS_FAILED);
+    return GS_FAILED;
   }
-  BIO_free(bc); BIO_free(bk);
+
+  BIO *bc = BIO_new(BIO_s_mem());
+  BIO *bk = BIO_new(BIO_s_mem());
+  if (bc && bk &&
+      PEM_write_bio_X509(bc, ck.x509) == 1 &&
+      PEM_write_bio_PrivateKey(bk, ck.pkey, NULL, NULL, 0, NULL, NULL) == 1) {
+    *cert_pem = bio_to_str(bc);
+    *key_pem = bio_to_str(bk);
+  }
+
+  BIO_free(bc);
+  BIO_free(bk);
   mkcert_free(ck);
+
   int rc = (*cert_pem && *key_pem) ? 0 : GS_FAILED;
-  if (rc) { free(*cert_pem); free(*key_pem); *cert_pem = *key_pem = NULL; }
+  if (rc) {
+    free(*cert_pem);
+    free(*key_pem);
+    *cert_pem = *key_pem = NULL;
+  }
   MLT("ml_engine_make_cert -> %d", rc);
   return rc;
 }

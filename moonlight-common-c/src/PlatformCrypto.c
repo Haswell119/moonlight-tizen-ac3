@@ -4,8 +4,19 @@
 #include <psa/crypto.h>
 #include <stdlib.h>
 #else
+#include <limits.h>
+#include <time.h>
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/bn.h>
+#include <openssl/buffer.h>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
 #include <openssl/rand.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #endif
 
 static int addPkcs7PaddingInPlace(unsigned char* plaintext, int plaintextLen) {
@@ -637,6 +648,203 @@ void PltDestroyCryptoContext(PPLT_CRYPTO_CONTEXT ctx) {
     free(ctx);
 }
 
+bool PltGenerateRandomData(unsigned char* data, int length) {
+    if (data == NULL || length < 0) return false;
+    if (length == 0) return true;
+#ifdef USE_PSA_CRYPTO
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        Limelog("Initializing PSA crypto failed!\\n");
+        return false;
+    }
+    if (psa_generate_random(data, (size_t)length) != PSA_SUCCESS) {
+        Limelog("Generating random data failed!\\n");
+        return false;
+    }
+    return true;
+#else
+    return RAND_bytes(data, length) == 1;
+#endif
+}
+
+#ifdef USE_PSA_CRYPTO
+struct _PLT_PRIVATE_KEY { int unused; };
+
+PPLT_PRIVATE_KEY PltGenerateRsaPrivateKey(int bits) {
+    (void)bits;
+    return NULL;
+}
+void PltFreePrivateKey(PPLT_PRIVATE_KEY key) { free(key); }
+
+bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
+                                        const char* commonName,
+                                        uint32_t validityDays,
+                                        char** certPem,
+                                        char** keyPem) {
+    (void)key; (void)commonName; (void)validityDays;
+    if (certPem != NULL) *certPem = NULL;
+    if (keyPem != NULL) *keyPem = NULL;
+    return false;
+}
+#else
+struct _PLT_PRIVATE_KEY { EVP_PKEY* pkey; };
+
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+#define X509_getm_notBefore(cert) X509_get_notBefore(cert)
+#define X509_getm_notAfter(cert) X509_get_notAfter(cert)
+#endif
+
+static char* copyBioToString(BIO* bio) {
+    BUF_MEM* mem = NULL;
+    char* result;
+    if (bio == NULL || BIO_get_mem_ptr(bio, &mem) <= 0 ||
+        mem == NULL || mem->data == NULL || mem->length == 0 ||
+        mem->length >= SIZE_MAX) return NULL;
+    result = malloc(mem->length + 1);
+    if (result == NULL) return NULL;
+    memcpy(result, mem->data, mem->length);
+    result[mem->length] = '\\0';
+    return result;
+}
+
+PPLT_PRIVATE_KEY PltGenerateRsaPrivateKey(int bits) {
+    EVP_PKEY_CTX* ctx;
+    EVP_PKEY* pkey = NULL;
+    PPLT_PRIVATE_KEY key;
+    if (bits <= 0) return NULL;
+    ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    if (ctx == NULL) return NULL;
+    if (EVP_PKEY_keygen_init(ctx) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits) <= 0 ||
+        EVP_PKEY_keygen(ctx, &pkey) <= 0) {
+        EVP_PKEY_free(pkey);
+        EVP_PKEY_CTX_free(ctx);
+        return NULL;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    key = malloc(sizeof(*key));
+    if (key == NULL) {
+        EVP_PKEY_free(pkey);
+        return NULL;
+    }
+    key->pkey = pkey;
+    return key;
+}
+
+void PltFreePrivateKey(PPLT_PRIVATE_KEY key) {
+    if (key == NULL) return;
+    EVP_PKEY_free(key->pkey);
+    free(key);
+}
+
+static bool setRandomCertSerial(X509* cert) {
+    unsigned char serialBytes[20];
+    BIGNUM* bn;
+    bool success;
+    if (!PltGenerateRandomData(serialBytes, (int)sizeof(serialBytes))) {
+        OPENSSL_cleanse(serialBytes, sizeof(serialBytes));
+        return false;
+    }
+    // RFC 5280 requires a positive serial number; force the high bit pattern.
+    serialBytes[0] = (unsigned char)((serialBytes[0] & 0x7f) | 0x40);
+    bn = BN_bin2bn(serialBytes, (int)sizeof(serialBytes), NULL);
+    OPENSSL_cleanse(serialBytes, sizeof(serialBytes));
+    if (bn == NULL) return false;
+    success = BN_to_ASN1_INTEGER(bn, X509_get_serialNumber(cert)) != NULL;
+    BN_free(bn);
+    return success;
+}
+
+static bool addClientCertExtension(X509* cert, X509V3_CTX* ctx, int nid,
+                                   const char* value) {
+    X509_EXTENSION* extension = X509V3_EXT_nconf_nid(NULL, ctx, nid, (char*)value);
+    int added;
+    if (extension == NULL) return false;
+    added = X509_add_ext(cert, extension, -1);
+    X509_EXTENSION_free(extension);
+    return added == 1;
+}
+
+bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
+                                        const char* commonName,
+                                        uint32_t validityDays,
+                                        char** certPem,
+                                        char** keyPem) {
+    X509* cert = NULL;
+    X509_NAME* subject = NULL;
+    X509V3_CTX extensionContext;
+    BIO* certBio = NULL;
+    BIO* keyBio = NULL;
+    BUF_MEM* keyBuffer = NULL;
+    char* certOutput = NULL;
+    char* keyOutput = NULL;
+    time_t now;
+    bool success = false;
+
+    if (certPem == NULL || keyPem == NULL) return false;
+    *certPem = NULL;
+    *keyPem = NULL;
+    if (key == NULL || key->pkey == NULL || commonName == NULL ||
+        commonName[0] == '\\0' || strlen(commonName) > 64 ||
+        validityDays == 0 || validityDays > (uint32_t)(INT_MAX - 2)) return false;
+
+    now = time(NULL);
+    if (now == (time_t)-1) return false;
+    cert = X509_new();
+    if (cert == NULL) goto cleanup;
+
+    if (X509_set_version(cert, 2) != 1 || !setRandomCertSerial(cert) ||
+        ASN1_TIME_adj(X509_getm_notBefore(cert), now, -2, 0) == NULL ||
+        ASN1_TIME_adj(X509_getm_notAfter(cert), now, (int)validityDays, 0) == NULL ||
+        X509_set_pubkey(cert, key->pkey) != 1) goto cleanup;
+
+    subject = X509_NAME_new();
+    if (subject == NULL ||
+        X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_UTF8,
+                                   (const unsigned char*)commonName, -1, -1, 0) != 1 ||
+        X509_set_subject_name(cert, subject) != 1 ||
+        X509_set_issuer_name(cert, subject) != 1) goto cleanup;
+
+    X509V3_set_ctx(&extensionContext, cert, cert, NULL, NULL, 0);
+    X509V3_set_nconf(&extensionContext, NULL);
+    if (!addClientCertExtension(cert, &extensionContext, NID_basic_constraints, "critical,CA:FALSE") ||
+        !addClientCertExtension(cert, &extensionContext, NID_key_usage, "critical,digitalSignature") ||
+        !addClientCertExtension(cert, &extensionContext, NID_ext_key_usage, "clientAuth") ||
+        !addClientCertExtension(cert, &extensionContext, NID_subject_key_identifier, "hash") ||
+        !addClientCertExtension(cert, &extensionContext, NID_authority_key_identifier, "keyid:always")) goto cleanup;
+
+    if (X509_sign(cert, key->pkey, EVP_sha256()) <= 0) goto cleanup;
+    certBio = BIO_new(BIO_s_mem());
+    keyBio = BIO_new(BIO_s_mem());
+    if (certBio == NULL || keyBio == NULL ||
+        PEM_write_bio_X509(certBio, cert) != 1 ||
+        PEM_write_bio_PrivateKey(keyBio, key->pkey, NULL, NULL, 0, NULL, NULL) != 1) goto cleanup;
+
+    certOutput = copyBioToString(certBio);
+    keyOutput = copyBioToString(keyBio);
+    if (certOutput == NULL || keyOutput == NULL) goto cleanup;
+    *certPem = certOutput;
+    *keyPem = keyOutput;
+    certOutput = NULL;
+    keyOutput = NULL;
+    success = true;
+
+cleanup:
+    if (keyBio != NULL && BIO_get_mem_ptr(keyBio, &keyBuffer) > 0 &&
+        keyBuffer != NULL && keyBuffer->data != NULL && keyBuffer->length > 0) {
+        OPENSSL_cleanse(keyBuffer->data, keyBuffer->length);
+    }
+    BIO_free(keyBio);
+    BIO_free(certBio);
+    X509_NAME_free(subject);
+    X509_free(cert);
+    free(certOutput);
+    if (keyOutput != NULL) {
+        OPENSSL_cleanse(keyOutput, strlen(keyOutput));
+        free(keyOutput);
+    }
+    return success;
+}
+#endif
 void PltGenerateRandomData(unsigned char* data, int length) {
 #ifdef USE_PSA_CRYPTO
     if (psa_crypto_init() != PSA_SUCCESS) {

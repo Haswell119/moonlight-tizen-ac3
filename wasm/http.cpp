@@ -4,7 +4,6 @@
 #include <errors.h>
 #include <string.h>
 
-#include <mkcert.h>
 #include <openssl/bio.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -17,54 +16,23 @@ char* g_UniqueId;
 char* g_CertHex;
 
 MessageResult MoonlightInstance::MakeCert() {
-  CERT_KEY_PAIR certKeyPair = mkcert_generate();
-  if (certKeyPair.x509 == NULL || certKeyPair.pkey == NULL ||
-      EVP_PKEY_base_id(certKeyPair.pkey) != EVP_PKEY_RSA ||
-      EVP_PKEY_bits(certKeyPair.pkey) != 2048 ||
-      X509_check_private_key(certKeyPair.x509, certKeyPair.pkey) != 1) {
-    mkcert_free(certKeyPair);
+  const CLIENT_KEYPAIR_CONFIG config = {
+    "RSA", "2048", "NVIDIA GameStream Client", 3650
+  };
+  PCLIENT_KEYPAIR keyPair = LiGenerateClientKeyPair(&config);
+  if (keyPair == NULL || keyPair->clientCertPem == NULL ||
+      keyPair->clientKeyPem == NULL) {
+    LiFreeClientKeyPair(keyPair);
     return MessageResult::Reject(emscripten::val(std::string("Error generating client certificate")));
   }
 
-  BIO* bio = BIO_new(BIO_s_mem());
-  BIO* biokey = NULL;
-  BUF_MEM* mem = NULL;
-  if (bio == NULL || PEM_write_bio_X509(bio, certKeyPair.x509) != 1) {
-    BIO_free(bio);
-    mkcert_free(certKeyPair);
-    return MessageResult::Reject(emscripten::val(std::string("Error serializing client certificate")));
-  }
-
-  if (BIO_get_mem_ptr(bio, &mem) <= 0 || mem == NULL) {
-    BIO_free(bio);
-    mkcert_free(certKeyPair);
-    return MessageResult::Reject(emscripten::val(std::string("Error serializing client certificate")));
-  }
-  std::string cert(mem->data, mem->length);
-  BIO_free(bio);
-
-  biokey = BIO_new(BIO_s_mem());
-  if (biokey == NULL ||
-      PEM_write_bio_PrivateKey(biokey, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL) != 1) {
-    BIO_free(biokey);
-    mkcert_free(certKeyPair);
-    return MessageResult::Reject(emscripten::val(std::string("Error serializing client private key")));
-  }
-
-  mem = NULL;
-  if (BIO_get_mem_ptr(biokey, &mem) <= 0 || mem == NULL) {
-    BIO_free(biokey);
-    mkcert_free(certKeyPair);
-    return MessageResult::Reject(emscripten::val(std::string("Error serializing client private key")));
-  }
-  std::string pkey(mem->data, mem->length);
-  BIO_free(biokey);
-  mkcert_free(certKeyPair);
+  std::string cert(keyPair->clientCertPem);
+  std::string privateKey(keyPair->clientKeyPem);
+  LiFreeClientKeyPair(keyPair);
 
   emscripten::val ret = emscripten::val::object();
   ret.set("cert", emscripten::val(cert));
-  ret.set("privateKey", emscripten::val(pkey));
-
+  ret.set("privateKey", emscripten::val(privateKey));
   return MessageResult::Resolve(ret);
 }
 

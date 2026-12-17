@@ -35,6 +35,11 @@ const httpSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.c
 const engineUi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
 const mkcertSource = fs.readFileSync(path.join(__dirname, '../libgamestream/mkcert.c'), 'utf8');
 const mkcertHeader = fs.readFileSync(path.join(__dirname, '../libgamestream/mkcert.h'), 'utf8');
+const commonCryptoHeader = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/PlatformCrypto.h'), 'utf8');
+const commonCryptoSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/PlatformCrypto.c'), 'utf8');
+const commonKeypairSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/ClientKeypair.c'), 'utf8');
+const commonLimelightHeader = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/Limelight.h'), 'utf8');
+const simpleStunSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/SimpleStun.c'), 'utf8');
 const wasmHttp = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
 
 assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") &&
@@ -88,6 +93,18 @@ assert.ok(!mkcertSource.includes('PKCS12') &&
   mkcertSource.includes('int mkcert_save(') &&
   mkcertSource.includes('return ret;'),
   'client credentials must remain RSA-2048/ten-year PEM without unused PKCS12 and save errors must propagate');
+assert.ok(commonLimelightHeader.includes('LiGenerateClientKeyPair') &&
+  commonLimelightHeader.includes('CLIENT_KEYPAIR_CONFIG') &&
+  commonKeypairSource.includes('PltGenerateSelfSignedCertAndKeyPem') &&
+  commonCryptoHeader.includes('bool PltGenerateRandomData') &&
+  commonCryptoSource.includes('RAND_bytes(data, length) == 1') &&
+  simpleStunSource.includes('if (!PltGenerateRandomData(reqMsg.transactionId'),
+  'Common C must own RSA client credential generation and propagate random-number failures');
+assert.ok(wasmHttp.includes('LiGenerateClientKeyPair(&config)') &&
+  engineUi.includes('LiGenerateClientKeyPair(&config)') &&
+  !wasmHttp.includes('mkcert_generate()') &&
+  !engineUi.includes('mkcert_generate()'),
+  'WASM and WMP must obtain client PEM credentials from the shared Common C API');
 assert.ok(wasmHttp.includes('EVP_PKEY_bits(key) != 2048') &&
   wasmHttp.includes('X509_check_private_key(cert, key)') &&
   wasmHttp.includes('X509* oldCert = g_Cert') &&

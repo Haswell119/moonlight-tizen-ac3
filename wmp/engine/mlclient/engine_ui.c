@@ -17,7 +17,6 @@
 #include "Limelight.h"
 #include "errors.h"
 #include "http.h"
-#include "mkcert.h"
 #include "mlengine.h"
 #include "mldiag.h"
 #include "mltrace.h"
@@ -42,37 +41,35 @@ int ml_engine_make_cert(char **cert_pem, char **key_pem) {
   if (!cert_pem || !key_pem) return GS_INVALID;
   *cert_pem = *key_pem = NULL;
 
-  CERT_KEY_PAIR ck = mkcert_generate();
-  if (!ck.x509 || !ck.pkey ||
-      EVP_PKEY_base_id(ck.pkey) != EVP_PKEY_RSA ||
-      EVP_PKEY_bits(ck.pkey) != 2048 ||
-      X509_check_private_key(ck.x509, ck.pkey) != 1) {
-    mkcert_free(ck);
-    MLT("ml_engine_make_cert -> %d (invalid generated credential pair)", GS_FAILED);
+  const CLIENT_KEYPAIR_CONFIG config = {
+    "RSA", "2048", "NVIDIA GameStream Client", 3650
+  };
+  PCLIENT_KEYPAIR key_pair = LiGenerateClientKeyPair(&config);
+  if (!key_pair || !key_pair->clientCertPem || !key_pair->clientKeyPem) {
+    LiFreeClientKeyPair(key_pair);
+    MLT("ml_engine_make_cert -> %d (Common C credential generation failed)", GS_FAILED);
     return GS_FAILED;
   }
 
-  BIO *bc = BIO_new(BIO_s_mem());
-  BIO *bk = BIO_new(BIO_s_mem());
-  if (bc && bk &&
-      PEM_write_bio_X509(bc, ck.x509) == 1 &&
-      PEM_write_bio_PrivateKey(bk, ck.pkey, NULL, NULL, 0, NULL, NULL) == 1) {
-    *cert_pem = bio_to_str(bc);
-    *key_pem = bio_to_str(bk);
-  }
+  *cert_pem = strdup(key_pair->clientCertPem);
+  *key_pem = strdup(key_pair->clientKeyPem);
+  LiFreeClientKeyPair(key_pair);
 
-  BIO_free(bc);
-  BIO_free(bk);
-  mkcert_free(ck);
-
-  int rc = (*cert_pem && *key_pem) ? 0 : GS_FAILED;
-  if (rc) {
+  if (!*cert_pem || !*key_pem) {
     free(*cert_pem);
-    free(*key_pem);
+    if (*key_pem) {
+      volatile unsigned char *p = (volatile unsigned char *)*key_pem;
+      size_t length = strlen(*key_pem);
+      while (length-- > 0) *p++ = 0;
+      free(*key_pem);
+    }
     *cert_pem = *key_pem = NULL;
+    MLT("ml_engine_make_cert -> %d (PEM copy failed)", GS_FAILED);
+    return GS_FAILED;
   }
-  MLT("ml_engine_make_cert -> %d", rc);
-  return rc;
+
+  MLT("ml_engine_make_cert -> 0");
+  return 0;
 }
 
 int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *unique_id) {

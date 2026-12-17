@@ -1135,6 +1135,27 @@ void LiRequestIdrFrame(void);
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
 
+typedef struct _CLIENT_KEYPAIR {
+    const char* clientCertPem;
+    const char* clientKeyPem;
+} CLIENT_KEYPAIR, *PCLIENT_KEYPAIR;
+
+typedef struct _CLIENT_KEYPAIR_CONFIG {
+    // Optional; defaults to RSA. This selective port currently supports RSA only.
+    const char* algorithm;
+    // Optional RSA key size in bits; defaults to 4096.
+    const char* parameter;
+    // Optional UTF-8 certificate Common Name; defaults to NVIDIA GameStream Client.
+    const char* commonName;
+    // Optional validity period in days; defaults to 7300. notBefore is backdated by 2 days.
+    uint32_t validityDays;
+} CLIENT_KEYPAIR_CONFIG, *PCLIENT_KEYPAIR_CONFIG;
+
+// Generates an X.509v3 self-signed certificate and matching private-key PEM.
+// The returned keypair must be released with LiFreeClientKeyPair().
+PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG* config);
+void LiFreeClientKeyPair(PCLIENT_KEYPAIR keyPair);
+
 #ifdef __cplusplus
 }
 #endif

@@ -780,17 +780,23 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
             !s_video_transport_stopping && !s_video_transport_paused &&
             !s_video_transport_transitioning &&
             !__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE)) {
+            uint64_t pool_wait_end_ns = video_monotonic_ns();
+            uint32_t queue_depth = video_transport_queue_depth();
+            uint32_t free_count = s_video_free_count;
+            uint32_t inflight = __atomic_load_n(
+                &esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED);
+            uint64_t elapsed_ms = pool_wait_start_ns && pool_wait_end_ns >= pool_wait_start_ns
+                ? (pool_wait_end_ns - pool_wait_start_ns) / 1000000ull : 0;
+            int pacing_enabled = __atomic_load_n(
+                &s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE);
             __atomic_store_n(&s_video_transport_fatal, 1, __ATOMIC_RELEASE);
             __atomic_fetch_add(&esplus_stats.transport_errors, 1, __ATOMIC_RELAXED);
             --s_video_transport_producers;
             pthread_cond_broadcast(&s_video_transport_cond);
             pthread_mutex_unlock(&s_video_transport_mutex);
             MLT("video payload pool exhausted timeout_ms=%u elapsed_ms=%llu queue_depth=%u free_buffers=%u inflight=%u pacing_enabled=%d; terminating without dropping a queued access unit",
-                wait_timeout_ms,
-                (unsigned long long)((video_monotonic_ns() - pool_wait_start_ns) / 1000000ull),
-                video_transport_queue_depth(), s_video_free_count,
-                __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED),
-                __atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE));
+                wait_timeout_ms, (unsigned long long)elapsed_ms, queue_depth,
+                free_count, inflight, pacing_enabled);
             return -1;
         }
         if (wait_rc != 0 && wait_rc != ETIMEDOUT) {

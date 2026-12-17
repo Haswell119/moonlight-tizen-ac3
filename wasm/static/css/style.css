@@ -2721,13 +2721,15 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .mdl-slider.is-upgraded:focus:not(:active)::-webkit-slider-thumb {
     box-shadow: 0 0 0 10px var(--theme-accent-40);
 }
-#bitrateLowestValue, #performanceStatsOpacityLowestValue, #jitterLowestValue {
+#bitrateLowestValue, #performanceStatsOpacityLowestValue, #jitterLowestValue,
+#leftStickDeadzoneLowestValue, #rightStickDeadzoneLowestValue {
     color: var(--theme-text-primary);
     margin: 0 -12px 0 14px;
     font-size: 1.45rem;
     letter-spacing: 0.5px;
 }
-#bitrateHighestValue, #performanceStatsOpacityHighestValue, #jitterHighestValue {
+#bitrateHighestValue, #performanceStatsOpacityHighestValue, #jitterHighestValue,
+#leftStickDeadzoneHighestValue, #rightStickDeadzoneHighestValue {
     color: var(--theme-text-primary);
     margin: 0 12px 0 -14px;
     font-size: 1.45rem;

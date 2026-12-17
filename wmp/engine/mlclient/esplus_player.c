@@ -985,16 +985,6 @@ uint64_t esplus_mono_ms(void)
 
 
 
-int esplus_frame_pacing_ready(void)
-{
-    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
-        return 1;
-    {
-        int state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
-        return state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED;
-    }
-}
-
 int esplus_video_sync_status(void)
 {
     int state;

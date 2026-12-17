@@ -790,5 +790,8 @@
   "channels (few)": "канала",
   "Left stick deadzone": "Мёртвая зона левого стика",
   "Right stick deadzone": "Мёртвая зона правого стика",
-  "- Ignores small stick movements within the selected radius.": "- Игнорирует небольшие движения стика в пределах выбранного радиуса."
+  "- Ignores small stick movements within the selected radius.": "- Игнорирует небольшие движения стика в пределах выбранного радиуса.",
+  "Left gamepad stick deadzone": "Мёртвая зона левого стика геймпада",
+  "Right gamepad stick deadzone": "Мёртвая зона правого стика геймпада",
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Игнорирует небольшие движения стика геймпада в пределах выбранного радиуса."
 }

@@ -33,6 +33,9 @@ const pairingSource = fs.readFileSync(path.join(__dirname, '../libgamestream/pai
 const pairingHeader = fs.readFileSync(path.join(__dirname, '../libgamestream/pairing.h'), 'utf8');
 const httpSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.c'), 'utf8');
 const engineUi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
+const mkcertSource = fs.readFileSync(path.join(__dirname, '../libgamestream/mkcert.c'), 'utf8');
+const mkcertHeader = fs.readFileSync(path.join(__dirname, '../libgamestream/mkcert.h'), 'utf8');
+const wasmHttp = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
 
 assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") &&
   commonJs.includes("typeof canvas.getContext !== 'function'") &&
@@ -77,6 +80,23 @@ assert.ok(wmpTransport.includes('serverFamily: serverFamily') &&
   engineApiHeader.includes('int server_family, int https_port') &&
   engineUi.includes('gs_pair_ex(&server_info'),
   'WMP managed and native pairing boundaries must preserve the same metadata contract');
+
+assert.ok(!mkcertSource.includes('PKCS12') &&
+  !mkcertHeader.includes('PKCS12') &&
+  mkcertSource.includes('static const int NUM_BITS = 2048') &&
+  mkcertSource.includes('static const int NUM_YEARS = 10') &&
+  mkcertSource.includes('int mkcert_save(') &&
+  mkcertSource.includes('return ret;'),
+  'client credentials must remain RSA-2048/ten-year PEM without unused PKCS12 and save errors must propagate');
+assert.ok(wasmHttp.includes('EVP_PKEY_bits(key) != 2048') &&
+  wasmHttp.includes('X509_check_private_key(cert, key)') &&
+  wasmHttp.includes('X509* oldCert = g_Cert') &&
+  wasmHttp.includes('char* oldUniqueId = g_UniqueId') &&
+  engineUi.includes('EVP_PKEY_bits(key) != 2048') &&
+  engineUi.includes('X509_check_private_key(cert, key)') &&
+  engineUi.includes('X509 *old_cert = g_Cert') &&
+  engineUi.includes('char *old_unique_id = g_UniqueId'),
+  'WASM and WMP must validate RSA-2048 certificate/key pairs and atomically replace complete credentials');
 // EMSS terminal notification is a teardown-complete signal, not a stop request.
 const emssStopHandler = emssMain.slice(
   emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'),

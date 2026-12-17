@@ -96,9 +96,9 @@ HTTP_REQUEST_CONTEXT* http_request_context_create(void) {
     free(context);
     return NULL;
   }
-  // This handle belongs exclusively to the hardware-metrics worker. Keeping
-  // it alive across polls lets libcurl reuse the HTTPS connection and TLS
-  // session instead of repeating a full handshake every second.
+  // The context belongs to one serialized request owner (hardware metrics or
+  // pairing). Reusing its easy handle preserves libcurl's connection cache
+  // across that owner's sequential requests.
   context->curl = curl_easy_init();
   if (context->curl == NULL) {
     pthread_mutex_destroy(&context->mutex);

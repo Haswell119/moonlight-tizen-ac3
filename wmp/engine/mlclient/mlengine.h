@@ -5,6 +5,21 @@
  */
 #ifndef MLENGINE_H
 #define MLENGINE_H
+
+/*
+ * Legacy WMP low-latency mask accepted by the session ABI. These are the
+ * established ESPlus flag bits; compose the historical mask symbolically so
+ * its wire/ABI value remains unchanged.
+ */
+enum {
+  ML_ENGINE_LOW_LATENCY_VIDEO = 0x0010,
+  ML_ENGINE_LOW_LATENCY_DISABLE_SYNC = 0x0100,
+  ML_ENGINE_LOW_LATENCY_DISABLE_PREROLL = 0x0200,
+  ML_ENGINE_LEGACY_LOW_LATENCY_MASK =
+      ML_ENGINE_LOW_LATENCY_VIDEO |
+      ML_ENGINE_LOW_LATENCY_DISABLE_SYNC |
+      ML_ENGINE_LOW_LATENCY_DISABLE_PREROLL
+};
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -215,7 +230,7 @@ typedef struct ml_engine_session_config {
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
-  /* Optional WMP/ESPlus SET mask: 0 (default) or 0x310 (device validation). */
+  /* Optional WMP/ESPlus SET mask: 0 (default) or ML_ENGINE_LEGACY_LOW_LATENCY_MASK. */
   int32_t low_latency_mode;
   /* Reserved ABI slots retained to preserve the established session-config layout. */
   int32_t reserved_frame_pacing_abi;

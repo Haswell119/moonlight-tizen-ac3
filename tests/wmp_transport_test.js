@@ -120,7 +120,7 @@ assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option"
   navigationJs.includes("document.getElementById('videoFramePacingOption').style.display === 'none'") &&
   !videoEsplus.includes('frame_pacer') &&
   !videoEsplus.includes('VidEsplus_SetFramePacingEnabled') &&
-  videoEsplus.includes('(void)entry;\n    return 1;'),
+  !videoEsplus.includes('video_transport_wait_for_presentation_locked'),
   'frame pacing must be visible and navigable only for EMSS, and the native ESPlus transport must submit without pacing');
 
 assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&

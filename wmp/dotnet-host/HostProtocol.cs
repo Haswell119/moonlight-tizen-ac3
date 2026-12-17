@@ -2287,7 +2287,7 @@ namespace MoonlightWmpHost
 
                     // NUDGE diagnostics are sampled independently of the visible
                     // statistics rows and never change the native correction policy.
-                    if (!lowLatencyModeActive && _engine.GetNudgeDiagnostic != null)
+                    if (_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null)
                     {
                         var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
                         nudgeDiagnostic.StructSize =

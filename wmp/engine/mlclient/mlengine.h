@@ -100,6 +100,25 @@ typedef struct ml_engine_stats {
 } ml_engine_stats;
 int ml_engine_get_stats(ml_engine_stats *out);
 
+/* Versioned NUDGE observer snapshot. State values match NudgeDiagnosticState:
+ * 0=Unavailable, 1=Settling, 2=Optimal, 3=Adjusting, 4=Persistent,
+ * 5=Unstable, 6=Degraded, 7=Saturated. Severity: 0=None, 1=OK,
+ * 2=Warn, 3=Error. The existing ml_engine_stats ABI remains frozen.
+ */
+typedef struct ml_engine_nudge_diagnostic {
+  int32_t struct_size;
+  int32_t state;
+  int32_t severity;
+  int32_t candidate;
+  int32_t error_ms;
+  int32_t correction_ms;
+  uint32_t window_secs;
+  uint32_t dropped_records;
+  uint32_t epoch;
+  uint32_t catchup_completed;
+} ml_engine_nudge_diagnostic;
+int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out);
+
 /* Negotiated stream metadata and rolling compressed-payload bitrate. */
 typedef struct ml_engine_stream_info {
   int32_t struct_size;

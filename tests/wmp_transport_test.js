@@ -40,6 +40,7 @@ const commonLimelightHeader = fs.readFileSync(path.join(__dirname, '../moonlight
 const simpleStunSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/SimpleStun.c'), 'utf8');
 const wasmHttp = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
 const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad.js'), 'utf8');
+const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
 
 const deadzoneTestWindow = {};
 vm.runInNewContext(gamepadJs, {window: deadzoneTestWindow});
@@ -56,7 +57,7 @@ assert.ok(messagesJs.includes('hostUsageStatsEnabled, args[37], args[38]') &&
   emssMain.includes('args[39].as<int>(), args[40].as<int>()'),
   'EMSS startup must forward the two deadzone values after the existing 39-argument contract');
 assert.ok(gamepadJs.includes('if(d>0&&Math.sqrt(x*x+y*y)<=d)return{x:0,y:0};return{x:x,y:y};') &&
-  emssMain.includes('if(d>0.0f&&std::sqrt(x*x+y*y)<=d){x=0.0f;y=0.0f;}'),
+  gamepadCpp.includes('if(d>0.0f&&std::sqrt(x*x+y*y)<=d){x=0.0f;y=0.0f;}'),
   'gamepad deadzones must suppress only vectors inside the configured radius and preserve all outside axis values');
 assert.ok(wmpTransport.includes('global.GamepadDeadzone.applyVector') &&
   wmpTransport.includes('lsX: axis(ls.x)') && wmpTransport.includes('rsX: axis(rs.x)'),

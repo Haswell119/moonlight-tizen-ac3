@@ -30,7 +30,7 @@ void MoonlightInstance::ClConnectionStarted(void) {
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, onConnectionStarted);
 }
 
-void onConnectionStopped(int errorCode, int generationLow, int generationHigh);
+void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh);
 void onStopStreamRequested(int generationLow, int generationHigh);
 
 void MoonlightInstance::ClConnectionGenerationStarted(uint64_t generation) {
@@ -50,7 +50,7 @@ void MoonlightInstance::ClConnectionTerminatedEx(int errorCode, uint64_t generat
     return;
   }
   emscripten_sync_run_in_main_runtime_thread(
-    EM_FUNC_SIG_VIII, onConnectionStopped, errorCode, generationLow, generationHigh);
+    EM_FUNC_SIG_VIII, onConnectionStoppedWithGeneration, errorCode, generationLow, generationHigh);
 }
 
 void MoonlightInstance::ClDisplayMessage(const char* message) {
@@ -68,7 +68,7 @@ void onConnectionStarted() {
   g_Instance->OnConnectionStarted(0);
 }
 
-void onConnectionStopped(int errorCode, int generationLow, int generationHigh) {
+void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh) {
   const uint64_t generation =
     static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
     (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);

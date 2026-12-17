@@ -39,7 +39,7 @@ typedef struct {
 
 int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
                unsigned short httpPort, const char* pin, char** server_cert_der_string);
-/* Legacy entry point. Modern servers require the extended metadata contract. */
+/* Compatibility symbol; cannot complete pairing without the extended metadata contract. */
 int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort,
             const char* pin, char** server_cert_der_string);
 void gs_pair_cancel(void);

@@ -538,7 +538,7 @@ NvHTTP.prototype = {
     // These are present in all supported GFE versions
     this.paired = $root.find('PairStatus').text().trim() == 1;
     this.appVersion = $root.find('appversion').text().trim();
-    this.serverMajorVersion = parseInt(this.appVersion.substring(0, 1), 10);
+    this.serverMajorVersion = parseInt(this.appVersion.split('.')[0], 10);
 
     // This wasn't present on old GFE versions
     this.serverCodecModeSupport = parseInt($root.find('ServerCodecModeSupport').text().trim(), 10);

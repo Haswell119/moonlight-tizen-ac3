@@ -231,22 +231,11 @@ static int cc_log_is_important(const char *line) {
   return 0;
 }
 
-/* Common C invokes this vprintf-style callback concurrently from its worker threads. */
+/* Limelight passes a preformatted line; never interpret it as a format string. */
 static void cl_logMessage(const char *format, ...) {
-  char message[1024];
-  va_list args;
-  va_start(args, format);
-  vsnprintf(message, sizeof(message), format, args);
-  va_end(args);
-  mldiag_cc_line(message);
-  if (!cc_log_is_important(message)) return;
-  MLT("cc: %s", message);
-}
-
-static pthread_once_t g_common_c_logging_once = PTHREAD_ONCE_INIT;
-
-static void configure_common_c_logging(void) {
-  LiSetLoggingCallback(cl_logMessage);
+  mldiag_cc_line(format);
+  if (!cc_log_is_important(format)) return;
+  MLT("cc: %s", format);
 }
 
 static void cl_stageStarting(int stage) {
@@ -340,6 +329,7 @@ static int start_connection(void) {
   cl.connectionTerminatedEx = cl_connTerminatedEx;
   cl.connectionGenerationStarted = cl_connectionGenerationStarted;
   cl.connectionStatusUpdate = cl_connectionStatusUpdate;
+  cl.logMessage = cl_logMessage;
 
   MLT("LiStartConnection %dx%d@%d %dkbps fmt=0x%x audio=0x%x pkt=%d", g_sc.width, g_sc.height, g_sc.fps,
       g_sc.bitrate, g_sc.supportedVideoFormats, g_sc.audioConfiguration, g_sc.packetSize);
@@ -844,8 +834,6 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
                               int game_mode) {
-  /* Register before the first Common C API call; the callback is process-global. */
-  pthread_once(&g_common_c_logging_once, configure_common_c_logging);
   MLT("ml_engine_start_session game_mode=%d", game_mode != 0);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",

@@ -664,13 +664,11 @@ int sendMtuSafe(SOCKET s, char* buffer, int size) {
         int bytesToSend = size - bytesSent > TCPv4_MSS ?
                           TCPv4_MSS : size - bytesSent;
 
-        SOCK_RET ret = send(s, &buffer[bytesSent], bytesToSend, 0);
-
-        if (ret <= 0) {
+        if (send(s, &buffer[bytesSent], bytesToSend, 0) < 0) {
             return -1;
         }
 
-        bytesSent += (int)ret;
+        bytesSent += bytesToSend;
     }
 
     return bytesSent;

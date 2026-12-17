@@ -538,7 +538,7 @@ NvHTTP.prototype = {
     // These are present in all supported GFE versions
     this.paired = $root.find('PairStatus').text().trim() == 1;
     this.appVersion = $root.find('appversion').text().trim();
-    this.serverMajorVersion = parseInt(this.appVersion.split('.')[0], 10);
+    this.serverMajorVersion = parseInt(this.appVersion.substring(0, 1), 10);
 
     // This wasn't present on old GFE versions
     this.serverCodecModeSupport = parseInt($root.find('ServerCodecModeSupport').text().trim(), 10);
@@ -571,11 +571,11 @@ NvHTTP.prototype = {
     }
 
     var serverStatus = $root.find('state').text().trim();
-    // Refresh family metadata on every server-info response. A missing state
-    // must clear an earlier classification rather than reuse stale evidence.
-    this.serverState = serverStatus;
-    // Detect GFE by its historical "MJOLNIR" codename, which was never used by any third-party server.
-    this.isNvidiaServerSoftware = serverStatus.includes('MJOLNIR');
+    if (serverStatus) {
+      this.serverState = serverStatus;
+      // Detect GFE by its historical "MJOLNIR" codename, which was never used by any third-party server
+      this.isNvidiaServerSoftware = serverStatus.includes('MJOLNIR');
+    }
 
     // GFE 2.8 started keeping current game set to the last game played. As a result, it no longer
     // has the semantics that its name would indicate. To contain the effects of this change as much
@@ -1401,21 +1401,19 @@ NvHTTP.prototype = {
       if (this.paired && this.ppkstr) {
         return true;
       }
-
-      // Pass the actual server metadata; native code validates consistency and
-      // refuses modern pairing when family or HTTPS port information is unknown.
-      var serverFamily = !this.serverState ? 0 :
-        (this.isNvidiaServerSoftware ? 1 : 2);
-
       return sendMessage('pair', [
-        this.serverMajorVersion.toString(), this.appVersion, this.gfeVersion || '',
-        serverFamily, this.httpsPort, this.address, this.httpPort,
-        randomNumber, this.getUid()
+        this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
       ]).then(function(ppkstr) {
-        // Native pairing returns only after the HTTPS mutual-TLS confirmation.
         this.ppkstr = ppkstr;
-        this.paired = true;
-        return true;
+        return sendMessage('openUrl', [
+          this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', this.ppkstr, false, 5000
+        ]).catch(function(error) {
+          throw error;
+        }.bind(this)).then(function(ret) {
+          $xml = this._parseXML(ret);
+          this.paired = $xml.find('paired').html() == '1';
+          return this.paired;
+        }.bind(this));
       }.bind(this));
     }.bind(this));
   },

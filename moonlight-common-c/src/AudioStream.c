@@ -397,9 +397,6 @@ static void AudioReceiveThreadProc(void* context) {
             continue;
         }
 
-        // Count every received datagram, including packets discarded because audio output is disabled.
-        atomic_fetch_add_explicit(&rtpAudioQueue.stats.byteCountReceived, (uint32_t)packet->header.size, memory_order_relaxed);
-
         if (!AudioOutputEnabled) {
             if (!atomic_exchange_explicit(&receivedDataFromPeer, true, memory_order_relaxed)) {
                 Limelog("Received first audio packet after %d ms (discarding; audio output disabled)\n", waitingForAudioMs);

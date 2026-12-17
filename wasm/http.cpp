@@ -1,15 +1,12 @@
 #include "moonlight_wasm.hpp"
 
-extern "C" {
 #include <http.h>
-}
-#include <http/http_compat.h>
 #include <errors.h>
 #include <string.h>
 
+#include <mkcert.h>
 #include <openssl/bio.h>
 #include <openssl/pem.h>
-#include <openssl/x509.h>
 
 #include <curl/curl.h>
 
@@ -19,122 +16,74 @@ char* g_UniqueId;
 char* g_CertHex;
 
 MessageResult MoonlightInstance::MakeCert() {
-  const CLIENT_KEYPAIR_CONFIG config = {
-    "RSA", "2048", "NVIDIA GameStream Client", 3650
-  };
-  PCLIENT_KEYPAIR keyPair = LiGenerateClientKeyPair(&config);
-  if (keyPair == NULL || keyPair->clientCertPem == NULL ||
-      keyPair->clientKeyPem == NULL) {
-    LiFreeClientKeyPair(keyPair);
-    return MessageResult::Reject(emscripten::val(std::string("Error generating client certificate")));
-  }
+  CERT_KEY_PAIR certKeyPair = mkcert_generate();
 
-  std::string cert(keyPair->clientCertPem);
-  std::string privateKey(keyPair->clientKeyPem);
-  LiFreeClientKeyPair(keyPair);
+  BIO* bio = BIO_new(BIO_s_mem());
+
+  PEM_write_bio_X509(bio, certKeyPair.x509);
+  BUF_MEM* mem = NULL;
+  BIO_get_mem_ptr(bio, &mem);
+
+  std::string cert(mem->data, mem->length);
+
+  BIO_free(bio);
+
+  BIO* biokey = BIO_new(BIO_s_mem());
+  PEM_write_bio_PrivateKey(biokey, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL);
+  BIO_get_mem_ptr(biokey, &mem);
+
+  std::string pkey(mem->data, mem->length);
+
+  BIO_free(biokey);
 
   emscripten::val ret = emscripten::val::object();
   ret.set("cert", emscripten::val(cert));
-  ret.set("privateKey", emscripten::val(privateKey));
+  ret.set("privateKey", emscripten::val(pkey));
+
   return MessageResult::Resolve(ret);
 }
 
 LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) {
-  if (certStr == NULL || keyStr == NULL || certStr[0] == '\0' || keyStr[0] == '\0')
+  char* _certStr = strdup(certStr);
+  char* _keyStr = strdup(keyStr);
+
+  BIO* bio = BIO_new_mem_buf(_certStr, -1);
+  if (!(g_Cert = PEM_read_bio_X509(bio, NULL, NULL, NULL))) {
     return LoadResult::CertErr;
-
-  BIO* certBio = BIO_new_mem_buf((void*)certStr, -1);
-  if (certBio == NULL) return LoadResult::OutOfMemory;
-  X509* cert = PEM_read_bio_X509(certBio, NULL, NULL, NULL);
-  BIO_free(certBio);
-  if (cert == NULL) return LoadResult::CertErr;
-
-  BIO* keyBio = BIO_new_mem_buf((void*)keyStr, -1);
-  if (keyBio == NULL) {
-    X509_free(cert);
-    return LoadResult::OutOfMemory;
   }
-  EVP_PKEY* key = PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL);
-  BIO_free(keyBio);
-  if (key == NULL) {
-    X509_free(cert);
+  BIO_free_all(bio);
+
+  bio = BIO_new_mem_buf(_keyStr, -1);
+  if (!(g_PrivateKey = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL))) {
     return LoadResult::PrivateKeyErr;
   }
+  BIO_free_all(bio);
 
-  if (EVP_PKEY_base_id(key) != EVP_PKEY_RSA || EVP_PKEY_bits(key) != 2048 ||
-      X509_check_private_key(cert, key) != 1) {
-    X509_free(cert);
-    EVP_PKEY_free(key);
-    return LoadResult::PrivateKeyErr;
+  // Convert the PEM cert to hex
+  g_CertHex = reinterpret_cast<char*>(malloc((strlen(certStr) * 2) + 1));
+  for (size_t i = 0; i < strlen(certStr); i++) {
+    sprintf(&g_CertHex[i * 2], "%02x", certStr[i]);
   }
 
-  const size_t certLen = strlen(certStr);
-  if (certLen > (static_cast<size_t>(-1) - 1) / 2) {
-    X509_free(cert);
-    EVP_PKEY_free(key);
-    return LoadResult::OutOfMemory;
-  }
-  char* certHex = reinterpret_cast<char*>(malloc(certLen * 2 + 1));
-  if (certHex == NULL) {
-    X509_free(cert);
-    EVP_PKEY_free(key);
-    return LoadResult::OutOfMemory;
-  }
-  static const char hexDigits[] = "0123456789abcdef";
-  for (size_t i = 0; i < certLen; i++) {
-    const unsigned char value = static_cast<unsigned char>(certStr[i]);
-    certHex[i * 2] = hexDigits[value >> 4];
-    certHex[i * 2 + 1] = hexDigits[value & 0x0f];
-  }
-  certHex[certLen * 2] = '\0';
+  free(_certStr);
+  free(_keyStr);
 
-  /* Publish the new credential set only after every validation/allocation succeeds. */
-  X509* oldCert = g_Cert;
-  EVP_PKEY* oldKey = g_PrivateKey;
-  char* oldCertHex = g_CertHex;
-  g_Cert = cert;
-  g_PrivateKey = key;
-  g_CertHex = certHex;
-
-  X509_free(oldCert);
-  EVP_PKEY_free(oldKey);
-  free(oldCertHex);
   return LoadResult::Success;
 }
 
 MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateKey, std::string myUniqueId) {
-  static bool curlInitialized = false;
-  if (myUniqueId.empty()) {
-    return MessageResult::Reject(emscripten::val(std::string("Invalid client identifier")));
+  LoadResult res = LoadResult::Success;
+  res = LoadCert(cert.c_str(), privateKey.c_str());
+  if (res == LoadResult::CertErr) {
+    return MessageResult::Reject(emscripten::val(std::string("Error loading cert into memory")));
+  } else if (res == LoadResult::PrivateKeyErr) {
+    return MessageResult::Reject(emscripten::val(std::string("Error loading private key into memory")));
   }
 
-  char* uniqueId = strdup(myUniqueId.c_str());
-  if (uniqueId == NULL) {
-    return MessageResult::Reject(emscripten::val(std::string("Out of memory initializing client credentials")));
-  }
+  g_UniqueId = strdup(myUniqueId.c_str());
 
-  if (!curlInitialized) {
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-      free(uniqueId);
-      return MessageResult::Reject(emscripten::val(std::string("Error initializing HTTP library")));
-    }
-    curlInitialized = true;
-  }
+  curl_global_init(CURL_GLOBAL_DEFAULT);
 
-  LoadResult res = LoadCert(cert.c_str(), privateKey.c_str());
-  if (res != LoadResult::Success) {
-    free(uniqueId);
-    const char* message = res == LoadResult::CertErr
-      ? "Error loading client certificate"
-      : res == LoadResult::PrivateKeyErr
-        ? "Invalid or mismatched RSA-2048 client private key"
-        : "Out of memory loading client credentials";
-    return MessageResult::Reject(emscripten::val(std::string(message)));
-  }
-
-  char* oldUniqueId = g_UniqueId;
-  g_UniqueId = uniqueId;
-  free(oldUniqueId);
   return MessageResult::Resolve();
 }
 
@@ -166,7 +115,7 @@ void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::st
   }
 
   ClLogMessage("[http] Request started callback=%d path=%s\n", callbackId, requestPath.c_str());
-  err = ml_http_request(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data);
+  err = http_request(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data);
   ClLogMessage("[http] Request finished callback=%d path=%s result=%d responseBytes=%zu\n",
                callbackId, requestPath.c_str(), err, data->size);
   if (err) {

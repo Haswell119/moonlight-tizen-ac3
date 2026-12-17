@@ -67,13 +67,4 @@ bool PltDecryptMessage(PPLT_CRYPTO_CONTEXT ctx, int algorithm, int flags,
                        unsigned char* inputData, int inputDataLength,
                        unsigned char* outputData, int* outputDataLength);
 
-bool PltGenerateRandomData(unsigned char* data, int length);
-
-typedef struct _PLT_PRIVATE_KEY PLT_PRIVATE_KEY, *PPLT_PRIVATE_KEY;
-PPLT_PRIVATE_KEY PltGenerateRsaPrivateKey(int bits);
-void PltFreePrivateKey(PPLT_PRIVATE_KEY key);
-bool PltGenerateSelfSignedCertAndKeyPem(PPLT_PRIVATE_KEY key,
-                                        const char* commonName,
-                                        uint32_t validityDays,
-                                        char** certPem,
-                                        char** keyPem);
+void PltGenerateRandomData(unsigned char* data, int length);

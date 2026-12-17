@@ -13,7 +13,6 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 
 ### Changed
 - **Sound Settings:** The layout of the controls and the options available in some drop-down lists has been changed to make the settings clearer and easier to understand. There is now an explicit distinction between the audio channels requested from the host and the output configuration you want to use for playback. This allows you to experiment with different combinations that are best suited to your external audio equipment or the output you plan to use, as well as the features of each TV model.
-- **Updated dependencies:** The libgamestream and Moonlight Common C libraries have been updated with the latest security fixes and improvements to audio channel management and error recovery.
 
 ### Fixed
 - **Native WMP frame pacing:** Fixed an issue with wrong PTS being used before the nudge tries to relocate the video stream.

@@ -124,6 +124,7 @@ CONNECTION_LISTENER_CALLBACKS MoonlightInstance::s_ClCallbacks = {
   .connectionStarted = MoonlightInstance::ClConnectionStarted,
   .connectionTerminatedEx = MoonlightInstance::ClConnectionTerminatedEx,
   .connectionGenerationStarted = MoonlightInstance::ClConnectionGenerationStarted,
+  .logMessage = MoonlightInstance::ClLogMessage,
   .rumble = MoonlightInstance::ClControllerRumble,
   .connectionStatusUpdate = MoonlightInstance::ClConnectionStatusUpdate,
 };

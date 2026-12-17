@@ -23,26 +23,7 @@
 extern "C" {
 #endif
 
-enum {
-  GS_SERVER_FAMILY_UNKNOWN = 0,
-  GS_SERVER_FAMILY_NVIDIA = 1,
-  GS_SERVER_FAMILY_COMPATIBLE = 2
-};
-
-typedef struct {
-  int server_major_version;
-  const char* app_version;
-  const char* gfe_version;
-  int server_family;
-  unsigned short https_port;
-} GS_PAIRING_SERVER_INFO;
-
-int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
-               unsigned short httpPort, const char* pin, char** server_cert_der_string);
-/* Compatibility symbol; cannot complete pairing without the extended metadata contract. */
-int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort,
-            const char* pin, char** server_cert_der_string);
-void gs_pair_cancel(void);
+int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort, const char* pin, char** server_cert_der_string);
 
 #ifdef __cplusplus
 }

@@ -373,8 +373,8 @@ static char* x509_to_curl_ppk_string(X509* x509) {
     pubkey = X509_get_pubkey(x509);
     if (pubkey == NULL || i2d_PUBKEY_bio(der_bio, pubkey) != 1)
         goto cleanup;
-    BIO_get_mem_ptr(der_bio, &mem);
-    if (mem == NULL || mem->data == NULL || mem->length == 0 ||
+    if (BIO_get_mem_ptr(der_bio, &mem) <= 0 ||
+        mem == NULL || mem->data == NULL || mem->length == 0 ||
         SHA256((unsigned char*)mem->data, mem->length, pubkeyhash) == NULL)
         goto cleanup;
 
@@ -383,12 +383,17 @@ static char* x509_to_curl_ppk_string(X509* x509) {
     if (b64_bio == NULL || filter_bio == NULL)
         goto cleanup;
     BIO_set_flags(filter_bio, BIO_FLAGS_BASE64_NO_NL);
-    filter_bio = BIO_push(filter_bio, b64_bio);
-    b64_bio = NULL; /* owned by filter_bio after BIO_push */
+    {
+        BIO* chain = BIO_push(filter_bio, b64_bio);
+        if (chain == NULL)
+            goto cleanup;
+        filter_bio = chain;
+        b64_bio = NULL; /* owned by filter_bio after BIO_push */
+    }
     if (BIO_write(filter_bio, pubkeyhash, sizeof(pubkeyhash)) != (int)sizeof(pubkeyhash) ||
-        BIO_flush(filter_bio) != 1)
+        BIO_flush(filter_bio) != 1 ||
+        BIO_get_mem_ptr(filter_bio, &mem) <= 0)
         goto cleanup;
-    BIO_get_mem_ptr(filter_bio, &mem);
     if (mem == NULL || mem->data == NULL || mem->length == 0 ||
         mem->length > SIZE_MAX - prefix_len - 1)
         goto cleanup;

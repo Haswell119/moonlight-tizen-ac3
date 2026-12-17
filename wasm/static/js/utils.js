@@ -1402,24 +1402,13 @@ NvHTTP.prototype = {
         return true;
       }
 
-      // Carry the actual server metadata through to native code. In particular,
-      // never infer the HTTPS port from the HTTP port or reconstruct appVersion.
-      if (!/^\d+(?:\.\d+)+$/.test(this.appVersion)) {
-        throw new Error('The host did not provide a valid application version.');
-      }
-      var appVersionMajor = parseInt(this.appVersion.split('.')[0], 10);
-      if (!Number.isFinite(appVersionMajor) || appVersionMajor !== this.serverMajorVersion) {
-        throw new Error('The host application version is inconsistent.');
-      }
+      // Pass the actual server metadata; native code validates consistency and
+      // refuses modern pairing when family or HTTPS port information is unknown.
       var serverFamily = !this.serverState ? 0 :
         (this.isNvidiaServerSoftware ? 1 : 2);
-      if (appVersionMajor >= 7 && (serverFamily === 0 ||
-          !Number.isInteger(this.httpsPort) || this.httpsPort <= 0 || this.httpsPort > 65535)) {
-        throw new Error('The host did not provide enough metadata for modern pairing.');
-      }
 
       return sendMessage('pair', [
-        appVersionMajor.toString(), this.appVersion, this.gfeVersion || '',
+        this.serverMajorVersion.toString(), this.appVersion, this.gfeVersion || '',
         serverFamily, this.httpsPort, this.address, this.httpPort,
         randomNumber, this.getUid()
       ]).then(function(ppkstr) {

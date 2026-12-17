@@ -111,7 +111,7 @@ cp ambilight-service/Program.cs ambilight-service/VideoPlaneCapture.cs \
    ambilight-service/PpiCapture.cs ambilight-service/PpiSampler.cs \
    "$service_project/"
 mkdir -p "$service_project/res"
-base64 --decode ambilight-service/res/libtzcapturec.so > "$service_project/res/libtzcapturec.so"
+base64 --decode ambilight-service/res/libtzcapturec.so.b64 > "$service_project/res/libtzcapturec.so"
 printf '%s  %s\n' 'f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0' 'libtzcapturec.so' |
   (cd "$service_project/res" && sha256sum -c -)
 cp ambilight-service/tizen-manifest.xml "$service_project/tizen-manifest.xml"

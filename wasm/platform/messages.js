@@ -211,7 +211,7 @@ const SyncFunctions = {
     const startStreamArgs = args.slice(0, 31).concat([
       selectHoldStreamMenu, mouseEmulationStick, audioPlaybackMode, activeStatsSessionId,
       hardwareMetricsUrl, hardwareMetricsPpk, hardwareMetricsSupported,
-      hostUsageStatsEnabled
+      hostUsageStatsEnabled, args[37], args[38]
     ]);
     return Module.startStream(startStreamArgs);
   },

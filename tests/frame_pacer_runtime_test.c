@@ -90,14 +90,24 @@ static void test_stale_epoch_is_bounded_to_one_frame(void)
     wmp_frame_pacer_plan_t plan;
     const uint64_t duration = 16666667ull;
     const uint64_t origin = 40 * NS_PER_S;
-    const uint64_t now = origin + duration * 4;
-    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
-    state = plan.next;
-    /* A one-frame PTS step whose absolute deadline is now stale must not
-     * trigger a wait beyond one nominal frame interval. */
-    assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
-                                now - duration / 4, &plan) == 0);
+    const uint64_t now = origin + duration;
+
+    /* Simulate a burst already drained through frame 7 while the consumer's
+     * original pacing epoch is still at frame 0. Frame 8 is only one nominal
+     * interval after frame 7, but its old absolute deadline is far ahead. */
+    state.pts_origin_ns = 0;
+    state.mono_origin_ns = origin;
+    state.last_pts_ns = duration * 7;
+    state.max_pts_ns = duration * 7;
+    state.origin_set = 1;
+    state.last_pts_valid = 1;
+    state.max_pts_valid = 1;
+
+    assert(wmp_frame_pacer_plan(&state, 1, duration * 8, duration,
+                                now, &plan) == 0);
     assert(!plan.wait);
+    assert(plan.next.pts_origin_ns == duration * 8);
+    assert(plan.next.mono_origin_ns == now);
 }
 
 static void test_bursts_bypass_wait_and_drain(void)

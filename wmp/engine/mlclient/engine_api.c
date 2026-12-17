@@ -786,7 +786,10 @@ void ml_engine_stop(void) {
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   ml_engine_set_performance_stats_enabled(0);
   MLT("ml_engine_stop phase=begin started=%d reason=host_stop_request", g_started);
-  g_running = 0;
+  pthread_mutex_lock(&g_connection_generation_mutex);
+  g_connection_generation = 0;
+  __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&g_connection_generation_mutex);
   if (g_started) {
     g_started = 0;
     MLT("ml_engine_stop phase=connection_stop_begin");

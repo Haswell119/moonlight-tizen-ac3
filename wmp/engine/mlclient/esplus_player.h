@@ -101,9 +101,6 @@ int esplus_low_latency_mode_active(void);
 /* True only for the SET ABI whose synchronous input-payload copy was audited. */
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);
-/* Frame pacing is allowed in low latency immediately, or after ordinary startup
- * synchronization reaches SYNCED/DEGRADED. */
-int esplus_frame_pacing_ready(void);
 /* 0=syncing, 1=ready/recovered, 2=startup seek pending, 3=degraded, 4=inactive. */
 int esplus_video_sync_status(void);
 /* Single-consumer diagnostic snapshot for the WMP statistics worker. */

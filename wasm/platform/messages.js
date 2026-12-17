@@ -250,7 +250,7 @@ const AsyncFunctions = {
   'openUrl': (id, url, ppk, binary) => Module.openUrl(id, url, ppk, binary),
   // no parameters
   'STUN': (...args) => Module.stun(...args),
-  // serverMajorVersion, address, httpPort, randomNumber
+  // serverMajorVersion, appVersion, gfeVersion, serverFamily, httpsPort, address, httpPort, PIN, uniqueId
   'pair': (...args) => Module.pair(...args),
   // macAddress
   'wakeOnLan': (...args) => Module.wakeOnLan(...args),

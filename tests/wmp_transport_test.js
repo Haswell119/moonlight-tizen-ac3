@@ -1470,7 +1470,10 @@ vm.runInNewContext(source, transportContext);
   assert.ok(esplusPlayer.includes('nudge_obs_transport_publish') &&
     esplusPlayer.includes('esplus_get_nudge_diagnostic') &&
     engineApi.includes('ml_engine_get_nudge_diagnostic') &&
+    engineApiHeader.includes('ml_engine_nudge_diagnostic') &&
     engineApiCs.includes('ml_engine_get_nudge_diagnostic') &&
+    buildEngineScript.includes('nudge_obs.o') &&
+    buildEngineScript.includes('nudge_obs_transport.o') &&
     hostProtocol.includes('WmpNudgeDiagnostic: v1|') &&
     messagesJs.includes("msg.indexOf('WmpNudgeDiagnostic: v1|') === 0") &&
     messagesJs.includes('performance-stats-nudge-catchup-icon'),

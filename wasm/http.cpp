@@ -1,6 +1,8 @@
 #include "moonlight_wasm.hpp"
 
+extern "C" {
 #include <http.h>
+}
 #include <http/http_compat.h>
 #include <errors.h>
 #include <string.h>

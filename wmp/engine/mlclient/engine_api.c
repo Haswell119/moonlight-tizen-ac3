@@ -780,10 +780,10 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
                               int game_mode, int low_latency_mode) {
-  (void)game_mode;
   if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return invalid_settings(width, height, fps, bitrate_kbps, "unsupported low-latency mask");
-  MLT("ml_engine_start_session low_latency_mode=0x%x", low_latency_mode);
+  MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x",
+      game_mode != 0, low_latency_mode);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
@@ -916,5 +916,5 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
       config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
       config->rtsp_url, config->server_codec_mode_support, config->video_codec,
       config->hdr, config->audio_config, config->full_range, config->audio_enabled,
-      0, low_latency_mode);
+      config->game_mode, low_latency_mode);
 }

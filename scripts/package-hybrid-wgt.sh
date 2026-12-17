@@ -287,6 +287,13 @@ service_tpk="${service_pkgs[0]}"
 test -s "$service_tpk"
 echo "Ambilight service TPK: $service_tpk"
 unzip -tq "$service_tpk"
+unzip -Z1 "$service_tpk" | grep -Fxq 'res/libtzcapturec.so'
+stub_sha="$(unzip -p "$service_tpk" res/libtzcapturec.so | sha256sum | cut -d' ' -f1)"
+if [[ "$stub_sha" != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0" ]]; then
+  echo "::error::Ambilight TPK is missing the verified upstream capture stub or its SHA-256 differs."
+  exit 1
+fi
+echo "Verified upstream libtzcapturec.so in Ambilight TPK: $stub_sha"
 
 mapfile -t wmp_pkgs < <(find "$wmp_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen80" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
 if (( ${#wmp_pkgs[@]} != 1 )); then
@@ -561,7 +568,8 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
 
     required = {
         "config.xml", "tizen-manifest.xml", "author-signature.xml",
-        "signature1.xml", "bin/MoonlightHost.dll", "res/lib/libmlengine.so",
+        "signature1.xml", "bin/MoonlightAmbilight.dll", "res/libtzcapturec.so",
+        "bin/MoonlightHost.dll", "res/lib/libmlengine.so",
         "shared/res/WmpService.png",
         "res/wgt/config.xml", "res/wgt/index.html",
         "res/wgt/moonlight-wasm.js", "res/wgt/moonlight-wasm.wasm",

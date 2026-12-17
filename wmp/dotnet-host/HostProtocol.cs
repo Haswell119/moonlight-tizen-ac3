@@ -1296,6 +1296,8 @@ namespace MoonlightWmpHost
                         if (command == "pair")
                         {
                             int serverMajor = serverMajorArg;
+                            int serverFamily = serverFamilyArg;
+                            int httpsPort = httpsPortArg;
                             int httpPort = httpPortArg;
                             string address = addressArg;
                             string pin = pinArg;

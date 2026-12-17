@@ -4,6 +4,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const os = require('os');
+const { execFileSync } = require('child_process');
 
 const pendingMessages = [];
 const debugEntries = [];
@@ -17,6 +19,7 @@ const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlcl
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
+const framePacerRuntime = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/frame_pacer_runtime.h'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
@@ -137,6 +140,13 @@ assert.ok(framePacingWait.includes('!esplus_frame_pacing_ready()') &&
   esplusPlayer.includes('int esplus_frame_pacing_ready(void)') &&
   esplusPlayer.includes('state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED'),
   'normal-mode frame pacing must wait until startup sync is SYNCED or DEGRADED, while DisablePreroll bypasses that gate');
+
+assert.ok(framePacerRuntime.includes('pts_ns - plan->next.last_pts_ns > frame_duration_ns') &&
+  framePacerRuntime.includes('deadline_ns - now_ns > frame_duration_ns') &&
+  framePacerRuntime.includes('wmp_frame_pacer_should_wait(int plan_result, uint32_t queue_depth)') &&
+  videoEsplus.includes('entry->packet.pts_ns, entry->packet.duration_ns, now_ns, &plan') &&
+  framePacingWait.includes('wmp_frame_pacer_should_wait(plan_result, video_transport_queue_depth())'),
+  'frame pacing must bound waits to one frame interval, re-anchor discontinuities, and bypass waits when a burst is queued');
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
 const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);
@@ -1522,6 +1532,19 @@ vm.runInNewContext(source, transportContext);
   assert.ok(settingsJs.includes("selectedEngineForAudioWarmup !== 'ESPLUSPLAYER'") &&
     settingsJs.includes('startAudioScheduler();'),
     'the WASM stream audio scheduler must not be initialized for native ESPlusPlayer sessions');
+
+  const framePacerTestDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmp-frame-pacer-'));
+  const framePacerTestBinary = path.join(framePacerTestDir, 'frame_pacer_runtime_test');
+  try {
+    execFileSync('cc', [
+      '-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic',
+      path.join(__dirname, 'frame_pacer_runtime_test.c'),
+      '-o', framePacerTestBinary
+    ], { stdio: 'inherit' });
+    execFileSync(framePacerTestBinary, [], { stdio: 'inherit' });
+  } finally {
+    fs.rmSync(framePacerTestDir, { recursive: true, force: true });
+  }
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

@@ -1182,8 +1182,12 @@ namespace MoonlightWmpHost
             string ppkArg = Arg(bundle, "ppk");
             string addressArg = Arg(bundle, "address");
             string pinArg = Arg(bundle, "pin");
-            int serverMajorArg = 0, httpPortArg = 0;
+            string appVersionArg = Arg(bundle, "appVersion");
+            string gfeVersionArg = Arg(bundle, "gfeVersion");
+            int serverMajorArg = 0, serverFamilyArg = 0, httpsPortArg = 0, httpPortArg = 0;
             bool pairNumbersValid = TryInt(Arg(bundle, "serverMajor"), out serverMajorArg) &&
+                TryInt(Arg(bundle, "serverFamily"), out serverFamilyArg) &&
+                TryInt(Arg(bundle, "httpsPort"), out httpsPortArg) &&
                 TryInt(Arg(bundle, "httpPort"), out httpPortArg);
 
             // Native HTTP calls may block on network I/O. Never run them on the
@@ -1296,7 +1300,12 @@ namespace MoonlightWmpHost
                             string address = addressArg;
                             string pin = pinArg;
                             if (!pairNumbersValid || serverMajor <= 0 ||
+                                serverFamily < 0 || serverFamily > 2 ||
+                                httpsPort < 0 || httpsPort > 65535 ||
+                                (serverMajor >= 7 && (httpsPort == 0 || serverFamily == 0)) ||
                                 httpPort <= 0 || httpPort > 65535 ||
+                                String.IsNullOrEmpty(appVersionArg) || appVersionArg.Length > 64 ||
+                                (gfeVersionArg != null && gfeVersionArg.Length > 64) ||
                                 String.IsNullOrEmpty(address) || address.Length > 1024 ||
                                 String.IsNullOrEmpty(pin) || pin.Length > 128)
                             {
@@ -1307,8 +1316,8 @@ namespace MoonlightWmpHost
                             IntPtr certPointer = IntPtr.Zero;
                             try
                             {
-                                int code = engine.Pair(serverMajor, address, httpPort, pin,
-                                    out certPointer);
+                                int code = engine.Pair(serverMajor, appVersionArg, gfeVersionArg,
+                                    serverFamily, httpsPort, address, httpPort, pin, out certPointer);
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",

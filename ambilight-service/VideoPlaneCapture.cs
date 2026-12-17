@@ -195,18 +195,35 @@ namespace TizenAmbilight
 
             try
             {
-                IntPtr err0 = dlerror();
-                _lib = dlopen(LibName, RTLD_NOW);
-                if (_lib == IntPtr.Zero)
+                // Preload the optional implementation dependency before loading the wrapper.
+                // Tizen 8 may deny the system tz-capture library to sideloaded apps; the
+                // bundled stub only rejects protected-content calls and does not unlock them.
+                if (PreloadStatus == "not attempted") PreloadImpl();
+
+                string[] libraryCandidates = {
+                    LibName,
+                    "/usr/lib/" + LibName,
+                    "/prd/usr/lib/" + LibName,
+                    "libvideo-capture.so",
+                    "/usr/lib/libvideo-capture.so",
+                    "/prd/usr/lib/libvideo-capture.so"
+                };
+                string loadErrors = "";
+                foreach (string candidate in libraryCandidates)
                 {
-                    _lib = dlopen(LibName, RTLD_LAZY);
+                    dlerror();
+                    _lib = dlopen(candidate, RTLD_NOW);
                     if (_lib == IntPtr.Zero)
+                        _lib = dlopen(candidate, RTLD_LAZY);
+                    if (_lib != IntPtr.Zero)
                     {
-                        _lib = dlopen("/usr/lib/" + LibName, RTLD_LAZY);
-                        if (_lib == IntPtr.Zero) return FailInitialization("dlopen " + LibName + " failed");
+                        ResolvedPath = candidate;
+                        break;
                     }
+                    loadErrors += candidate + "=" + DlErr() + "; ";
                 }
-                ResolvedPath = LibName;
+                if (_lib == IntPtr.Zero)
+                    return FailInitialization("dlopen video-capture failed: " + loadErrors);
 
                 IntPtr e1 = dlerror();
                 _fn = dlsym(_lib, Symbol);

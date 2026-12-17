@@ -29,7 +29,7 @@ namespace MoonlightWmpHost
             public int AudioPlaybackMode;
             public int LowLatencyMode;
             public int ReservedFramePacingAbi;
-            public int FramePacingEnabled;
+            public int ReservedFramePacing;
         }
 
         [StructLayout(LayoutKind.Sequential)]

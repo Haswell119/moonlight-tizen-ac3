@@ -10621,7 +10621,7 @@ var gamepadDeadzoneValues={left:0,right:0};
 function normalizeGamepadDeadzone(v){var n=parseInt(v,10);if(!isFinite(n))n=0;return Math.max(0,Math.min(50,n));}
 function getGamepadDeadzoneSettings(){return{left:gamepadDeadzoneValues.left,right:gamepadDeadzoneValues.right};}
 window.getGamepadDeadzoneSettings=getGamepadDeadzoneSettings;
-function setGamepadDeadzoneSetting(side,v,persist){var left=side==='left',n=normalizeGamepadDeadzone(v);gamepadDeadzoneValues[left?'left':'right']=n;var slider=document.getElementById(left?'leftStickDeadzoneSlider':'rightStickDeadzoneSlider'),label=document.getElementById(left?'leftStickDeadzoneValue':'rightStickDeadzoneValue');if(slider&&String(slider.value)!==String(n))slider.value=String(n);if(label)label.textContent=n+'%';if(persist)storeData(left?'leftStickDeadzone':'rightStickDeadzone',n,null);}
+function setGamepadDeadzoneSetting(side,v,persist){var left=side==='left',n=normalizeGamepadDeadzone(v);gamepadDeadzoneValues[left?'left':'right']=n;var slider=document.getElementById(left?'leftStickDeadzoneSlider':'rightStickDeadzoneSlider'),label=document.getElementById(left?'leftStickDeadzoneValue':'rightStickDeadzoneValue');if(slider&&String(slider.value)!==String(n)){if(slider.MaterialSlider&&typeof slider.MaterialSlider.change==='function')slider.MaterialSlider.change(String(n));else slider.value=String(n);}if(label)label.textContent=n+'%';if(persist)storeData(left?'leftStickDeadzone':'rightStickDeadzone',n,null);}
 function saveGamepadDeadzone(){setGamepadDeadzoneSetting(this.id==='leftStickDeadzoneSlider'?'left':'right',this.value,true);}
 
 function updateMouseEmulationStickVisibility(enabled) {

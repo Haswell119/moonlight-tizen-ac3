@@ -12412,6 +12412,7 @@ function loadUserDataCb() {
       $('#selectStreamingEngine').text(option.text())
         .attr('data-value', engine).data('value', engine);
     }
+    updateFramePacingSettingAvailability(engine);
     audioPlaybackSettingsLoadState.streamingEngine = true;
     completeAudioPlaybackSettingsLoad();
   });

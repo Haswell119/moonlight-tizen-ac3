@@ -10,6 +10,7 @@ const platformSource = fs.readFileSync(path.join(__dirname, '../wasm/platform/in
 const messagesSource = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
 const ppiSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/PpiCapture.cs'), 'utf8');
 const serviceSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/Program.cs'), 'utf8');
+const captureSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlaneCapture.cs'), 'utf8');
 const samplerSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/PpiSampler.cs'), 'utf8');
 const outputSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/WledOutput.cs'), 'utf8');
 const preloadSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlanePreload.cs'), 'utf8');
@@ -46,6 +47,10 @@ assert(messagesSource.includes('window._ambilightStreamStartRequested = false;')
   'a new stream must reset the coordinator state');
 
 // Capture preload, packaging and HDR regression coverage.
+assert(captureSource.includes('libvideo-capture.so.0') &&
+  captureSource.includes('/prd/usr/lib/') &&
+  captureSource.includes('/usr/lib/'),
+  'capture wrapper resolution must cover the Tizen 6/8 SONAME and firmware locations');
 assert(preloadSource.includes('libvideo-capture-impl-sec.so.0.1.0') &&
   preloadSource.includes('RTLD_GLOBAL') &&
   preloadSource.includes('Path.Combine(StubDir, TzLib)'),

@@ -1371,6 +1371,8 @@ function attachListeners() {
   registerMenu('selectMouseEmulationStick', Views.SelectMouseEmulationStickMenu);
   registerMenu('selectDolbyChannelLayout', Views.SelectDolbyChannelLayoutMenu);
   registerMenu('selectAudioJitter', Views.SelectAudioJitterMenu);
+  registerMenu('selectLeftStickDeadzone', Views.SelectLeftStickDeadzoneMenu);
+  registerMenu('selectRightStickDeadzone', Views.SelectRightStickDeadzoneMenu);
   registerMenu('selectCodec', Views.SelectCodecMenu);
   registerMenu('selectPerformanceStatsPosition', Views.SelectPerformanceStatsPositionMenu);
   registerMenu('selectPerformanceStatsOpacity', Views.SelectPerformanceStatsOpacityMenu, true);

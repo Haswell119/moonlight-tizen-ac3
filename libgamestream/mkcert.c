@@ -31,18 +31,20 @@ static const int NUM_YEARS = 10;
 int mkcert(X509 **x509p, EVP_PKEY **pkeyp, int bits, int serial, int years);
 
 CERT_KEY_PAIR mkcert_generate() {
-    BIO *bio_err;
     X509 *x509 = NULL;
     EVP_PKEY *pkey = NULL;
     PKCS12 *p12 = NULL;
 
-    bio_err = BIO_new_fp(stderr, BIO_NOCLOSE);
-
-    mkcert(&x509, &pkey, NUM_BITS, SERIAL, NUM_YEARS);
+    if (!mkcert(&x509, &pkey, NUM_BITS, SERIAL, NUM_YEARS)) {
+        return (CERT_KEY_PAIR) {NULL, NULL, NULL};
+    }
 
     p12 = PKCS12_create("limelight", "GameStream", pkey, x509, NULL, 0, 0, 0, 0, 0);
-
-    BIO_free(bio_err);
+    if (p12 == NULL) {
+        X509_free(x509);
+        EVP_PKEY_free(pkey);
+        return (CERT_KEY_PAIR) {NULL, NULL, NULL};
+    }
 
     return (CERT_KEY_PAIR) {x509, pkey, p12};
 }
@@ -54,54 +56,97 @@ void mkcert_free(CERT_KEY_PAIR certKeyPair) {
 }
 
 void mkcert_save(const char* certFile, const char* p12File, const char* keyPairFile, CERT_KEY_PAIR certKeyPair) {
-    FILE* certFilePtr = fopen(certFile, "w");
-    FILE* keyPairFilePtr = fopen(keyPairFile, "w");
-    FILE* p12FilePtr = fopen(p12File, "wb");
+    FILE* certFilePtr = NULL;
+    FILE* keyPairFilePtr = NULL;
+    FILE* p12FilePtr = NULL;
+    int ret = 0;
 
-    //TODO: error check
-    PEM_write_PrivateKey(keyPairFilePtr, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL);
-    PEM_write_X509(certFilePtr, certKeyPair.x509);
-    i2d_PKCS12_fp(p12FilePtr, certKeyPair.p12);
+    if (certFile == NULL || p12File == NULL || keyPairFile == NULL ||
+        certKeyPair.x509 == NULL || certKeyPair.pkey == NULL || certKeyPair.p12 == NULL) {
+        return;
+    }
 
-    fclose(p12FilePtr);
-    fclose(certFilePtr);
-    fclose(keyPairFilePtr);
+    certFilePtr = fopen(certFile, "w");
+    keyPairFilePtr = fopen(keyPairFile, "w");
+    p12FilePtr = fopen(p12File, "wb");
+    if (certFilePtr == NULL || keyPairFilePtr == NULL || p12FilePtr == NULL) {
+        ret = -1;
+        goto cleanup;
+    }
+
+    if (PEM_write_PrivateKey(keyPairFilePtr, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL) != 1 ||
+        PEM_write_X509(certFilePtr, certKeyPair.x509) != 1 ||
+        i2d_PKCS12_fp(p12FilePtr, certKeyPair.p12) != 1) {
+        ret = -1;
+    }
+
+cleanup:
+    if (p12FilePtr != NULL && fclose(p12FilePtr) != 0) ret = -1;
+    if (certFilePtr != NULL && fclose(certFilePtr) != 0) ret = -1;
+    if (keyPairFilePtr != NULL && fclose(keyPairFilePtr) != 0) ret = -1;
+    (void)ret;
 }
 
 int mkcert(X509 **x509p, EVP_PKEY **pkeyp, int bits, int serial, int years) {
-    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
-    EVP_PKEY_keygen_init(ctx);
-    EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits);
+    EVP_PKEY_CTX* ctx = NULL;
+    EVP_PKEY* pk = NULL;
+    X509* cert = NULL;
+    X509_NAME* name = NULL;
 
-    // pk must be initialized on input
-    EVP_PKEY *pk = NULL;
-    EVP_PKEY_keygen(ctx, &pk);
+    if (x509p == NULL || pkeyp == NULL) {
+        return 0;
+    }
+    *x509p = NULL;
+    *pkeyp = NULL;
+
+    ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    if (ctx == NULL ||
+        EVP_PKEY_keygen_init(ctx) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits) <= 0 ||
+        EVP_PKEY_keygen(ctx, &pk) <= 0) {
+        goto err;
+    }
 
     EVP_PKEY_CTX_free(ctx);
+    ctx = NULL;
 
-    X509* cert = X509_new();
-    X509_set_version(cert, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(cert), serial);
+    cert = X509_new();
+    if (cert == NULL ||
+        X509_set_version(cert, 2) != 1 ||
+        ASN1_INTEGER_set(X509_get_serialNumber(cert), serial) != 1) {
+        goto err;
+    }
 
-    X509_gmtime_adj(X509_getm_notBefore(cert), 0);
-    X509_gmtime_adj(X509_getm_notAfter(cert), 60 * 60 * 24 * 365 * years);
+    if (X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL ||
+        X509_gmtime_adj(X509_getm_notAfter(cert), 60L * 60 * 24 * 365 * years) == NULL ||
+        X509_set_pubkey(cert, pk) != 1) {
+        goto err;
+    }
 
-    X509_set_pubkey(cert, pk);
+    name = X509_NAME_new();
+    if (name == NULL ||
+        X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+                                   (unsigned char*)"NVIDIA GameStream Client", -1, -1, 0) != 1 ||
+        X509_set_subject_name(cert, name) != 1 ||
+        X509_set_issuer_name(cert, name) != 1) {
+        goto err;
+    }
 
-    X509_NAME* name = X509_NAME_new();
-    X509_NAME_add_entry_by_txt(name,"CN", MBSTRING_ASC, (unsigned char*)"NVIDIA GameStream Client", -1, -1, 0);
-    X509_set_subject_name(cert, name);
-    X509_set_issuer_name(cert, name);
     X509_NAME_free(name);
+    name = NULL;
 
-    if (!X509_sign(cert, pk, EVP_sha256())) {
+    if (X509_sign(cert, pk, EVP_sha256()) <= 0) {
         goto err;
     }
 
     *x509p = cert;
     *pkeyp = pk;
+    return 1;
 
-    return(1);
 err:
-    return(0);
+    EVP_PKEY_CTX_free(ctx);
+    X509_NAME_free(name);
+    X509_free(cert);
+    EVP_PKEY_free(pk);
+    return 0;
 }

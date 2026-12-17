@@ -8,6 +8,7 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 ### Added
 - **Virtual Surround Sound:** This feature can be enabled or disabled during a broadcast session when available. This allows games that originally only have a stereo audio output to simulate surround sound through all speakers when the output is set to 6 or more channels.
 - **Streaming statistics overlay:** New information about the host computer's status—such as CPU, GPU, and VRAM usage—has been added for servers that provide it, such as Vibeshine. This information can also be shown or hidden in Moonlight's advanced settings.
+- **Ambilight:** Support for this feature is now enabled in the settings starting with Tizen 6.0 or later, rather than 6.5 as before. Additionally, a different method for capturing images has been added for Tizen 8.0 to address compatibility issues that had arisen.
 
 ### Changed
 - **Sound Settings:** The layout of the controls and the options available in some drop-down lists has been changed to make the settings clearer and easier to understand. There is now an explicit distinction between the audio channels requested from the host and the output configuration you want to use for playback. This allows you to experiment with different combinations that are best suited to your external audio equipment or the output you plan to use, as well as the features of each TV model.

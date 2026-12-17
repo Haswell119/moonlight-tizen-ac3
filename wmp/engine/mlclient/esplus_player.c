@@ -140,7 +140,7 @@ static void ecore_runtime_unload(void)
 
 static wmp_esplus_api_t s_api;
 static wmp_esplus_adapter_t s_adapter;
-static int s_requested_low_latency_mode;
+static int s_low_latency_enabled;
 /*
  * ESPlus low-latency flags, matching the TV binding and Vibelight definitions.
  * Vibelight's default policy tries Game Mode first, then ordinary low latency
@@ -186,7 +186,7 @@ static wmp_esplus_call_result_t esplus_apply_low_latency_policy(int *selected_mo
     return result;
 }
 
-/* True only when ESPlus accepted a mode containing DisablePreroll (0x200). */
+/* True only when ESPlus accepted a mode containing DisablePreroll. */
 static volatile int s_disable_preroll;
 static void *s_pl;
 static void *s_disp, *s_win;
@@ -202,7 +202,7 @@ void esplus_configure_low_latency_mode_for_next_player(int mode)
         mode = 0;
     }
     pthread_mutex_lock(&s_lock);
-    s_requested_low_latency_mode = mode != 0;
+    s_low_latency_enabled = mode != 0;
     pthread_mutex_unlock(&s_lock);
     MLT_DIAG("ESPlus low-latency session configuration enabled=%d",
              mode != 0);
@@ -2101,7 +2101,7 @@ int esplus_create_open(void)
     }
 
 
-    if (s_requested_low_latency_mode) {
+    if (s_low_latency_enabled) {
         int selected_mode = 0;
         int raw_status = INT_MIN;
         wmp_esplus_call_result_t low_latency =

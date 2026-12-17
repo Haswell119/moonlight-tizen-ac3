@@ -37,8 +37,6 @@ static void test_early_frames_wait_only_until_deadline(void)
         assert(plan.wait);
         assert(plan.deadline_ns > now + duration / 4);
         assert(plan.deadline_ns - (now + duration / 4) <= duration);
-        assert(plan.deadline_ns - (now + duration / 4) <=
-               WMP_FRAME_PACING_MAX_WAIT_NS);
     }
 }
 

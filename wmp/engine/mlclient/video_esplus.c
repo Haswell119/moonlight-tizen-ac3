@@ -117,6 +117,9 @@ static video_preroll_state_e s_video_seek_previous_preroll_state = VIDEO_PREROLL
 static volatile int s_video_transport_fatal;
 static volatile int s_video_frame_pacing_enabled;
 static wmp_frame_pacer_state_t s_video_frame_pacer_state;
+#ifdef WMP_ESPLUS_TRANSPORT_TEST
+static volatile unsigned s_video_frame_pacer_waiters;
+#endif
 
 static int ensure_payload_capacity(video_payload_buffer_t *buffer, size_t need)
 {
@@ -277,8 +280,14 @@ static int video_transport_wait_for_presentation_locked(
             deadline.tv_nsec -= 1000000000L;
         }
 
+#ifdef WMP_ESPLUS_TRANSPORT_TEST
+        __atomic_add_fetch(&s_video_frame_pacer_waiters, 1, __ATOMIC_ACQ_REL);
+#endif
         wait_rc = pthread_cond_timedwait(&s_video_transport_cond,
             &s_video_transport_mutex, &deadline);
+#ifdef WMP_ESPLUS_TRANSPORT_TEST
+        __atomic_sub_fetch(&s_video_frame_pacer_waiters, 1, __ATOMIC_ACQ_REL);
+#endif
         if (wait_rc != 0 && wait_rc != ETIMEDOUT) {
             __atomic_store_n(&s_video_frame_pacing_enabled, 0, __ATOMIC_RELEASE);
             memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));

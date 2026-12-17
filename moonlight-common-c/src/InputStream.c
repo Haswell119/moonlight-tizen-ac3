@@ -251,7 +251,7 @@ static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
                                              holder->enetPacketFlags,
                                              moreData || LbqGetItemCount(&packetQueue) > 0);
         if (err < 0) {
-            Limelog("Input: sendInputPacketOnControlStream() failed: %d\n", (int) err);
+            Limelog("Input: sendInputPacketOnControlStream() failed: %d\n", err);
             ListenerCallbacks.connectionTerminated(err);
             return false;
         }

@@ -34,6 +34,7 @@ int wmp_frame_pacer_test_clock_enable(uint64_t initial_ns);
 int wmp_frame_pacer_test_clock_set(uint64_t now_ns);
 int wmp_frame_pacer_test_clock_advance(uint64_t delta_ns);
 void wmp_frame_pacer_test_clock_disable(void);
+void wmp_frame_pacer_test_clock_fail(int enabled);
 uint64_t wmp_frame_pacer_test_clock_now(void);
 
 /*

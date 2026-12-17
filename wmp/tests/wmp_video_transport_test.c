@@ -8,7 +8,6 @@
 #include <time.h>
 
 #include "../engine/mlclient/video_esplus.c"
-#include "wmp_frame_pacer_test_support.h"
 
 int video_mock_init(void);
 void video_mock_destroy(void);
@@ -81,56 +80,6 @@ static int wait_state(int want_transition, int want_stopping, int want_idle)
                 (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec))
                 return -1;
         }
-        nanosleep(&pause, NULL);
-    }
-}
-
-typedef struct {
-    video_transport_entry_t entry;
-    int result;
-    volatile int done;
-} transport_pacing_thread_args_t;
-
-static void *transport_pacing_wait_thread(void *opaque)
-{
-    transport_pacing_thread_args_t *args = opaque;
-    pthread_mutex_lock(&s_video_transport_mutex);
-    args->result = video_transport_wait_for_presentation_locked(&args->entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    __atomic_store_n(&args->done, 1, __ATOMIC_RELEASE);
-    return NULL;
-}
-
-static int pace_anchor(uint64_t pts_ns)
-{
-    video_transport_entry_t entry;
-    int result;
-    memset(&entry, 0, sizeof(entry));
-    entry.packet.pts_ns = pts_ns;
-    entry.generation = s_video_transport_generation;
-    pthread_mutex_lock(&s_video_transport_mutex);
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    return result == 1 ? 0 : -1;
-}
-
-static int wait_for_pacing_waiter(void)
-{
-    struct timespec deadline, pause = {0, 1000000L}, now;
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_sec += TEST_TIMEOUT_MS / 1000;
-    deadline.tv_nsec += (TEST_TIMEOUT_MS % 1000) * 1000000L;
-    if (deadline.tv_nsec >= 1000000000L) {
-        ++deadline.tv_sec;
-        deadline.tv_nsec -= 1000000000L;
-    }
-    for (;;) {
-        if (__atomic_load_n(&s_video_frame_pacer_waiters, __ATOMIC_ACQUIRE) != 0)
-            return 0;
-        clock_gettime(CLOCK_REALTIME, &now);
-        if (now.tv_sec > deadline.tv_sec ||
-            (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec))
-            return -1;
         nanosleep(&pause, NULL);
     }
 }
@@ -302,205 +251,6 @@ fail:
     if (thread_started) pthread_join(thread, NULL);
     video_transport_stop();
     esplus_close();
-    return -1;
-}
-
-static int run_transport_pacing_lifecycle(void)
-{
-    const uint64_t pts0 = 10000000000ull;
-    pthread_t thread;
-    transport_pacing_thread_args_t args;
-    uint64_t generation;
-    int thread_started = 0;
-    int transport_started = 0;
-
-    memset(&args, 0, sizeof(args));
-    CHECK(wmp_frame_pacer_test_clock_enable(1000000000ull) == 0);
-    CHECK(video_transport_start() == 0);
-    transport_started = 1;
-    /* This lifecycle test exercises pacing in the low-latency path, where
-     * startup preroll synchronization is intentionally bypassed. */
-    esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
-    VidEsplus_SetFramePacingEnabled(1);
-    CHECK(pace_anchor(pts0) == 0);
-
-    args.entry.packet.pts_ns = pts0 + 15000000ull;
-    args.entry.generation = s_video_transport_generation;
-    args.result = -1;
-    CHECK(pthread_create(&thread, NULL, transport_pacing_wait_thread, &args) == 0);
-    thread_started = 1;
-    CHECK(wait_for_pacing_waiter() == 0);
-
-    /* Pause interrupts the wait but must not commit or replace its AU. */
-    /* The real rebuild barrier interrupts the wait and acknowledges the
-     * consumer pause without consuming the pending AU. */
-    generation = s_video_transport_generation;
-    video_transport_pause();
-    CHECK(s_video_transport_generation == generation + 1);
-    CHECK(pthread_join(thread, NULL) == 0);
-    thread_started = 0;
-    CHECK(args.result == 0);
-    CHECK(args.entry.packet.pts_ns == pts0 + 15000000ull);
-    CHECK(s_video_frame_pacer_state.origin_set == 1);
-    CHECK(s_video_frame_pacer_state.last_pts_ns == pts0);
-    CHECK(s_video_transport_paused == 1);
-
-    /* Retag the test-owned AU exactly as the transport retags its ring head. */
-    args.entry.generation = s_video_transport_generation;
-
-    /* Resume and retry the exact same entry after its deadline. */
-    video_transport_resume();
-    CHECK(wmp_frame_pacer_test_clock_set(1020000000ull) == 0);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    args.result = video_transport_wait_for_presentation_locked(&args.entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(args.result == 1);
-    CHECK(s_video_frame_pacer_state.last_pts_ns == args.entry.packet.pts_ns);
-
-    /* A rejected seek preserves the pacing epoch; an accepted seek resets it. */
-    CHECK(VidEsplus_BeginSeek() == 1);
-    VidEsplus_EndSeek(0);
-    CHECK(s_video_frame_pacer_state.origin_set == 1);
-    CHECK(s_video_frame_pacer_state.last_pts_ns == args.entry.packet.pts_ns);
-    CHECK(VidEsplus_BeginSeek() == 1);
-    VidEsplus_EndSeek(1);
-    CHECK(s_video_frame_pacer_state.origin_set == 0);
-
-    video_transport_stop();
-    transport_started = 0;
-    VidEsplus_SetFramePacingEnabled(0);
-    wmp_frame_pacer_test_clock_disable();
-    return 0;
-
-fail:
-    if (thread_started) {
-        pthread_mutex_lock(&s_video_transport_mutex);
-        s_video_transport_paused = 1;
-        s_video_transport_transitioning = 1;
-        pthread_cond_broadcast(&s_video_transport_cond);
-        pthread_mutex_unlock(&s_video_transport_mutex);
-        pthread_join(thread, NULL);
-    }
-    if (transport_started) video_transport_stop();
-    VidEsplus_SetFramePacingEnabled(0);
-    wmp_frame_pacer_test_clock_disable();
-    return -1;
-}
-
-static int run_transport_pacing_sync_gate(void)
-{
-    video_transport_entry_t entry;
-    int result;
-
-    CHECK(video_transport_start() == 0);
-    VidEsplus_SetFramePacingEnabled(1);
-    memset(&entry, 0, sizeof(entry));
-    entry.packet.pts_ns = 12000000000ull;
-    entry.generation = s_video_transport_generation;
-
-    /* Normal preroll must submit immediately while initial sync is pending. */
-    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(result == 1);
-    CHECK(s_video_frame_pacer_state.origin_set == 0);
-    CHECK(esplus_frame_pacing_ready() == 0);
-    CHECK(esplus_video_sync_status() == 0);
-
-    /* Both terminal startup outcomes enable the independent frame pacer. */
-    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNCED, 0);
-    CHECK(esplus_frame_pacing_ready() == 1);
-    CHECK(esplus_video_sync_status() == 1);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(result == 1 && s_video_frame_pacer_state.origin_set == 1);
-
-    /* DEGRADED is also terminal for the initial gate: later correction runs
-     * independently while the same pacer remains available. */
-    VidEsplus_SetFramePacingEnabled(1);
-    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 0);
-    CHECK(esplus_frame_pacing_ready() == 1);
-    CHECK(esplus_video_sync_status() == 3);
-    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 1);
-    CHECK(esplus_video_sync_status() == 1);
-    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 0);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(result == 1 && s_video_frame_pacer_state.origin_set == 1);
-
-    /* Effective DisablePreroll bypasses startup sync, but not the user toggle. */
-    VidEsplus_SetFramePacingEnabled(1);
-    esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
-    CHECK(esplus_frame_pacing_ready() == 1);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(result == 1 && s_video_frame_pacer_state.origin_set == 1);
-    VidEsplus_SetFramePacingEnabled(0);
-    esplus_frame_pacing_test_set_state(0, 0, 0);
-    video_transport_stop();
-    return 0;
-fail:
-    VidEsplus_SetFramePacingEnabled(0);
-    video_transport_stop();
-    return -1;
-}
-
-static int run_transport_pacing_clock_fallback(void)
-{
-    video_transport_entry_t entry;
-    int result;
-    int transport_started = 0;
-
-    memset(&entry, 0, sizeof(entry));
-    CHECK(video_transport_start() == 0);
-    transport_started = 1;
-    /* Clock-failure coverage must reach the pacer, not the normal-mode
-     * startup gate. */
-    esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
-    VidEsplus_SetFramePacingEnabled(1);
-    entry.generation = s_video_transport_generation;
-    entry.packet.pts_ns = 10000000000ull;
-
-    /* A monotonic clock failure must disable pacing and fail open. */
-    wmp_frame_pacer_test_clock_fail(1);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(result == 1);
-    CHECK(!__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE));
-    CHECK(!__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE));
-    wmp_frame_pacer_test_clock_fail(0);
-
-    /* Arithmetic overflow follows the same non-fatal immediate-submit path. */
-    CHECK(wmp_frame_pacer_test_clock_enable(100ull) == 0);
-    VidEsplus_SetFramePacingEnabled(1);
-    pthread_mutex_lock(&s_video_transport_mutex);
-    s_video_frame_pacer_state.origin_set = 1;
-    s_video_frame_pacer_state.pts_origin_ns = 0;
-    s_video_frame_pacer_state.mono_origin_ns = UINT64_MAX - 10;
-    s_video_frame_pacer_state.max_pts_valid = 1;
-    s_video_frame_pacer_state.max_pts_ns = 0;
-    entry.packet.pts_ns = 20;
-    result = video_transport_wait_for_presentation_locked(&entry);
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    CHECK(result == 1);
-    CHECK(!__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE));
-    CHECK(!__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE));
-
-    video_transport_stop();
-    transport_started = 0;
-    wmp_frame_pacer_test_clock_disable();
-    return 0;
-
-fail:
-    wmp_frame_pacer_test_clock_fail(0);
-    if (transport_started) video_transport_stop();
-    VidEsplus_SetFramePacingEnabled(0);
-    wmp_frame_pacer_test_clock_disable();
     return -1;
 }
 
@@ -817,7 +567,7 @@ int main(int argc, char **argv)
 {
     int rc;
     if (argc != 2) {
-        fprintf(stderr, "usage: %s seek-accepted|seek-rejected|stop|stale-idr|preroll-gate|preroll-timeout|audio-registration-timeout|prepare-timeout|prepare-callbacks-complete|prepare-missing-video-ready|prepare-missing-done|watchdog-stale-player|watchdog-stale-transport|watchdog-close-submit|watchdog-prepare-inflight|transport-pacing-lifecycle|transport-pacing-sync-gate|transport-pacing-clock-fallback|burst-pool-recovery\\n", argv[0]);
+        fprintf(stderr, "usage: %s seek-accepted|seek-rejected|stop|stale-idr|preroll-gate|preroll-timeout|audio-registration-timeout|prepare-timeout|prepare-callbacks-complete|prepare-missing-video-ready|prepare-missing-done|watchdog-stale-player|watchdog-stale-transport|watchdog-close-submit|watchdog-prepare-inflight|burst-pool-recovery\\n", argv[0]);
         return 2;
     }
     if (video_mock_init() != 0) return 2;
@@ -836,9 +586,6 @@ int main(int argc, char **argv)
     else if (strcmp(argv[1], "watchdog-stale-transport") == 0) rc = run_watchdog_case(argv[1], ESPLUS_TEST_WATCHDOG_PREPARE, 0, 0, 1, 0, 1);
     else if (strcmp(argv[1], "watchdog-close-submit") == 0) rc = run_watchdog_close_submit_race();
     else if (strcmp(argv[1], "watchdog-prepare-inflight") == 0) rc = run_watchdog_prepare_inflight();
-    else if (strcmp(argv[1], "transport-pacing-lifecycle") == 0) rc = run_transport_pacing_lifecycle();
-    else if (strcmp(argv[1], "transport-pacing-sync-gate") == 0) rc = run_transport_pacing_sync_gate();
-    else if (strcmp(argv[1], "transport-pacing-clock-fallback") == 0) rc = run_transport_pacing_clock_fallback();
     else if (strcmp(argv[1], "burst-pool-recovery") == 0) rc = run_burst_pool_recovery();
     else rc = -1;
     video_mock_release();

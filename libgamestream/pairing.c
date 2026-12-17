@@ -607,9 +607,10 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     } else if (serverMajorVersion >= 7) {
         return GS_INVALID;
     }
+    if (server_info->https_port == 0)
+        return GS_INVALID;
     if (serverMajorVersion >= 7 &&
-        (server_info->server_family == GS_SERVER_FAMILY_UNKNOWN ||
-         server_info->https_port == 0))
+        server_info->server_family == GS_SERVER_FAMILY_UNKNOWN)
         return GS_INVALID;
     if (strlen(pin) != 4)
         return GS_INVALID;
@@ -900,10 +901,9 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
         goto cleanup;
     }
 
-    /* GFE generations before 7 retain the legacy four-request flow. Modern
-     * servers are not considered paired until the pinned mutual-TLS phase
-     * confirms paired=1. */
-    if (serverMajorVersion >= 7) {
+    /* Both legacy and modern key-exchange variants require the final pinned
+     * mutual-TLS confirmation. Only the key derivation/hash differs by generation. */
+    {
         int url_length = snprintf(url, sizeof(url),
             "https://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=pairchallenge",
             host_for_url, server_info->https_port, g_UniqueId);
@@ -958,11 +958,13 @@ cleanup:
 
 int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort,
             const char* pin, char** server_cert_der_string) {
-    GS_PAIRING_SERVER_INFO server_info;
-    server_info.server_major_version = serverMajorVersion;
-    server_info.app_version = NULL;
-    server_info.gfe_version = NULL;
-    server_info.server_family = GS_SERVER_FAMILY_UNKNOWN;
-    server_info.https_port = 0;
-    return gs_pair_ex(&server_info, address, httpPort, pin, server_cert_der_string);
+    (void)serverMajorVersion;
+    (void)address;
+    (void)httpPort;
+    (void)pin;
+    if (server_cert_der_string != NULL)
+        *server_cert_der_string = NULL;
+    /* The legacy signature cannot supply the HTTPS port or server metadata,
+     * so it cannot satisfy the complete pairing contract. */
+    return GS_INVALID;
 }

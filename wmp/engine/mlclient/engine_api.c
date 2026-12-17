@@ -843,13 +843,10 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               const char *gfe_version, const char *rtsp_url,
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
-                              int game_mode, int low_latency_mode) {
+                              int game_mode) {
   /* Register before the first Common C API call; the callback is process-global. */
   pthread_once(&g_common_c_logging_once, configure_common_c_logging);
-  if (low_latency_mode != 0 && low_latency_mode != ML_ENGINE_LEGACY_LOW_LATENCY_MASK)
-    return invalid_settings(width, height, fps, bitrate_kbps, "unsupported low-latency mask");
-  MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x",
-      game_mode != 0, low_latency_mode);
+  MLT("ml_engine_start_session game_mode=%d", game_mode != 0);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
@@ -857,7 +854,7 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
       hdr, audio_config ? audio_config : "(null)", full_range, audio_enabled != 0);
   if (g_running) { MLT("ml_engine_start_session -> 0 (already streaming)"); return 0; }
   if (g_started) ml_engine_stop();
-  esplus_configure_low_latency_mode_for_next_player(low_latency_mode);
+  esplus_configure_low_latency_mode_for_next_player(game_mode != 0);
   g_audio_enabled = audio_enabled != 0;
   mldiag_reset(NULL);   /* an early failure must not report the previous session */
   if (!host || !rikey_hex || strlen(rikey_hex) != 32)
@@ -928,7 +925,7 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *audio_config) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, 0, 1, 0, 0);
+                            audio_config, 0, 1, 0);
 }
 
 int ml_engine_start_session_v2(const char *host, int width, int height, int fps, int bitrate_kbps,
@@ -939,28 +936,15 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
                                int game_mode) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, full_range, audio_enabled, game_mode, 0);
+                            audio_config, full_range, audio_enabled, game_mode);
 }
 
 int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
-  int has_low_latency_mode = config->struct_size >=
-      (int32_t)(offsetof(ml_engine_session_config, low_latency_mode) +
-                sizeof(config->low_latency_mode));
-  int requested_low_latency_mode = has_low_latency_mode
-      ? config->low_latency_mode : 0;
-  /* GameMode is authoritative. HostProtocol translates legacy mask-only
-   * requests into this boolean before crossing the managed/native boundary;
-   * never let a stale optional mask re-enable low latency against the user's
-   * explicit disabled preference. */
+  /* GameMode is the sole input controlling the Vibelight ESPlus policy. */
   int game_mode = config->game_mode != 0;
-  int low_latency_mode = game_mode ? ML_ENGINE_LEGACY_LOW_LATENCY_MASK : 0;
-  if (requested_low_latency_mode != 0 && requested_low_latency_mode != ML_ENGINE_LEGACY_LOW_LATENCY_MASK)
-    return GS_INVALID;
-  MLT("WMP session config requested_game_mode=%d legacy_low_latency_mask=0x%x effective_game_mode=%d effective_mask=0x%x",
-      config->game_mode != 0, requested_low_latency_mode, game_mode,
-      low_latency_mode);
+  MLT("WMP session config game_mode=%d", game_mode);
 
   /* Normal preroll sessions retain the bounded legacy NUDGE policy.
    * ESPlusPlayer gates it on the effective DisablePreroll state, not this
@@ -971,7 +955,7 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);
   AudEsplus_SetAudioPlaybackMode(config->struct_size >=
-      (int32_t)offsetof(ml_engine_session_config, low_latency_mode)
+      (int32_t)offsetof(ml_engine_session_config, reserved_low_latency_mode)
       ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
   ml_engine_set_dolby_passthrough_enabled(
       config->audio_enabled && config->dolby_passthrough_enabled);
@@ -983,5 +967,5 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
       config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
       config->rtsp_url, config->server_codec_mode_support, config->video_codec,
       config->hdr, config->audio_config, config->full_range, config->audio_enabled,
-      game_mode, low_latency_mode);
+      game_mode);
 }

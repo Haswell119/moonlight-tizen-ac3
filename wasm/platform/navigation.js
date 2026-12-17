@@ -2346,12 +2346,15 @@ const Views = {
   },
   VideoSettings: {
     view: new ListView(() => [
-      'selectCodec',
-      'framePacingBtn',
+      'selectCodec'
+    ].concat(
+      document.getElementById('videoFramePacingOption').style.display === 'none'
+        ? [] : ['framePacingBtn']
+    ).concat([
       'hdrModeBtn',
       'fullRangeBtn',
       'gameModeBtn'
-    ]),
+    ])),
     up: function() {
       this.view.prevOption();
       focusElement(this.view.current());

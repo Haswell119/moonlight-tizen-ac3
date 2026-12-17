@@ -1002,17 +1002,6 @@ int esplus_video_sync_status(void)
     return 4;
 }
 
-#ifdef WMP_ESPLUS_PACING_HARNESS
-void esplus_frame_pacing_test_set_state(int low_latency, int startup_state,
-                                        int recovered)
-{
-    __atomic_store_n(&s_disable_preroll, low_latency != 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_startup_sync_state, startup_state, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_startup_sync_recovered, recovered != 0, __ATOMIC_RELEASE);
-    s_startup_sync_recovery_hits = 0;
-}
-#endif
-
 static void esplus_startup_sync_tick(uint64_t now_ms)
 {
     uint64_t target_pts_ms = 0;

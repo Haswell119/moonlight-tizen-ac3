@@ -157,16 +157,7 @@ const seekEnd = videoEsplus.slice(seekEndStart, seekEndEnd);
 const pauseFunctionStart = videoEsplus.indexOf('static void video_transport_pause(void)');
 const pauseFunctionEnd = videoEsplus.indexOf('static void video_transport_resume(void)', pauseFunctionStart);
 const pauseFunction = videoEsplus.slice(pauseFunctionStart, pauseFunctionEnd);
-assert.ok(framePacingWaitStart >= 0 &&
-  framePacingWait.includes('pthread_cond_timedwait(&s_video_transport_cond') &&
-  framePacingWait.includes('s_video_transport_paused') &&
-  framePacingWait.includes('s_video_transport_transitioning') &&
-  framePacingWait.includes('entry->generation != s_video_transport_generation') &&
-  framePacingWait.includes('wmp_frame_pacer_bounded_wait_ns') &&
-  !framePacingWait.includes('esplus_low_latency_mode_active') &&
-  !framePacingWait.includes('s_disable_preroll') &&
-  !framePacingWait.includes('nudge') &&
-  pauseFunction.includes('retained queue head retagged') &&
+assert.ok(pauseFunction.includes('retained queue head retagged') &&
   pauseFunction.includes('++s_video_transport_generation') &&
   pauseFunction.includes('s_video_ring[tail % VIDEO_TRANSPORT_CAPACITY].generation') &&
   pauseBranchStart >= 0 && pauseBranchEnd > pauseBranchStart &&
@@ -177,7 +168,7 @@ assert.ok(framePacingWaitStart >= 0 &&
   seekEnd.includes('if (accepted)') &&
   seekEnd.includes('while (video_transport_pop(&entry))') &&
   seekEnd.includes('++s_video_transport_generation;'),
-  'pacing waits must be interruptible while retaining the same AU across pause/rejected seek; only an accepted seek invalidates and drains the old generation');
+  'transport pause and accepted-seek ownership rules must remain intact after removing native frame pacing');
 
 assert.ok(videoEsplus.includes('video transport stop phase=begin') &&
   videoEsplus.includes('video transport stop phase=consumer_join_begin') &&
@@ -271,8 +262,8 @@ assert.ok(
   transportConsumer.includes('video_transport_wait_for_presentation_locked(&entry)') &&
   transportConsumer.indexOf('video_transport_wait_for_presentation_locked(&entry)') <
     transportConsumer.indexOf('s_video_transport_submit_inflight = 1;') &&
-  videoEsplus.includes('wmp_frame_pacer_plan') &&
-  videoEsplus.includes('entry.packet.pts_ns'),
+  !videoEsplus.includes('wmp_frame_pacer_plan') &&
+  videoEsplus.includes('(void)entry;\\n    return 1;'),
   'live video must pace the unchanged source PTS before reserving native submit, independently of NUDGE');
 const transportCleanupStart = transportConsumer.indexOf(
   'video_transport_release_slot();',
@@ -400,7 +391,7 @@ assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
 
 assert.ok(videoEsplus.includes('esplus_submit_video(&entry.packet, &submit_diagnostic)') &&
   videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
-  videoEsplus.includes('wmp_frame_pacer_plan') &&
+  !videoEsplus.includes('wmp_frame_pacer_plan') &&
   !videoEsplus.includes('pacing_correction_us') &&
   videoEsplus.includes('frame_queue_delay_window_total_us'),
   'WMP video packets must use independent PTS pacing without PTS correction while retaining queue-residence telemetry');

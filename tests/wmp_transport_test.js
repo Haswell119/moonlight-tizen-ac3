@@ -1456,14 +1456,25 @@ vm.runInNewContext(source, transportContext);
     'the direct-launch engine selection must pass through the same audio shutdown barrier before WMP starts');
 
   assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
-    hostProtocol.includes('StartupSyncIndicator: ') &&
+    hostProtocol.includes('StartupSyncMsg: Synchronizing the stream startup...') &&
+    hostProtocol.includes('StartupSyncDegradedMsg:') &&
     hostProtocol.includes('_engine.VideoSyncStatus()') &&
     engineApiCs.includes('ml_engine_video_sync_status') &&
     engineApi.includes('int ml_engine_video_sync_status(void)') &&
-    messagesJs.includes("msg.indexOf('StartupSyncIndicator: ') === 0") &&
-    messagesJs.includes("toggleClass('startup-sync-active', startupSyncIndicatorActive)") &&
+    messagesJs.includes("msg.indexOf('StartupSyncMsg: ') === 0") &&
+    messagesJs.includes("toggleClass('startup-sync-warning', showingStartupSync)") &&
+    messagesJs.includes("msg.indexOf('StartupSyncDegradedMsg:') === 0") &&
     !hostProtocol.includes('case "transition_hidden":'),
-    'WMP startup convergence status must reach the top-right indicator and clear after recovery');
+    'WMP startup synchronization must be shown in the transition and use a distinct DEGRADED warning');
+
+  assert.ok(esplusPlayer.includes('nudge_obs_transport_publish') &&
+    esplusPlayer.includes('esplus_get_nudge_diagnostic') &&
+    engineApi.includes('ml_engine_get_nudge_diagnostic') &&
+    engineApiCs.includes('ml_engine_get_nudge_diagnostic') &&
+    hostProtocol.includes('WmpNudgeDiagnostic: v1|') &&
+    messagesJs.includes("msg.indexOf('WmpNudgeDiagnostic: v1|') === 0") &&
+    messagesJs.includes('performance-stats-nudge-catchup-icon'),
+    'WMP NUDGE observer diagnostics must flow from the native sampler to the statistics overlay');
 
   const nativeHttpStart = utilsJs.indexOf('_openUrlWithTimeout: function(');
   const nativeHttpEnd = utilsJs.indexOf('// Refreshes the server info', nativeHttpStart);

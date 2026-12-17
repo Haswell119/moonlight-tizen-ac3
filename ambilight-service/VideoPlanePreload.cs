@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 
 namespace TizenAmbilight
 {
@@ -11,7 +10,6 @@ namespace TizenAmbilight
         const int RTLD_GLOBAL = 0x00100;
 
         public static string StubDir;
-        public static string StubOutputDir;
         public static string PreloadStatus = "not attempted";
 
         static void PreloadImpl()
@@ -29,10 +27,10 @@ namespace TizenAmbilight
             if (tz == IntPtr.Zero)
             {
                 string systemError = DlErr();
-                string stubPath = EnsureStubFile();
-                if (stubPath == null)
+                string stubPath = Path.Combine(StubDir, TzLib);
+                if (!File.Exists(stubPath))
                 {
-                    PreloadStatus = "tzcapturec system unavailable; bundled stub invalid or missing: " + found;
+                    PreloadStatus = "tzcapturec system unavailable; packaged stub missing: " + found;
                     return;
                 }
                 tz = dlopen(stubPath, RTLD_NOW | RTLD_GLOBAL);
@@ -67,29 +65,6 @@ namespace TizenAmbilight
                 tries += candidate + "=" + DlErr() + "; ";
             }
             PreloadStatus = "tzcapturec " + tzState + ", impl-sec " + tries + " found=[" + found + "]";
-        }
-
-        static string EnsureStubFile()
-        {
-            try
-            {
-                string payload = Path.Combine(StubDir, TzLib + ".b64");
-                if (!File.Exists(payload)) return null;
-                byte[] bytes = Convert.FromBase64String(File.ReadAllText(payload).Trim());
-                using (SHA256 sha = SHA256.Create())
-                {
-                    byte[] digest = sha.ComputeHash(bytes);
-                    string hex = BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
-                    if (hex != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0")
-                        return null;
-                }
-                string outputDirectory = String.IsNullOrEmpty(StubOutputDir) ? Path.GetTempPath() : StubOutputDir;
-                Directory.CreateDirectory(outputDirectory);
-                string destination = Path.Combine(outputDirectory, TzLib);
-                File.WriteAllBytes(destination, bytes);
-                return destination;
-            }
-            catch { return null; }
         }
 
         static string FindImplLibs()

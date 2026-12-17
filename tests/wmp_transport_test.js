@@ -124,8 +124,10 @@ assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option"
   'frame pacing must be visible and navigable only for EMSS, and the native ESPlus transport must submit without pacing');
 
 assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
+  settingsJs.includes("var framePacing = streamSettings.streamingEngine === 'EMSS' ? streamSettings.framePacing : 0;") &&
+  settingsJs.includes("framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0") &&
   messagesJs.includes('return Module.startStream(startStreamArgs);'),
-  'EMSS must continue receiving the persisted frame-pacing preference through its existing startStream arguments');
+  'EMSS must retain persisted frame pacing, while native WMP must receive an ineffective zero value');
 assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;') &&

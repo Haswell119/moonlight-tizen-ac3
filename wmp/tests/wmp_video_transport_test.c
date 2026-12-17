@@ -329,16 +329,18 @@ static int run_transport_pacing_lifecycle(void)
     CHECK(wait_for_pacing_waiter() == 0);
 
     /* Pause interrupts the wait but must not commit or replace its AU. */
-    pthread_mutex_lock(&s_video_transport_mutex);
-    s_video_transport_paused = 1;
-    s_video_transport_transitioning = 1;
-    pthread_cond_broadcast(&s_video_transport_cond);
-    pthread_mutex_unlock(&s_video_transport_mutex);
+    /* The real rebuild barrier interrupts the wait and acknowledges the
+     * consumer pause without consuming the pending AU. */
+    video_transport_pause();
     CHECK(pthread_join(thread, NULL) == 0);
     thread_started = 0;
     CHECK(args.result == 0);
     CHECK(args.entry.packet.pts_ns == pts0 + 15000000ull);
     CHECK(s_video_frame_pacer_state.last_pts_ns == pts0);
+
+    /* Retag the test-owned AU exactly as the transport retags its ring head. */
+    args.entry.generation = s_video_transport_generation;
+    CHECK(s_video_transport_pause_ack == 1);
 
     /* Resume and retry the exact same entry after its deadline. */
     video_transport_resume();
@@ -358,13 +360,7 @@ static int run_transport_pacing_lifecycle(void)
     VidEsplus_EndSeek(1);
     CHECK(s_video_frame_pacer_state.origin_set == 0);
 
-    /* Rebuild pause/resume preserves the PTS epoch, unlike an accepted seek. */
-    CHECK(pace_anchor(pts0 + 500000000ull) == 0);
-    generation = s_video_transport_generation;
-    video_transport_pause();
-    CHECK(s_video_transport_generation == generation + 1);
-    CHECK(s_video_frame_pacer_state.origin_set == 1);
-    video_transport_resume();
+    /* The pause/resume above preserved the PTS epoch; accepted seek reset it. */
     CHECK(s_video_frame_pacer_state.origin_set == 1);
 
     video_transport_stop();

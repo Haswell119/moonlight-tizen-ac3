@@ -34,24 +34,24 @@ build_and_run() {
   "$CC" "${COMMON[@]}" "$@" "${SOURCES[@]}" \
     -Wl,--gc-sections -Wl,--no-undefined -Wl,--wrap=clock_gettime -ldl -lm -o "$TMP/wmp-video-transport-test"
   echo "::endgroup::"
-  "$TMP/wmp-video-transport-test" seek-accepted
-  "$TMP/wmp-video-transport-test" seek-rejected
-  "$TMP/wmp-video-transport-test" stop
-  "$TMP/wmp-video-transport-test" stale-idr
-  "$TMP/wmp-video-transport-test" preroll-gate
-  "$TMP/wmp-video-transport-test" preroll-timeout
-  "$TMP/wmp-video-transport-test" audio-registration-timeout
-  "$TMP/wmp-video-transport-test" prepare-timeout
-  "$TMP/wmp-video-transport-test" prepare-callbacks-complete
-  "$TMP/wmp-video-transport-test" prepare-missing-video-ready
-  "$TMP/wmp-video-transport-test" prepare-missing-done
-  "$TMP/wmp-video-transport-test" watchdog-stale-player
-  "$TMP/wmp-video-transport-test" watchdog-stale-transport
-  "$TMP/wmp-video-transport-test" watchdog-close-submit
-  "$TMP/wmp-video-transport-test" watchdog-prepare-inflight
-  "$TMP/wmp-video-transport-test" transport-pacing-lifecycle
-  "$TMP/wmp-video-transport-test" transport-pacing-clock-fallback
-  "$TMP/wmp-video-transport-test" burst-pool-recovery
+  timeout 20s "$TMP/wmp-video-transport-test" seek-accepted
+  timeout 20s "$TMP/wmp-video-transport-test" seek-rejected
+  timeout 20s "$TMP/wmp-video-transport-test" stop
+  timeout 20s "$TMP/wmp-video-transport-test" stale-idr
+  timeout 20s "$TMP/wmp-video-transport-test" preroll-gate
+  timeout 20s "$TMP/wmp-video-transport-test" preroll-timeout
+  timeout 20s "$TMP/wmp-video-transport-test" audio-registration-timeout
+  timeout 20s "$TMP/wmp-video-transport-test" prepare-timeout
+  timeout 20s "$TMP/wmp-video-transport-test" prepare-callbacks-complete
+  timeout 20s "$TMP/wmp-video-transport-test" prepare-missing-video-ready
+  timeout 20s "$TMP/wmp-video-transport-test" prepare-missing-done
+  timeout 20s "$TMP/wmp-video-transport-test" watchdog-stale-player
+  timeout 20s "$TMP/wmp-video-transport-test" watchdog-stale-transport
+  timeout 20s "$TMP/wmp-video-transport-test" watchdog-close-submit
+  timeout 20s "$TMP/wmp-video-transport-test" watchdog-prepare-inflight
+  timeout 20s "$TMP/wmp-video-transport-test" transport-pacing-lifecycle
+  timeout 20s "$TMP/wmp-video-transport-test" transport-pacing-clock-fallback
+  timeout 20s "$TMP/wmp-video-transport-test" burst-pool-recovery
 }
 
 build_and_run normal

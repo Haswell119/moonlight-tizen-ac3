@@ -2146,12 +2146,12 @@ const Views = {
     },
   },
   InputSettings: {
-    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectHoldStreamMenuBtn','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','leftStickDeadzoneSlider','rightStickDeadzoneSlider']),
+    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','selectHoldStreamMenuBtn','flipABfaceButtonsBtn','flipXYfaceButtonsBtn','selectLeftStickDeadzone','selectRightStickDeadzone']),
     up: function() { this.view.prevOption(); focusElement(this.view.current()); },
     down: function() { this.view.nextOption(); focusElement(this.view.current()); },
-    left: function() { var e=document.getElementById(this.view.current()); if(e&&e.classList.contains('stick-deadzone-slider')){e.stepDown();e.dispatchEvent(new Event('input',{bubbles:true}));} },
-    right: function() { var e=document.getElementById(this.view.current()); if(e&&e.classList.contains('stick-deadzone-slider')){e.stepUp();e.dispatchEvent(new Event('input',{bubbles:true}));} },
-    accept: function() { var id=this.view.current(); if(id!=='leftStickDeadzoneSlider'&&id!=='rightStickDeadzoneSlider')clickElement(id); },
+    left: function() {},
+    right: function() {},
+    accept: function() { clickElement(this.view.current()); },
     back: function() {
       // Remove focus from the current element before changing the view
       blurElement(this.view.current());
@@ -2294,6 +2294,30 @@ const Views = {
     back: function() { closePopupMenu('selectDolbyChannelLayout'); closeActiveVisibleMenu(); focusElement('selectDolbyChannelLayout'); },
     press: function() {}, switch: function() {},
     enter: function() { markSelectedMenuItem(this.view, 'selectDolbyChannelLayout'); }, leave: function() { unmark(this.view.current()); },
+  },
+  SelectLeftStickDeadzoneMenu: {
+    isActive: () => isPopupMenuActive('selectLeftStickDeadzone'),
+    view: new ListView(() => [document.getElementById('leftStickDeadzoneSlider')]),
+    up: function() {}, down: function() {},
+    left: function() { var slider=document.getElementById('leftStickDeadzoneSlider'); slider.stepDown(); slider.dispatchEvent(new Event('input')); },
+    right: function() { var slider=document.getElementById('leftStickDeadzoneSlider'); slider.stepUp(); slider.dispatchEvent(new Event('input')); },
+    accept: function() { closeActiveVisibleMenu(); setTimeout(() => focusElement('selectLeftStickDeadzone'), 250); },
+    back: function() { closePopupMenu('selectLeftStickDeadzone'); closeActiveVisibleMenu(); focusElement('selectLeftStickDeadzone'); },
+    press: function() {}, switch: function() {},
+    enter: function() { mark('leftStickDeadzoneSlider'); },
+    leave: function() { unmark('leftStickDeadzoneSlider'); },
+  },
+  SelectRightStickDeadzoneMenu: {
+    isActive: () => isPopupMenuActive('selectRightStickDeadzone'),
+    view: new ListView(() => [document.getElementById('rightStickDeadzoneSlider')]),
+    up: function() {}, down: function() {},
+    left: function() { var slider=document.getElementById('rightStickDeadzoneSlider'); slider.stepDown(); slider.dispatchEvent(new Event('input')); },
+    right: function() { var slider=document.getElementById('rightStickDeadzoneSlider'); slider.stepUp(); slider.dispatchEvent(new Event('input')); },
+    accept: function() { closeActiveVisibleMenu(); setTimeout(() => focusElement('selectRightStickDeadzone'), 250); },
+    back: function() { closePopupMenu('selectRightStickDeadzone'); closeActiveVisibleMenu(); focusElement('selectRightStickDeadzone'); },
+    press: function() {}, switch: function() {},
+    enter: function() { mark('rightStickDeadzoneSlider'); },
+    leave: function() { unmark('rightStickDeadzoneSlider'); },
   },
   SelectAudioJitterMenu: {
     isActive: () => isPopupMenuActive('audioJitterMenu'),

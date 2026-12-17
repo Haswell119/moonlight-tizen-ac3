@@ -394,6 +394,7 @@ class MoonlightInstance {
 
   STREAM_CONFIGURATION m_StreamConfig;
   bool m_Running;
+  std::atomic<bool> m_ConnectionEstablished{false};
   std::atomic<bool> m_ConnectionStartInProgress{false};
   std::atomic<uint64_t> m_ConnectionGeneration{0};
 

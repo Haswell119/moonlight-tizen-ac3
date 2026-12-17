@@ -269,6 +269,7 @@ foreach(component avfilter avcodec swresample avutil)
 endforeach()
 
 add_executable(moonlight-wasm
+    compat/http/http_compat.c
     wasm/libchelper.c
     wasm/auddec.cpp
     wasm/dolby_decoder.cpp

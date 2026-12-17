@@ -196,7 +196,7 @@ class MoonlightInstance {
   void MouseLockLost();
   void DidLockMouse(int32_t result);
 
-  void OnConnectionStopped(uint32_t unused);
+  void OnConnectionStopped(uint32_t error, uint64_t generation);
   void OnConnectionStarted(uint32_t error);
   void StopConnection();
   void CancelPendingSetup();
@@ -219,7 +219,8 @@ class MoonlightInstance {
   static void ClStageStarting(int stage);
   static void ClStageFailed(int stage, int errorCode);
   static void ClConnectionStarted(void);
-  static void ClConnectionTerminated(int errorCode);
+  static void ClConnectionGenerationStarted(uint64_t generation);
+  static void ClConnectionTerminatedEx(int errorCode, uint64_t generation);
   static void ClDisplayMessage(const char* message);
   static void ClDisplayTransientMessage(const char* message);
   static void ClLogMessage(const char* format, ...);
@@ -393,6 +394,7 @@ class MoonlightInstance {
 
   STREAM_CONFIGURATION m_StreamConfig;
   bool m_Running;
+  std::atomic<uint64_t> m_ConnectionGeneration{0};
 
   // A startup failure can request teardown before the connection worker exists.
   pthread_t m_ConnectionThread{0};

@@ -584,19 +584,27 @@
               </div>
             </div>
             <div class="setting-option">
-              <label for="leftStickDeadzoneSlider" data-i18n="Left stick deadzone">Left stick deadzone</label>
-              <span class="mdl-list__item-text-body" data-i18n="- Ignores small stick movements within the selected radius.">- Ignores small stick movements within the selected radius.</span>
-              <div class="stick-deadzone-control">
-                <input type="range" id="leftStickDeadzoneSlider" class="mdl-slider mdl-js-slider stick-deadzone-slider" min="0" max="50" step="1" value="0">
-                <span id="leftStickDeadzoneValue">0%</span>
+              <label data-i18n="Left gamepad stick deadzone">Left gamepad stick deadzone</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Ignores small movements of the gamepad stick within the selected radius.">- Ignores small movements of the gamepad stick within the selected radius.</span>
+              <div id="leftStickDeadzoneMenu">
+                <button type="button" id="selectLeftStickDeadzone" class="mdl-button mdl-js-button mdl-js-ripple-effect">0%</button>
+              </div>
+              <div id="leftStickDeadzonePopup" class="leftStickDeadzoneMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectLeftStickDeadzone">
+                <span id="leftStickDeadzoneLowestValue">0</span>
+                <input type="range" id="leftStickDeadzoneSlider" class="mdl-slider mdl-js-slider" min="0" max="50" step="1" value="0">
+                <span id="leftStickDeadzoneHighestValue">50</span>
               </div>
             </div>
             <div class="setting-option">
-              <label for="rightStickDeadzoneSlider" data-i18n="Right stick deadzone">Right stick deadzone</label>
-              <span class="mdl-list__item-text-body" data-i18n="- Ignores small stick movements within the selected radius.">- Ignores small stick movements within the selected radius.</span>
-              <div class="stick-deadzone-control">
-                <input type="range" id="rightStickDeadzoneSlider" class="mdl-slider mdl-js-slider stick-deadzone-slider" min="0" max="50" step="1" value="0">
-                <span id="rightStickDeadzoneValue">0%</span>
+              <label data-i18n="Right gamepad stick deadzone">Right gamepad stick deadzone</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Ignores small movements of the gamepad stick within the selected radius.">- Ignores small movements of the gamepad stick within the selected radius.</span>
+              <div id="rightStickDeadzoneMenu">
+                <button type="button" id="selectRightStickDeadzone" class="mdl-button mdl-js-button mdl-js-ripple-effect">0%</button>
+              </div>
+              <div id="rightStickDeadzonePopup" class="rightStickDeadzoneMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectRightStickDeadzone">
+                <span id="rightStickDeadzoneLowestValue">0</span>
+                <input type="range" id="rightStickDeadzoneSlider" class="mdl-slider mdl-js-slider" min="0" max="50" step="1" value="0">
+                <span id="rightStickDeadzoneHighestValue">50</span>
               </div>
             </div>
           </div>

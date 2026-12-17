@@ -6,6 +6,7 @@ namespace TizenAmbilight
     {
         // Upstream per-channel ST 2084 decode. Set false to retain the previous luma-scaled path.
         public static bool LinearHdrDecode = true;
+        public static string HdrSelfTestStatus = "not run";
 
         static double[] _pqLin;
         static double _pqLinPeak = -1.0;

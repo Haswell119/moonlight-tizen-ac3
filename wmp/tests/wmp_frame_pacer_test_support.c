@@ -8,6 +8,7 @@
 static pthread_mutex_t s_clock_mutex = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t s_virtual_clock_ns;
 static int s_virtual_clock_enabled;
+static int s_monotonic_clock_fail;
 static unsigned s_sync_errors;
 static int s_sync_last_error;
 static wmp_frame_pacer_test_latch_t *s_reanchor_latch;
@@ -97,6 +98,19 @@ int wmp_frame_pacer_test_clock_advance(uint64_t delta_ns)
     return rc;
 }
 
+void wmp_frame_pacer_test_clock_fail(int enabled)
+{
+    int rc = pthread_mutex_lock(&s_clock_mutex);
+    if (rc != 0) {
+        wmp_frame_pacer_test_sync_error(rc);
+        return;
+    }
+    s_monotonic_clock_fail = enabled != 0;
+    rc = pthread_mutex_unlock(&s_clock_mutex);
+    if (rc != 0)
+        wmp_frame_pacer_test_sync_error(rc);
+}
+
 void wmp_frame_pacer_test_clock_disable(void)
 {
     int rc = pthread_mutex_lock(&s_clock_mutex);
@@ -141,7 +155,12 @@ int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time_value)
     if (rc != 0) { errno = rc; return -1; }
     enabled = s_virtual_clock_enabled;
     now = s_virtual_clock_ns;
-    rc = pthread_mutex_unlock(&s_clock_mutex);
+    {
+        int fail = s_monotonic_clock_fail;
+        rc = pthread_mutex_unlock(&s_clock_mutex);
+        if (rc != 0) { errno = rc; return -1; }
+        if (fail) { errno = EIO; return -1; }
+    }
     if (rc != 0) { errno = rc; return -1; }
 
     if (!enabled)

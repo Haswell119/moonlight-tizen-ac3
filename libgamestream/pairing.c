@@ -45,6 +45,9 @@ extern EVP_PKEY *g_PrivateKey;
 extern char* g_UniqueId;
 extern char* g_CertHex;
 
+static void format_address_for_url(const char* address, char* host_for_url, size_t max_len);
+static unsigned short sanitize_http_port(unsigned short httpPort);
+
 static pthread_mutex_t pairing_context_mutex = PTHREAD_MUTEX_INITIALIZER;
 static HTTP_REQUEST_CONTEXT* active_pairing_context = NULL;
 
@@ -625,8 +628,10 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
 
     hash_length = serverMajorVersion >= 7 ? SHA256_DIGEST_LENGTH : SHA_DIGEST_LENGTH;
     data = http_create_data();
-    if (data == NULL)
-        return GS_OUT_OF_MEMORY;
+    if (data == NULL) {
+        ret = GS_OUT_OF_MEMORY;
+        goto cleanup;
+    }
 
     format_address_for_url(address, host_for_url, sizeof(host_for_url));
     if (RAND_bytes(salt_data, sizeof(salt_data)) != 1) {

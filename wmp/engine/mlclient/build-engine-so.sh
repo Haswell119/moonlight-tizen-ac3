@@ -43,7 +43,7 @@ test -s "$FFMPEG_PREFIX/lib/libavutil.a"
 test -s "$FFMPEG_PREFIX/lib/libswresample.a"
 test -s "$FFMPEG_PREFIX/lib/libavfilter.a"
 
-for src in client_credentials engine_api engine_ui engine_pad video_esplus audio_opus engine_pulseaudio esplus_player mldiag ctlcrypto; do
+for src in client_credentials engine_api engine_ui engine_pad video_esplus audio_opus engine_pulseaudio esplus_player nudge_obs nudge_obs_queue nudge_obs_transport mldiag ctlcrypto; do
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
 done
 
@@ -84,7 +84,7 @@ fi
   -Wl,--hash-style=both -Wl,--wrap=PltEncryptMessage \
   -o "$OUT/libmlengine.so" \
   "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
-  "$OUT"/engine_pulseaudio.o "$OUT"/esplus_player.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
+  "$OUT"/engine_pulseaudio.o "$OUT"/esplus_player.o "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
   "$OUT"/wmp_esplus_abi.o "$OUT"/wmp_esplus_adapter.o \
   "$OUT"/libopus.a \
   "$OUT"/dolby_pcm_decoder.o \

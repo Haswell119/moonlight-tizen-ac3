@@ -174,18 +174,32 @@ int ml_engine_open_url_with_context(const char *url, const char *ppk, void *cont
                                      timeout_ms, out, out_len);
 }
 
-int ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
-                   char **server_cert_pem) {
-  MLT("ml_engine_pair major=%d addr=%s port=%d pin=%s", server_major, address ? address : "(null)",
-      http_port, pin ? "(set)" : "(null)");
-  if (!address || !pin || !server_cert_pem) return GS_INVALID;
+int ml_engine_pair(int server_major, const char *app_version, const char *gfe_version,
+                   int server_family, int https_port, const char *address, int http_port,
+                   const char *pin, char **server_cert_pem) {
+  MLT("ml_engine_pair major=%d appVersion=%s family=%d httpsPort=%d addr=%s port=%d pin=%s",
+      server_major, app_version ? app_version : "(null)", server_family, https_port,
+      address ? address : "(null)", http_port, pin ? "(set)" : "(null)");
+  if (!app_version || !address || !pin || !server_cert_pem ||
+      http_port <= 0 || http_port > 65535 || https_port < 0 || https_port > 65535)
+    return GS_INVALID;
   *server_cert_pem = NULL;
-  int rc = gs_pair(server_major, address, (unsigned short)http_port, pin, server_cert_pem);
+  GS_PAIRING_SERVER_INFO server_info;
+  server_info.server_major_version = server_major;
+  server_info.app_version = app_version;
+  server_info.gfe_version = gfe_version;
+  server_info.server_family = server_family;
+  server_info.https_port = (unsigned short)https_port;
+  int rc = gs_pair_ex(&server_info, address, (unsigned short)http_port, pin, server_cert_pem);
   MLT("ml_engine_pair -> %d", rc);
   return rc;
 }
 
-void ml_engine_cancel_request(void) { MLT("ml_engine_cancel_request"); http_cancel_request(); }
+void ml_engine_cancel_request(void) {
+  MLT("ml_engine_cancel_request");
+  gs_pair_cancel();
+  http_cancel_request();
+}
 
 int ml_engine_running(void);
 

@@ -632,6 +632,10 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
                 &esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED);
             uint64_t elapsed_ms = pool_wait_start_ns && pool_wait_end_ns >= pool_wait_start_ns
                 ? (pool_wait_end_ns - pool_wait_start_ns) / 1000000ull : 0;
+            (void)queue_depth;
+            (void)free_count;
+            (void)inflight;
+            (void)elapsed_ms;
             __atomic_store_n(&s_video_transport_fatal, 1, __ATOMIC_RELEASE);
             __atomic_fetch_add(&esplus_stats.transport_errors, 1, __ATOMIC_RELAXED);
             --s_video_transport_producers;
@@ -665,6 +669,7 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
     *buffer = &s_video_payload_pool[*index];
     if (wait_started) {
         uint64_t pool_wait_end_ns = video_monotonic_ns();
+        (void)pool_wait_end_ns;
         MLT("video payload pool wait end elapsed_us=%llu queue_depth=%u free_buffers=%u inflight=%u",
             (unsigned long long)(pool_wait_end_ns >= pool_wait_start_ns
                 ? (pool_wait_end_ns - pool_wait_start_ns) / 1000ull : 0),

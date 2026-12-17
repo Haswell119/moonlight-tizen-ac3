@@ -1716,7 +1716,7 @@ static void controlReceiveThreadFunc(void* context) {
                                 peer != NULL ? (unsigned int)peer->eventData : 0,
                                 peer != NULL ? (unsigned int)peer->roundTripTime : 0,
                                 peer != NULL ? (unsigned int)peer->roundTripTimeVariance : 0,
-                                disconnectPending);
+                                atomic_load_explicit(&disconnectPending, memory_order_relaxed));
                         ListenerCallbacks.connectionTerminated(-1);
                         return;
                     }
@@ -2288,7 +2288,7 @@ int stopControlStream(void) {
         Limelog("Control ENet teardown begin: peerState=%d eventData=0x%08x rtt=%u rttVariance=%u disconnectPending=%d\n",
                 (int)peer->state, (unsigned int)peer->eventData,
                 (unsigned int)peer->roundTripTime, (unsigned int)peer->roundTripTimeVariance,
-                disconnectPending);
+                atomic_load_explicit(&disconnectPending, memory_order_relaxed));
         gracefullyDisconnectEnetPeer(client, peer, CONTROL_STREAM_LINGER_TIMEOUT_SEC * 1000);
         Limelog("Control ENet graceful disconnect completed\n");
         peer = NULL;

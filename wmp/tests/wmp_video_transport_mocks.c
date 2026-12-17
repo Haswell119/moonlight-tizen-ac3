@@ -116,7 +116,7 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 }
 
 /*
- * The transport harness builds esplus_player.c with WMP_ESPLUS_PACING_HARNESS,
+ * The transport harness builds esplus_player.c with WMP_ESPLUS_TRANSPORT_TEST_HOOKS,
  * which excludes the production diagnostic submit wrappers. Keep the
  * transport test linked against the same API used by video_esplus.c while
  * routing the actual submit result through the existing controllable mock.

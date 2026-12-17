@@ -12,6 +12,11 @@ const ppiSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/Ppi
 const serviceSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/Program.cs'), 'utf8');
 const samplerSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/PpiSampler.cs'), 'utf8');
 const outputSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/WledOutput.cs'), 'utf8');
+const preloadSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlanePreload.cs'), 'utf8');
+const hdrSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlaneHdr.cs'), 'utf8');
+const hdrSelfTestSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlaneHdrSelfTest.cs'), 'utf8');
+const projectSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/TizenAmbilight.csproj'), 'utf8');
+const packageSource = fs.readFileSync(path.join(__dirname, '../scripts/package-hybrid-wgt.sh'), 'utf8');
 
 // Startup-order regression checks: both readiness events converge on one
 // guarded coordinator, which starts the optional service at most once.
@@ -39,6 +44,23 @@ assert(messagesSource.includes('window._ambilightStreamStartRequested = false;')
   messagesSource.includes('window._streamConnectionEstablished = false;') &&
   messagesSource.includes('window._ambilightColorProfile = null;'),
   'a new stream must reset the coordinator state');
+
+// Capture preload, packaging and HDR regression coverage.
+assert(preloadSource.includes('libvideo-capture-impl-sec.so.0.1.0') &&
+  preloadSource.includes('RTLD_GLOBAL') &&
+  preloadSource.includes('f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0'),
+  'capture preload must probe SEC library paths and verify the bundled upstream stub');
+assert(projectSource.includes('TizenTpkFiles Include="res/libtzcapturec.so.b64"') &&
+  packageSource.includes('VideoPlanePreload.cs') &&
+  packageSource.includes('VideoPlaneHdr.cs') &&
+  packageSource.includes('VideoPlaneHdrSelfTest.cs') &&
+  packageSource.includes('res/libtzcapturec.so.b64'),
+  'the hybrid packager must stage every new capture source and the stub payload');
+assert(hdrSource.includes('PqDecodeLinear') &&
+  hdrSource.includes('LinearHdrDecode') &&
+  hdrSelfTestSource.includes('Q60T red saturation regression') &&
+  hdrSelfTestSource.includes('HDR vectors'),
+  'the per-channel linear-light HDR decoder must retain an executable regression self-test');
 
 // PPI remains an explicit diagnostic backend until hardware validation is complete.
 assert(ppiSource.includes('libvideoenhance.so') &&

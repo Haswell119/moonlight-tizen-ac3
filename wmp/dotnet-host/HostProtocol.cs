@@ -23,6 +23,15 @@ namespace MoonlightWmpHost
         private const string SupervisorControlPortName = "MoonlightWmpSupervisorControl";
         private const int StartupTimeoutSeconds = 15;
 
+        // Compatibility with the former mask-only WebApp protocol. Keep these
+        // ESPlus flag values named and compose the legacy mask without changing
+        // the integer transmitted by older clients.
+        private const int LowLatencyVideo = 0x0010;
+        private const int LowLatencyDisableSync = 0x0100;
+        private const int LowLatencyDisablePreroll = 0x0200;
+        private const int LegacyLowLatencyMask =
+            LowLatencyVideo | LowLatencyDisableSync | LowLatencyDisablePreroll;
+
         private static readonly object Gate = new object();
         // Ensures an in-flight overlay sampling pass completes before a hide
         // transition is published to the WebApp.
@@ -582,7 +591,7 @@ namespace MoonlightWmpHost
                 if (invalidField == null && !String.IsNullOrEmpty(lowLatencyMode))
                 {
                     if (!TryInt(lowLatencyMode, out value.LowLatencyMode) ||
-                        (value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310))
+                        (value.LowLatencyMode != 0 && value.LowLatencyMode != LegacyLowLatencyMask))
                         invalidField = "lowLatencyMode";
                     else if (String.IsNullOrEmpty(gameMode))
                         value.GameMode = value.LowLatencyMode != 0 ? 1 : 0;
@@ -591,7 +600,7 @@ namespace MoonlightWmpHost
                 }
                 else if (invalidField == null)
                 {
-                    value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;
+                    value.LowLatencyMode = value.GameMode != 0 ? LegacyLowLatencyMask : 0;
                 }
             }
 

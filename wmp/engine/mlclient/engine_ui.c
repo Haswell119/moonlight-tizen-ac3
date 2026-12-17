@@ -183,7 +183,7 @@ int ml_engine_pair(int server_major, const char *app_version, const char *gfe_ve
   if (server_cert_pem == NULL) return GS_INVALID;
   *server_cert_pem = NULL;
   if (!app_version || !address || !pin ||
-      http_port <= 0 || http_port > 65535 || https_port < 0 || https_port > 65535)
+      http_port <= 0 || http_port > 65535 || https_port <= 5 || https_port > 65535)
     return GS_INVALID;
   GS_PAIRING_SERVER_INFO server_info;
   server_info.server_major_version = server_major;

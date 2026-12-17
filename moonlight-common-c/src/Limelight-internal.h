@@ -14,7 +14,16 @@
 #include <enet/enet.h>
 #include <stdatomic.h>
 
+#define Limelog(format, ...) \
+    do { \
+        if (LogMessageCb) \
+            LogMessageCb(format, ##__VA_ARGS__); \
+        else \
+            printf(format, ##__VA_ARGS__); \
+    } while (0)
+
 // Common globals
+extern LiLogMessage LogMessageCb;
 extern char* RemoteAddrString;
 extern struct sockaddr_storage RemoteAddr;
 extern struct sockaddr_storage LocalAddr;

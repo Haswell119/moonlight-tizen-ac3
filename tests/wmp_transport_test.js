@@ -120,7 +120,9 @@ assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || 
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
   hostProtocol.includes('(value.GameMode != 0) != (value.LowLatencyMode != 0)') &&
-  engineApi.includes('config->game_mode, low_latency_mode);'),
+  engineApi.includes('int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;') &&
+  engineApi.includes('int low_latency_mode = game_mode ? 0x310 : 0;') &&
+  engineApi.includes('game_mode, low_latency_mode);'),
   'Game Mode must cross the WMP boundary as a boolean and be converted to the ESPlus mask exactly once, with legacy-mask compatibility');
 
 assert.ok(settingsJs.includes('gameModePreferenceWritePromise = gameModePreferenceWritePromise.then') &&

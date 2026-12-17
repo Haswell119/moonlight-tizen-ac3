@@ -303,13 +303,15 @@ assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   'low-latency policy must negotiate named flag combinations on the shared ESPlus player after open');
 
 assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
-  !hostProtocol.includes('lowLatencyMode') &&
+  !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
+  !hostProtocol.includes('request.LowLatencyMode') &&
   engineApiHeader.includes('int32_t game_mode;') &&
   engineApiHeader.includes('int32_t reserved_low_latency_mode;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
   engineApiCs.includes('public int ReservedLowLatencyMode;') &&
   engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
-  !engineApi.includes('low_latency_mode')),
+  !engineApi.includes('int low_latency_mode') &&
+  !engineApi.includes('requested_low_latency_mode')),
   'obsolete mask path removed while preserving the session-config ABI slot');
 
 assert.ok(esplusPlayer.includes('low_latency.status == WMP_ESPLUS_CALL_SUCCESS') &&

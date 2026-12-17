@@ -47,10 +47,15 @@ assert.ok(pairingHeader.includes('GS_PAIRING_SERVER_INFO') &&
 assert.ok(pairingSource.includes('server_info->app_version') &&
   pairingSource.includes('server_info->server_family') &&
   pairingSource.includes('server_info->https_port') &&
+  pairingSource.includes('server_info->https_port <= 5') &&
   pairingSource.includes('phrase=pairchallenge') &&
   pairingSource.includes('pairing_http_request(url, temporary_ppk_string') &&
-  pairingSource.includes('pairing_unpair_with_context'),
-  'modern pairing must validate supplied metadata and complete pinned HTTPS mutual TLS before success');
+  pairingSource.includes('pairing_unpair_with_context') &&
+  !pairingSource.slice(
+    pairingSource.indexOf('Both legacy and modern key-exchange variants'),
+    pairingSource.indexOf('*curl_ppk_string = temporary_ppk_string')
+  ).includes('serverMajorVersion >= 7'),
+  'all pairing generations must validate metadata and complete pinned HTTPS mutual TLS before success');
 assert.ok(httpSource.includes('SSL_CTX_check_private_key(ctx)') &&
   httpSource.includes('CURLE_SSL_CERTPROBLEM'),
   'TLS client-certificate installation failures must abort the HTTPS pairing phase');

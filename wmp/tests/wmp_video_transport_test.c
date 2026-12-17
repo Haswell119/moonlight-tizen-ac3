@@ -338,11 +338,12 @@ static int run_transport_pacing_lifecycle(void)
     thread_started = 0;
     CHECK(args.result == 0);
     CHECK(args.entry.packet.pts_ns == pts0 + 15000000ull);
+    CHECK(s_video_frame_pacer_state.origin_set == 1);
     CHECK(s_video_frame_pacer_state.last_pts_ns == pts0);
+    CHECK(s_video_transport_paused == 1);
 
     /* Retag the test-owned AU exactly as the transport retags its ring head. */
     args.entry.generation = s_video_transport_generation;
-    CHECK(s_video_transport_pause_ack == 1);
 
     /* Resume and retry the exact same entry after its deadline. */
     video_transport_resume();
@@ -361,9 +362,6 @@ static int run_transport_pacing_lifecycle(void)
     CHECK(VidEsplus_BeginSeek() == 1);
     VidEsplus_EndSeek(1);
     CHECK(s_video_frame_pacer_state.origin_set == 0);
-
-    /* The pause/resume above preserved the PTS epoch; accepted seek reset it. */
-    CHECK(s_video_frame_pacer_state.origin_set == 1);
 
     video_transport_stop();
     transport_started = 0;

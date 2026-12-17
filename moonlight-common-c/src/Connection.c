@@ -182,6 +182,9 @@ static const char* stageNames[STAGE_MAX] = {
 
 // Get the name of the current stage based on its number
 const char* LiGetStageName(int stage) {
+    if (stage < 0 || stage >= STAGE_MAX) {
+        return "unknown";
+    }
     return stageNames[stage];
 }
 
@@ -543,15 +546,15 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
         goto Cleanup;
     }
 
-    // FEC only works in 16 byte chunks, so we must round down
-    // the given packet size to the nearest multiple of 16.
-    StreamConfig.packetSize -= StreamConfig.packetSize % 16;
-
-    if (StreamConfig.packetSize == 0) {
-        Limelog("Invalid packet size specified\n");
+    if (StreamConfig.packetSize < MIN_VIDEO_PACKET_SIZE) {
+        Limelog("Invalid packet size specified: %d\n", StreamConfig.packetSize);
         err = -1;
         goto Cleanup;
     }
+
+    // FEC only works in 16 byte chunks, so we must round down
+    // the given packet size to the nearest multiple of 16.
+    StreamConfig.packetSize -= StreamConfig.packetSize % 16;
 
     // Height must not be odd or NVENC will fail to initialize
     if (StreamConfig.height & 0x1) {

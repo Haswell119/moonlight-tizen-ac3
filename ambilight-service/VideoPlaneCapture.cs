@@ -244,6 +244,7 @@ namespace TizenAmbilight
 
                 _call = (CaptureVideoMainFn)Marshal.GetDelegateForFunctionPointer(
                             _fn, typeof(CaptureVideoMainFn));
+                HdrSelfTestStatus = VideoPlaneHdrSelfTest.Run();
                 return null;
             }
             catch (Exception e)

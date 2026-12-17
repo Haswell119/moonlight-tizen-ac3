@@ -2148,7 +2148,7 @@ static void requestIdrFrame(void) {
 }
 
 static void requestInvalidateReferenceFrames(uint32_t startFrame, uint32_t endFrame) {
-    LC_ASSERT(startFrame <= endFrame);
+    LC_ASSERT(!isBefore32(endFrame, startFrame));
     LC_ASSERT(isReferenceFrameInvalidationEnabled());
 
     SS_RFI_REQUEST payload = {

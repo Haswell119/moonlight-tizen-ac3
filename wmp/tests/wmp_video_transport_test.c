@@ -499,10 +499,13 @@ static int run_seek(int accepted)
     VidEsplus_EndSeek(accepted);
     CHECK(wait_state(0, 0, 1) == 0);
     get_state(&after);
-    CHECK(video_mock_calls() == 1);
+    /* A rejected seek must retry the exact retained AU; an accepted seek
+     * invalidates it and therefore has no post-barrier retry. */
+    CHECK(video_mock_calls() == (accepted ? 1 : 2));
     CHECK(after.submit_inflight == 0 && after.queue_depth == 0);
     CHECK(after.buffers_inflight == 0 && after.free_buffers == VIDEO_TRANSPORT_CAPACITY);
-    CHECK(after.rebuilt_gate == 1 && after.need_idr_gate == 1);
+    CHECK(after.rebuilt_gate == (accepted ? 1 : 0));
+    CHECK(after.need_idr_gate == (accepted ? 1 : 0));
     CHECK(video_mock_errors() == 0);
     CHECK(__atomic_load_n(&esplus_stats.video_frames_rendered, __ATOMIC_ACQUIRE) == 0);
     CHECK((accepted && after.generation == before.generation + 2) ||
@@ -510,7 +513,7 @@ static int run_seek(int accepted)
     CHECK(enqueue_idr() == 0);
     CHECK(wait_state(0, 0, 1) == 0);
     get_state(&after);
-    CHECK(video_mock_calls() == 2);
+    CHECK(video_mock_calls() == (accepted ? 2 : 3));
     CHECK(after.rebuilt_gate == 0 && after.need_idr_gate == 0);
     CHECK(video_mock_errors() == 0);
     video_transport_stop();

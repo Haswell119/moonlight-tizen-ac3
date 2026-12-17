@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #include "Limelight.h"
 #include "errors.h"
@@ -29,8 +30,11 @@ extern char *g_CertHex;
 extern void http_cancel_request(void);  /* libgamestream http.c */
 
 static char *bio_to_str(BIO *b) {
-  BUF_MEM *m = NULL; BIO_get_mem_ptr(b, &m);
-  return m ? strndup(m->data, m->length) : NULL;
+  BUF_MEM *m = NULL;
+  if (b == NULL || BIO_get_mem_ptr(b, &m) <= 0 || m == NULL ||
+      m->length == SIZE_MAX)
+    return NULL;
+  return strndup(m->data, m->length);
 }
 
 int ml_engine_make_cert(char **cert_pem, char **key_pem) {
@@ -44,7 +48,7 @@ int ml_engine_make_cert(char **cert_pem, char **key_pem) {
       EVP_PKEY_bits(ck.pkey) != 2048 ||
       X509_check_private_key(ck.x509, ck.pkey) != 1) {
     mkcert_free(ck);
-    MLT("ml_engine_make_cert -> %d (certificate generation)", GS_FAILED);
+    MLT("ml_engine_make_cert -> %d (invalid generated credential pair)", GS_FAILED);
     return GS_FAILED;
   }
 
@@ -73,35 +77,93 @@ int ml_engine_make_cert(char **cert_pem, char **key_pem) {
 
 int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *unique_id) {
   static int curl_ready;
+  BIO *bio = NULL;
+  X509 *cert = NULL;
+  EVP_PKEY *key = NULL;
+  char *hex = NULL;
+  char *new_unique_id = NULL;
+
   MLT("ml_engine_http_init cert=%s key=%s id=%s", cert_pem ? "(set)" : "(null)",
       key_pem ? "(set)" : "(null)", unique_id ? "(set)" : "(null)");
-  if (!cert_pem || !key_pem || !unique_id) return GS_INVALID;
-  BIO *bio = BIO_new_mem_buf((void *)cert_pem, -1);
-  X509 *cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
-  BIO_free_all(bio);
-  if (!cert) { MLT("ml_engine_http_init -> 1 (cert)"); return 1; }
+  if (!cert_pem || !key_pem || !unique_id || !cert_pem[0] ||
+      !key_pem[0] || !unique_id[0])
+    return GS_INVALID;
+
+  bio = BIO_new_mem_buf((void *)cert_pem, -1);
+  if (!bio) return GS_OUT_OF_MEMORY;
+  cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+  BIO_free(bio);
+  bio = NULL;
+  if (!cert) return 1;
+
   bio = BIO_new_mem_buf((void *)key_pem, -1);
-  EVP_PKEY *key = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
-  BIO_free_all(bio);
-  if (!key) { X509_free(cert); MLT("ml_engine_http_init -> 2 (key)"); return 2; }
-  if (X509_check_private_key(cert, key) != 1) {
+  if (!bio) {
+    X509_free(cert);
+    return GS_OUT_OF_MEMORY;
+  }
+  key = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
+  BIO_free(bio);
+  bio = NULL;
+  if (!key) {
+    X509_free(cert);
+    return 2;
+  }
+  if (EVP_PKEY_base_id(key) != EVP_PKEY_RSA || EVP_PKEY_bits(key) != 2048 ||
+      X509_check_private_key(cert, key) != 1) {
     X509_free(cert);
     EVP_PKEY_free(key);
-    MLT("ml_engine_http_init -> 3 (certificate/private key mismatch)");
+    MLT("ml_engine_http_init -> 3 (invalid RSA-2048 certificate/private key pair)");
     return 3;
   }
 
   size_t clen = strlen(cert_pem);
-  char *hex = malloc(clen * 2 + 1);
-  if (!hex) { X509_free(cert); EVP_PKEY_free(key); return GS_OUT_OF_MEMORY; }
-  for (size_t i = 0; i < clen; i++) sprintf(&hex[i * 2], "%02x", (unsigned char)cert_pem[i]);
+  if (clen > (SIZE_MAX - 1) / 2) {
+    X509_free(cert);
+    EVP_PKEY_free(key);
+    return GS_OUT_OF_MEMORY;
+  }
+  hex = malloc(clen * 2 + 1);
+  new_unique_id = strdup(unique_id);
+  if (!hex || !new_unique_id) {
+    X509_free(cert);
+    EVP_PKEY_free(key);
+    free(hex);
+    free(new_unique_id);
+    return GS_OUT_OF_MEMORY;
+  }
+  static const char digits[] = "0123456789abcdef";
+  for (size_t i = 0; i < clen; i++) {
+    unsigned char value = (unsigned char)cert_pem[i];
+    hex[i * 2] = digits[value >> 4];
+    hex[i * 2 + 1] = digits[value & 0x0f];
+  }
+  hex[clen * 2] = '\\0';
 
-  if (g_Cert) X509_free(g_Cert);
-  if (g_PrivateKey) EVP_PKEY_free(g_PrivateKey);
-  free(g_CertHex); free(g_UniqueId);
-  g_Cert = cert; g_PrivateKey = key; g_CertHex = hex; g_UniqueId = strdup(unique_id);
+  if (!curl_ready) {
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+      X509_free(cert);
+      EVP_PKEY_free(key);
+      free(hex);
+      free(new_unique_id);
+      return GS_FAILED;
+    }
+    curl_ready = 1;
+  }
 
-  if (!curl_ready) { curl_global_init(CURL_GLOBAL_DEFAULT); curl_ready = 1; }
+  /* Keep the previous credentials intact until the complete replacement exists. */
+  X509 *old_cert = g_Cert;
+  EVP_PKEY *old_key = g_PrivateKey;
+  char *old_hex = g_CertHex;
+  char *old_unique_id = g_UniqueId;
+  g_Cert = cert;
+  g_PrivateKey = key;
+  g_CertHex = hex;
+  g_UniqueId = new_unique_id;
+
+  X509_free(old_cert);
+  EVP_PKEY_free(old_key);
+  free(old_hex);
+  free(old_unique_id);
   MLT("ml_engine_http_init -> 0");
   return 0;
 }

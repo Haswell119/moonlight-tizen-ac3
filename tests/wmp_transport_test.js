@@ -145,7 +145,7 @@ assert.ok(framePacerRuntime.includes('pts_ns - plan->next.last_pts_ns > frame_du
   framePacerRuntime.includes('deadline_ns - now_ns > frame_duration_ns') &&
   framePacerRuntime.includes('wmp_frame_pacer_should_wait(int plan_result, uint32_t queue_depth)') &&
   videoEsplus.includes('entry->packet.pts_ns, entry->packet.duration_ns, now_ns, &plan') &&
-  framePacingWait.includes('wmp_frame_pacer_should_wait(plan_result, video_transport_queue_depth())'),
+  framePacingWait.split('wmp_frame_pacer_should_wait(plan_result, video_transport_queue_depth())').length - 1 === 2,
   'frame pacing must bound waits to one frame interval, re-anchor discontinuities, and bypass waits when a burst is queued');
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);

@@ -214,19 +214,19 @@ int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, in
   return rc;
 }
 
-void* ml_engine_ml_http_request_context_create(void) {
+void* ml_engine_http_request_context_create(void) {
   return ml_http_request_context_create();
 }
 
-void ml_engine_ml_http_request_context_cancel(void *context) {
+void ml_engine_http_request_context_cancel(void *context) {
   ml_http_request_context_cancel((HTTP_REQUEST_CONTEXT*)context);
 }
 
-void ml_engine_ml_http_request_context_reset(void *context) {
+void ml_engine_http_request_context_reset(void *context) {
   ml_http_request_context_reset((HTTP_REQUEST_CONTEXT*)context);
 }
 
-void ml_engine_ml_http_request_context_free(void *context) {
+void ml_engine_http_request_context_free(void *context) {
   ml_http_request_context_free((HTTP_REQUEST_CONTEXT*)context);
 }
 

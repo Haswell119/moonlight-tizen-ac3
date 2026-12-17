@@ -1476,6 +1476,11 @@ vm.runInNewContext(source, transportContext);
     buildEngineScript.includes('nudge_obs.o') &&
     buildEngineScript.includes('nudge_obs_transport.o') &&
     hostProtocol.includes('WmpNudgeDiagnostic: v1|') &&
+    hostProtocol.includes('!lowLatencyModeActive && _engine.GetNudgeDiagnostic != null') &&
+    hostProtocol.includes('"nudgeActive":') &&
+    hostProtocol.includes('(!lowLatencyModeActive ? "true" : "false")') &&
+    messagesJs.includes("layoutContract.nudgeActive === true") &&
+    messagesJs.includes("layoutContract.engine === 'WMP' && typeof layoutContract.nudgeActive !== 'boolean'") &&
     messagesJs.includes("msg.indexOf('WmpNudgeDiagnostic: v1|') === 0") &&
     messagesJs.includes('performance-stats-nudge-catchup-icon'),
     'WMP NUDGE observer diagnostics must flow from the native sampler to the statistics overlay');

@@ -22,7 +22,7 @@ static void test_first_frame_never_waits(void)
 static void test_early_frames_wait_only_until_deadline(void)
 {
     static const uint64_t durations[] = {
-        8333333ull, 16666667ull, 33333333ull
+        8333333ull, 16666667ull, 33333333ull, 41666667ull
     };
     size_t i;
     for (i = 0; i < sizeof(durations) / sizeof(durations[0]); ++i) {

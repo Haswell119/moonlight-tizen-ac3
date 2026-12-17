@@ -1,9 +1,11 @@
 # Tizen 6.0 capture compatibility investigation
 
-**Status:** in progress  
-**Branch:** `1.3.1-pre`  
-**Last updated:** 2026-11-24  
+**Status:** implementation updated; device validation pending  
+**Branch:** `1.3.6-pre`  
+**Last updated:** 2026-12-17  
 **Scope:** Samsung TV capture compatibility on Tizen 6.0 while retaining the `tizen80` application target.
+
+> **Implementation update (2026-12-17):** This document records the earlier investigation and must be read with the current implementation below. Ambilight is now enabled in Moonlight settings from **Tizen 6.0+**; this is a platform eligibility threshold, not a claim that capture works on every Tizen 6/8 television. The service remains `tizen80` / API 8 and is started only for an active streaming session. Its loader now probes the Tizen firmware library locations, preloads the SEC implementation where available, and uses a SHA-256-verified copy of upstream's ARM soft-float `libtzcapturec.so` stub only when the system library cannot be opened. The stub rejects TrustZone capture calls and does not bypass content protection. Moonlight supplies the session's actual `hdr`, `colorSpace` and `fullRange` values at service start; the service does not infer HDR or range from frame histograms or AVOC. HDR conversion uses upstream's per-channel PQ-to-linear path and has deterministic regression vectors. None of these changes establishes successful native capture on every Tizen 6/8 model: runtime library loading, ABI compatibility and repeated capture still require device testing.
 
 ## 1. Objective and compatibility policy
 

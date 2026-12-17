@@ -883,15 +883,18 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
 int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
-  int low_latency_mode = config->struct_size >=
+  int has_low_latency_mode = config->struct_size >=
       (int32_t)(offsetof(ml_engine_session_config, low_latency_mode) +
-                sizeof(config->low_latency_mode))
+                sizeof(config->low_latency_mode));
+  int requested_low_latency_mode = has_low_latency_mode
       ? config->low_latency_mode : 0;
+  int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;
+  int low_latency_mode = game_mode ? 0x310 : 0;
   int frame_pacing_enabled = config->struct_size >=
       (int32_t)(offsetof(ml_engine_session_config, frame_pacing_enabled) +
                 sizeof(config->frame_pacing_enabled))
       ? config->frame_pacing_enabled : 0;
-  if (low_latency_mode != 0 && low_latency_mode != 0x310)
+  if (requested_low_latency_mode != 0 && requested_low_latency_mode != 0x310)
     return GS_INVALID;
 
   /* Normal preroll sessions retain the bounded legacy NUDGE policy.
@@ -916,5 +919,5 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
       config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
       config->rtsp_url, config->server_codec_mode_support, config->video_codec,
       config->hdr, config->audio_config, config->full_range, config->audio_enabled,
-      config->game_mode, low_latency_mode);
+      game_mode, low_latency_mode);
 }

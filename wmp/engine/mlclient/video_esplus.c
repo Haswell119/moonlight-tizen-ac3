@@ -208,15 +208,6 @@ static int video_transport_pop(video_transport_entry_t *entry)
     return 1;
 }
 
-/* ESPlusPlayer accepts compressed access units and exposes no decoded-frame
- * presentation queue. Submit every transport packet without frame pacing. */
-static int video_transport_wait_for_presentation_locked(
-    const video_transport_entry_t *entry)
-{
-    (void)entry;
-    return 1;
-}
-
 static int video_transport_should_abort_submit(int *transition_aborted)
 {
     int abort_submit;
@@ -335,15 +326,6 @@ static void *video_transport_consumer(void *unused)
                 __atomic_fetch_add(&esplus_stats.frame_queue_delay_window_count,
                     1u, __ATOMIC_RELAXED);
             }
-        }
-        /*
-         * Pace this exact queue head while retaining its ring slot and payload
-         * ownership. The transport mutex is released by cond_timedwait, allowing
-         * pause/seek/stop to cancel the wait and acquire the barrier.
-         */
-        if (!video_transport_wait_for_presentation_locked(&entry)) {
-            pthread_mutex_unlock(&s_video_transport_mutex);
-            continue;
         }
         /* The final generation/state check and submit reservation are atomic
          * with respect to BeginSeek, pause, rebuild and stop. */

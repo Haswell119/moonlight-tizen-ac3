@@ -17,6 +17,7 @@
 #include "Limelight.h"
 #include "errors.h"
 #include "http.h"
+#include "http_compat.h"
 #include "mlengine.h"
 #include "mldiag.h"
 #include "mltrace.h"
@@ -26,7 +27,7 @@ extern X509 *g_Cert;          /* client_credentials.c */
 extern EVP_PKEY *g_PrivateKey;
 extern char *g_UniqueId;
 extern char *g_CertHex;
-extern void http_cancel_request(void);  /* libgamestream http.c */
+extern void ml_http_cancel_request(void);  /* libgamestream http.c */
 
 static char *bio_to_str(BIO *b) {
   BUF_MEM *m = NULL;
@@ -185,8 +186,8 @@ static int ml_engine_open_url_internal(const char *url, const char *ppk,
   PHTTP_DATA data = http_create_data();
   if (!data) { free(full); return GS_OUT_OF_MEMORY; }
   int rc = context != NULL
-    ? http_request_with_context(u, ppk && *ppk ? ppk : NULL, data, context, timeout_ms)
-    : http_request(u, ppk && *ppk ? ppk : NULL, data);
+    ? ml_http_request_with_context(u, ppk && *ppk ? ppk : NULL, data, context, timeout_ms)
+    : ml_http_request(u, ppk && *ppk ? ppk : NULL, data);
   if (rc == 0) {
     *out = malloc(data->size + 1);
     if (!*out) rc = GS_OUT_OF_MEMORY;
@@ -213,20 +214,20 @@ int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, in
   return rc;
 }
 
-void* ml_engine_http_request_context_create(void) {
-  return http_request_context_create();
+void* ml_engine_ml_http_request_context_create(void) {
+  return ml_http_request_context_create();
 }
 
-void ml_engine_http_request_context_cancel(void *context) {
-  http_request_context_cancel((HTTP_REQUEST_CONTEXT*)context);
+void ml_engine_ml_http_request_context_cancel(void *context) {
+  ml_http_request_context_cancel((HTTP_REQUEST_CONTEXT*)context);
 }
 
-void ml_engine_http_request_context_reset(void *context) {
-  http_request_context_reset((HTTP_REQUEST_CONTEXT*)context);
+void ml_engine_ml_http_request_context_reset(void *context) {
+  ml_http_request_context_reset((HTTP_REQUEST_CONTEXT*)context);
 }
 
-void ml_engine_http_request_context_free(void *context) {
-  http_request_context_free((HTTP_REQUEST_CONTEXT*)context);
+void ml_engine_ml_http_request_context_free(void *context) {
+  ml_http_request_context_free((HTTP_REQUEST_CONTEXT*)context);
 }
 
 int ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
@@ -261,7 +262,7 @@ int ml_engine_pair(int server_major, const char *app_version, const char *gfe_ve
 void ml_engine_cancel_request(void) {
   MLT("ml_engine_cancel_request");
   gs_pair_cancel();
-  http_cancel_request();
+  ml_http_cancel_request();
 }
 
 int ml_engine_running(void);

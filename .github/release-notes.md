@@ -1,4 +1,4 @@
-### Highlights
+## Highlights
 
 - **Virtual Surround Sound:** Added an optional surround sound simulation feature that expands stereo audio across all speakers when using an output with six or more channels.
 - **Enhanced Streaming Statistics:** Added host system monitoring information, including CPU, GPU and VRAM usage, when supported by the streaming server.

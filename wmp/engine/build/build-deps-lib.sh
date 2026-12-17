@@ -75,7 +75,7 @@ for f in "$C"/src/*.c "$C"/enet/*.c \
 done
 
 echo "== libgamestream =="
-GINC="-I$MLT/libgamestream -I$MLT/compat -I$C/src -I$CRYPTO_PREFIX/include"
+GINC="-I$MLT/libgamestream -I$MLT/compat -I$MLT/compat/pairing -I$C/src -I$CRYPTO_PREFIX/include"
 # Compile the upstream HTTP transport unchanged. client.c/xml.c remain
 # deferred until the Expat security baseline is resolved.
 "$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -c \
@@ -91,6 +91,10 @@ GINC="-I$MLT/libgamestream -I$MLT/compat -I$C/src -I$CRYPTO_PREFIX/include"
 "$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -I"$MLT/compat/http" -c \
   "$MLT/compat/http/http_compat.c" -o "$OUT/gs/http_compat.o"
 
+# Preserve the existing pairing protocol outside the untouched upstream tree.
+"$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -I"$MLT/compat/http" -c \
+  "$MLT/compat/pairing/pairing.c" -o "$OUT/gs/pairing.o"
+
 echo "== link test against private static crypto/network libraries =="
 cat > "$OUT/linktest.c" <<'EOF'
 #include <curl/curl.h>
@@ -99,15 +103,16 @@ cat > "$OUT/linktest.c" <<'EOF'
 #include <openssl/x509.h>
 #include <http.h>
 #include <http/http_compat.h>
+#include <pairing.h>
 #include <uuid/uuid.h>
 X509 *g_Cert; EVP_PKEY *g_PrivateKey; char *g_UniqueId; char *g_CertHex;
-const char *gs_error;
 extern int LiStartConnection(void*,void*,void*,void*,void*,void*,int,void*,int);
 int main(void){ curl_global_init(CURL_GLOBAL_DEFAULT); SSL_library_init();
   return (EVP_sha256()!=0)&&((void*)LiStartConnection!=0)&&
     ((void*)http_request_ex!=0)&&((void*)http_init!=0)&&
     ((void*)ml_http_request!=0)&&((void*)ml_http_request_with_context!=0)&&
     ((void*)ml_http_request_context_create!=0)&&
+    ((void*)gs_pair_ex!=0)&&((void*)gs_pair_cancel!=0)&&
     ((void*)uuid_generate_random!=0)&&((void*)uuid_unparse!=0); }
 EOF
 "$GCC" $BASE -I"$CRYPTO_PREFIX/include" -c "$OUT/linktest.c" -o "$OUT/linktest.o"

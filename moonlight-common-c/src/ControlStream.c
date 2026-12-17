@@ -450,7 +450,7 @@ void destroyControlStream(void) {
 }
 
 static void queueFrameInvalidationTuple(uint32_t startFrame, uint32_t endFrame) {
-    LC_ASSERT(startFrame <= endFrame);
+    LC_ASSERT(!isBefore32(endFrame, startFrame));
 
     if (isReferenceFrameInvalidationEnabled()) {
         PQUEUED_REFERENCE_FRAME_CONTROL qfit;
@@ -733,7 +733,7 @@ static bool decryptControlMessageToV1(uint8_t channelId, PNVCTL_ENCRYPTED_PACKET
 
     // Make sure the host isn't lying to us about the packet length
     int expectedEncLength = encPacket->length + sizeof(encPacket->encryptedHeaderType) + sizeof(encPacket->length);
-    LC_ASSERT(encPacketLength == expectedEncLength);
+    LC_ASSERT_VT(encPacketLength == expectedEncLength);
     if (encPacketLength < expectedEncLength) {
         Limelog("Length exceeds packet boundary (needed %d, got %d)\n", expectedEncLength, encPacketLength);
         return false;
@@ -2215,7 +2215,7 @@ static void referenceFrameControlFunc(void* context) {
                 }
                 else {
                     // Aggregate all lost frames into one range
-                    LC_ASSERT(qfit->endFrame >= invalidateEndFrame);
+                    LC_ASSERT(!isBefore32(qfit->endFrame, invalidateEndFrame));
                     invalidateEndFrame = qfit->endFrame;
                 }
             }

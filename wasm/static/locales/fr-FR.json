@@ -784,5 +784,8 @@
   "— Toggle the performance statistics overlay.": "— Afficher ou masquer les statistiques de performances.",
   "• No relevant changes found.": "• Aucun changement pertinent trouvé.",
   "Startup Error": "Erreur de démarrage",
-  "Could not initialize the native playback service.": "Impossible d'initialiser le service de lecture natif."
+  "Could not initialize the native playback service.": "Impossible d'initialiser le service de lecture natif.",
+  "channel": "canal",
+  "channels": "canaux",
+  "channels (few)": "canaux"
 }

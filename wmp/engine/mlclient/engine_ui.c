@@ -31,7 +31,7 @@ extern void http_cancel_request(void);  /* libgamestream http.c */
 
 static char *bio_to_str(BIO *b) {
   BUF_MEM *m = NULL;
-  if (b == NULL || BIO_get_mem_ptr(b, &m) <= 0 || m == NULL ||
+  if (b == NULL || BIO_get_mem_ptr(b, &m) <= 0 || m == NULL || m->data == NULL ||
       m->length == SIZE_MAX)
     return NULL;
   return strndup(m->data, m->length);

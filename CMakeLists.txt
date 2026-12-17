@@ -53,6 +53,7 @@ add_library(moonlight-common-c STATIC
     moonlight-common-c/src/Misc.c
     moonlight-common-c/src/Platform.c
     moonlight-common-c/src/PlatformCrypto.c
+    moonlight-common-c/src/ClientKeypair.c
     moonlight-common-c/src/PlatformSockets.c
     moonlight-common-c/src/RecorderCallbacks.c
     moonlight-common-c/src/RtpAudioQueue.c

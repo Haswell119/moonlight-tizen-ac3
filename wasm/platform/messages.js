@@ -353,21 +353,22 @@ function replaceKnownStatsLabels(text) {
 
 
 var connectionWarningMessage = null;
-var startupSyncIndicatorActive = false;
+var startupSyncWarningMessage = null;
 
 function renderConnectionWarnings() {
   var indicator = $('#connection-warnings');
-  indicator.toggleClass('startup-sync-active', startupSyncIndicatorActive);
-  if (connectionWarningMessage || startupSyncIndicatorActive) {
-    indicator.css('background', connectionWarningMessage
-      ? 'rgba(0, 0, 0, 0.5)' : 'transparent');
-    indicator.text(connectionWarningMessage
-      ? translateBackendMessage(connectionWarningMessage) : '');
-    fadeInUiElement('connection-warnings', 'inline-block');
+  var message = connectionWarningMessage || startupSyncWarningMessage;
+  var showingStartupSync = !connectionWarningMessage && !!startupSyncWarningMessage;
+  indicator.toggleClass('startup-sync-warning', showingStartupSync);
+  if (message) {
+    indicator.css('background', 'rgba(0, 0, 0, 0.5)');
+    indicator.text(translateBackendMessage(message));
+    fadeInUiElement('connection-warnings', showingStartupSync ? 'inline-flex' : 'inline-block');
   } else {
     fadeOutUiElement('connection-warnings', function() {
       indicator.css('background', 'transparent');
       indicator.text('');
+      indicator.removeClass('startup-sync-warning');
     });
   }
 }
@@ -572,7 +573,7 @@ function hidePerformanceStatsForStreamTermination() {
   } else if (typeof hideStreamDiagnosticsLayer === 'function') {
     hideStreamDiagnosticsLayer();
   }
-  startupSyncIndicatorActive = false;
+  startupSyncWarningMessage = null;
   $('#connection-warnings').removeClass('startup-sync-warning startup-sync-active').css('display', 'none').text('');
   $('#performance-stats').css('display', 'none').text('');
   resetPerformanceStatsOverlayElementsCache();
@@ -1225,6 +1226,51 @@ function ensurePerformanceStatsOverlayElements() {
     textRowsById[rowId] = slot;
   });
 
+  var nudgeRow = null;
+  if (performanceStatsLayoutContract && performanceStatsLayoutContract.engine === 'WMP') {
+    // Keep the NUDGE diagnostics row separate from the optional capture-timing row.
+    nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
+    nudgeRow.hasLabel = true;
+    nudgeRow.valueStart = 0;
+    setPerformanceStatsTextNode(nudgeRow.labelText, t('Video drift:'));
+    setPerformanceStatsTextNode(nudgeRow.prefixText, '');
+    var nudgeStatusGroup = document.createElement('span');
+    nudgeStatusGroup.className = 'performance-stats-nudge-status';
+    var nudgeStatusIcon = document.createElement('i');
+    nudgeStatusIcon.className = 'material-icons performance-stats-nudge-status-icon';
+    nudgeStatusIcon.setAttribute('aria-hidden', 'true');
+    var nudgeStatusIconText = document.createTextNode('help_outline');
+    nudgeStatusIcon.appendChild(nudgeStatusIconText);
+    var nudgeStatusText = document.createElement('span');
+    nudgeStatusText.className = 'performance-stats-nudge-status-text';
+    var nudgeStatusTextNode = document.createTextNode('');
+    nudgeStatusText.appendChild(nudgeStatusTextNode);
+    nudgeStatusGroup.appendChild(nudgeStatusIcon);
+    nudgeStatusGroup.appendChild(nudgeStatusText);
+    var nudgeDetailsText = document.createTextNode('');
+    var nudgeCatchupSeparator = document.createElement('span');
+    nudgeCatchupSeparator.className = 'performance-stats-nudge-catchup-separator';
+    nudgeCatchupSeparator.appendChild(document.createTextNode(' | '));
+    var nudgeCatchupIcon = document.createElement('i');
+    nudgeCatchupIcon.className = 'performance-stats-nudge-catchup-icon material-symbols-outlined';
+    nudgeCatchupIcon.setAttribute('aria-hidden', 'true');
+    var nudgeCatchupIconText = document.createTextNode('lock_open_right');
+    nudgeCatchupIcon.appendChild(nudgeCatchupIconText);
+    nudgeRow.value.appendChild(nudgeStatusGroup);
+    nudgeRow.value.appendChild(nudgeDetailsText);
+    nudgeRow.value.appendChild(nudgeCatchupSeparator);
+    nudgeRow.value.appendChild(nudgeCatchupIcon);
+    nudgeRow.statusGroup = nudgeStatusGroup;
+    nudgeRow.statusIconText = nudgeStatusIconText;
+    nudgeRow.statusText = nudgeStatusTextNode;
+    nudgeRow.detailsText = nudgeDetailsText;
+    nudgeRow.catchupIconText = nudgeCatchupIconText;
+    setPerformanceStatsTextNode(nudgeStatusTextNode, t('Waiting for diagnostic data'));
+    nudgeStatusGroup.classList.add('performance-stats-nudge-severity--none');
+    setPerformanceStatsElementDisplay(nudgeRow.label, '');
+    setPerformanceStatsElementDisplay(nudgeRow.row, '');
+  }
+
   var captureTimingRow = textRowsById.captureTiming ? textRowsById.captureTiming.row : null;
   if (captureTimingRow) captureTimingRow.id = 'performance-stats-capture-timing-row';
   var captureTimingValueText = captureTimingRow
@@ -1342,7 +1388,7 @@ function ensurePerformanceStatsOverlayElements() {
     ? t('Native') : activeEngine === 'EMSS' ? 'EMSS' : '');
   performanceStatsOverlayElements = {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
-    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,canvas:canvas,hostCanvas:hostCanvas,
+    captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,
     hardwareMetrics:hardwareMetricsGauges,hardwareMetricsTitle:hardwareMetricsTitle,
     encryptionStatus:encryptionStatus,
@@ -1511,6 +1557,50 @@ function drawPerformanceStatsGraph(elements, width) {
       context.fill();
     }
   });
+}
+
+function renderPerformanceStatsNudgeDiagnostic() {
+  var elements = performanceStatsOverlayElements;
+  if (!elements || !elements.nudgeRow) return;
+
+  var diagnostic = window._wmpNudgeDiagnostic;
+  var stateKeys = [
+    'Unavailable', 'Settling', 'Optimal', 'Adjusting',
+    'Persistent', 'Unstable', 'Degraded', 'Saturated'
+  ];
+  var severityPresentation = [
+    {name:'none',icon:'help_outline'},
+    {name:'ok',icon:'check_circle'},
+    {name:'warn',icon:'error'},
+    {name:'error',icon:'error'}
+  ];
+  if (!diagnostic ||
+      !Number.isInteger(diagnostic.state) ||
+      diagnostic.state < 0 || diagnostic.state >= stateKeys.length ||
+      !Number.isInteger(diagnostic.severity) ||
+      diagnostic.severity < 0 || diagnostic.severity >= severityPresentation.length) {
+    elements.nudgeRow.statusGroup.className =
+      'performance-stats-nudge-status performance-stats-nudge-severity--none';
+    setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, 'help_outline');
+    setPerformanceStatsTextNode(elements.nudgeRow.statusText, t('Waiting for diagnostic data'));
+    setPerformanceStatsTextNode(elements.nudgeRow.detailsText, '');
+    setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText, 'lock_open_right');
+    return;
+  }
+
+  var severity = severityPresentation[diagnostic.severity];
+  elements.nudgeRow.statusGroup.className =
+    'performance-stats-nudge-status performance-stats-nudge-severity--' + severity.name;
+  setPerformanceStatsTextNode(elements.nudgeRow.statusIconText, severity.icon);
+  setPerformanceStatsTextNode(elements.nudgeRow.statusText, t(stateKeys[diagnostic.state]));
+
+  var error = (diagnostic.errorMs > 0 ? '+' : '') + diagnostic.errorMs + ' ms';
+  var correction = (diagnostic.correctionMs > 0 ? '+' : '') + diagnostic.correctionMs + ' ms';
+  var details = ' · ' + t('Drift:') + ' ' + error +
+    ' · ' + t('Correction:') + ' ' + correction;
+  setPerformanceStatsTextNode(elements.nudgeRow.detailsText, details);
+  setPerformanceStatsTextNode(elements.nudgeRow.catchupIconText,
+    diagnostic.catchupCompleted === true ? 'lock' : 'lock_open_right');
 }
 
 function parsePerformanceStatsGraphSample(message) {
@@ -2194,8 +2284,8 @@ function beginPerformanceStatsStream() {
   performanceStatsCollectionRequested = false;
   window._slowOpusDecoderActive = false;
   window._confirmedGameMode = false;
-  startupSyncIndicatorActive = false;
-  $('#connection-warnings').removeClass('startup-sync-active');
+  startupSyncWarningMessage = null;
+  $('#connection-warnings').removeClass('startup-sync-warning startup-sync-active');
   performanceStatsPresentationInitialized = false;
   performanceStatsFirstRevealCompleted = false;
   performanceStatsOverlayVisible = false;
@@ -2265,6 +2355,8 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
+      startupSyncWarningMessage = null;
+      window._wmpNudgeDiagnostic = null;
       connectionWarningMessage = null;
       renderConnectionWarnings();
       streamTerminationTransitionActive = false;
@@ -3408,8 +3500,16 @@ function handleMessage(msg) {
       }
     }
 
-  } else if (msg.indexOf('StartupSyncIndicator: ') === 0) {
-    startupSyncIndicatorActive = msg.replace('StartupSyncIndicator: ', '').trim() === '1';
+  } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
+    // Keep the initial synchronization status in the animated stream transition.
+    $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
+  } else if (msg.indexOf('StartupSyncDegradedMsg:') === 0 ||
+             msg.indexOf('StartupSyncPendingMsg:') === 0) {
+    startupSyncWarningMessage = t('Syncing');
+    renderConnectionWarnings();
+  } else if (msg.indexOf('StartupSyncRecoveredMsg:') === 0 ||
+             msg.indexOf('StartupSyncDoneMsg:') === 0) {
+    startupSyncWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
     // Clear only the connection warning; preserve a pending fallback warning.
@@ -3419,6 +3519,23 @@ function handleMessage(msg) {
     // Preserve the existing priority for connection-quality warnings.
     connectionWarningMessage = msg.replace('WarningMsg: ', '');
     renderConnectionWarnings();
+  } else if (msg.indexOf('WmpNudgeDiagnostic: v1|') === 0) {
+    var nudgeValues = msg.slice('WmpNudgeDiagnostic: v1|'.length)
+      .split('|').map(function(value) { return Number(value); });
+    if (nudgeValues.length === 9 && nudgeValues.every(Number.isFinite)) {
+      window._wmpNudgeDiagnostic = {
+        state: nudgeValues[0],
+        severity: nudgeValues[1],
+        candidate: nudgeValues[2],
+        errorMs: nudgeValues[3],
+        correctionMs: nudgeValues[4],
+        windowSecs: nudgeValues[5],
+        droppedRecords: nudgeValues[6],
+        epoch: nudgeValues[7],
+        catchupCompleted: nudgeValues[8] === 1
+      };
+      renderPerformanceStatsNudgeDiagnostic();
+    }
   } else if (msg.indexOf('StatsStateMsg: ') === 0) {
     var nextStatsEnabled = msg.replace('StatsStateMsg: ', '').trim() === '1';
     // The first state event communicates the saved startup preference. Later

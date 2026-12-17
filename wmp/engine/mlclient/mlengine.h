@@ -217,10 +217,9 @@ typedef struct ml_engine_session_config {
   int32_t audio_playback_mode;
   /* Optional WMP/ESPlus SET mask: 0 (default) or 0x310 (device validation). */
   int32_t low_latency_mode;
-  /* Consume the old structure's tail padding so older struct_size values stay distinguishable. */
+  /* Reserved ABI slots retained to preserve the established session-config layout. */
   int32_t reserved_frame_pacing_abi;
-  /* Optional frame pacing preference; absent in older callers means disabled. */
-  int32_t frame_pacing_enabled;
+  int32_t reserved_frame_pacing;
 
 } ml_engine_session_config;
 int ml_engine_start_session_config(const ml_engine_session_config *config);

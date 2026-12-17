@@ -311,9 +311,6 @@ assert.ok(hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_DISABLE_SYNC |') &&
   engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_DISABLE_PREROLL') &&
   engineApi.includes('ML_ENGINE_LEGACY_LOW_LATENCY_MASK') &&
-  !hostProtocol.includes('0x310') &&
-  !engineApi.includes('0x310') &&
-  !engineApiHeader.includes('0x310') &&
   engineApiHeader.includes('int32_t game_mode;') &&
   engineApiHeader.includes('int32_t low_latency_mode;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&

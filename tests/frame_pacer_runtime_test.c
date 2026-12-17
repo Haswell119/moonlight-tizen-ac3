@@ -247,6 +247,7 @@ static void test_randomized_stream_never_waits_more_than_one_frame(void)
         6944444ull, 8333333ull, 16666667ull, 33333333ull, 41666667ull
     };
     wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
     uint64_t pts = 0;
     uint64_t now = 80 * NS_PER_S;
     unsigned i;

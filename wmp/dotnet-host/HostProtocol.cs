@@ -2790,7 +2790,9 @@ namespace MoonlightWmpHost
 
                             string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) +
-                                ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
+                                ",\"complete\":true,\"engine\":\"WMP\",\"nudgeActive\":" +
+                                (!lowLatencyModeActive ? "true" : "false") +
+                                ",\"audioEnabled\":" +
                                 (layoutAudioEnabled ? "true" : "false") +
                                 ",\"slowOpusActive\":false" +
                                 ",\"captureTimingSupported\":" +

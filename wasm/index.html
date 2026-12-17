@@ -542,7 +542,17 @@
               </div>
             </div>
             <div class="setting-option">
-              <label data-i18n="Stream menu shortcut">Stream menu shortcut</label>
+              <label data-i18n="Stream menu shortcut">Stream menu shortcut</label>            <div class="setting-option">
+              <label for="leftStickDeadzoneSlider" data-i18n="Left stick deadzone">Left stick deadzone</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Ignores small stick movements within the selected radius.">- Ignores small stick movements within the selected radius.</span>
+              <div class="stick-deadzone-control"><input type="range" id="leftStickDeadzoneSlider" class="mdl-slider mdl-js-slider stick-deadzone-slider" min="0" max="50" step="1" value="0"><span id="leftStickDeadzoneValue">0%</span></div>
+            </div>
+            <div class="setting-option">
+              <label for="rightStickDeadzoneSlider" data-i18n="Right stick deadzone">Right stick deadzone</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Ignores small stick movements within the selected radius.">- Ignores small stick movements within the selected radius.</span>
+              <div class="stick-deadzone-control"><input type="range" id="rightStickDeadzoneSlider" class="mdl-slider mdl-js-slider stick-deadzone-slider" min="0" max="50" step="1" value="0"><span id="rightStickDeadzoneValue">0%</span></div>
+            </div>
+
               <span class="mdl-list__item-text-body" data-i18n="- Hold Select for 1 second to open the stream menu. A short press is sent to the host normally.">
                 - Hold Select for 1 second to open the stream menu. A short press is sent to the host normally.
               </span>

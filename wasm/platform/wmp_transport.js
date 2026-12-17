@@ -1402,9 +1402,11 @@
     for (var i = 0; i < buttons.length; i++) {
       if (Number(buttons[i]) > 0.05) return false;
     }
-    for (var j = 0; j < axes.length; j++) {
-      if (Math.abs(Number(axes[j] || 0)) > 0.15) return false;
-    }
+    var dz=typeof global.getGamepadDeadzoneSettings==='function'?global.getGamepadDeadzoneSettings():{left:0,right:0};
+    var lx=Number(axes[0])||0,ly=Number(axes[1])||0,rx=Number(axes[2])||0,ry=Number(axes[3])||0;
+    if((Math.abs(lx)>0.15||Math.abs(ly)>0.15)&&Math.sqrt(lx*lx+ly*ly)>Math.max(0,Number(dz.left)||0)/100)return false;
+    if((Math.abs(rx)>0.15||Math.abs(ry)>0.15)&&Math.sqrt(rx*rx+ry*ry)>Math.max(0,Number(dz.right)||0)/100)return false;
+    for(var j=4;j<axes.length;j++)if(Math.abs(Number(axes[j]||0))>0.15)return false;
     return true;
   }
 
@@ -1771,18 +1773,18 @@
       delete gamepadNeutralRequired[index];
     }
 
-    function axis(axisIndex) {
-      var value = Number(axes[axisIndex] || 0);
-      return Math.max(-32768, Math.min(32767, Math.round(value * 32767)));
-    }
+    var dz=typeof global.getGamepadDeadzoneSettings==='function'?global.getGamepadDeadzoneSettings():{left:0,right:0};
+    var ls=global.GamepadDeadzone?global.GamepadDeadzone.applyVector(Number(axes[0])||0,Number(axes[1])||0,dz.left):{x:Number(axes[0])||0,y:Number(axes[1])||0};
+    var rs=global.GamepadDeadzone?global.GamepadDeadzone.applyVector(Number(axes[2])||0,Number(axes[3])||0,dz.right):{x:Number(axes[2])||0,y:Number(axes[3])||0};
+    function axis(v){return Math.max(-32768,Math.min(32767,Math.round(v*32767)));}
     var gamepadState = {
       flags: flags,
       leftTrigger: Math.round(Math.max(0, Math.min(1, Number(buttons[6] || 0))) * 255),
       rightTrigger: Math.round(Math.max(0, Math.min(1, Number(buttons[7] || 0))) * 255),
-      lsX: axis(0),
-      lsY: -axis(1),
-      rsX: axis(2),
-      rsY: -axis(3)
+      lsX: axis(ls.x),
+      lsY: -axis(ls.y),
+      rsX: axis(rs.x),
+      rsY: -axis(rs.y)
     };
     mouseEmulationLastState = gamepadState;
     handleGamepadShortcuts(index, buttons, gamepadState);

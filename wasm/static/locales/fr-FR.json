@@ -787,5 +787,8 @@
   "Could not initialize the native playback service.": "Impossible d'initialiser le service de lecture natif.",
   "channel": "canal",
   "channels": "canaux",
-  "channels (few)": "canaux"
+  "channels (few)": "canaux",
+  "Left stick deadzone": "Zone morte du stick gauche",
+  "Right stick deadzone": "Zone morte du stick droit",
+  "- Ignores small stick movements within the selected radius.": "- Ignore les petits mouvements du stick qui restent dans le rayon sélectionné."
 }

@@ -1310,6 +1310,7 @@ function attachListeners() {
   $('#rumbleFeedbackSwitch').on('click', saveRumbleFeedback);
   $('#mouseEmulationSwitch').on('click', saveMouseEmulation);
   $('.mouseEmulationStickMenu li').on('click', saveMouseEmulationStick);
+  $('#leftStickDeadzoneSlider, #rightStickDeadzoneSlider').on('input', saveGamepadDeadzone);
   $('#selectHoldStreamMenuSwitch').on('click', saveSelectHoldStreamMenu);
   $('#flipABfaceButtonsSwitch').on('click', saveFlipABfaceButtons);
   $('#flipXYfaceButtonsSwitch').on('click', saveFlipXYfaceButtons);
@@ -8275,7 +8276,8 @@ function startGame(host, appID, appDetails, startupContext) {
             mouseEmulationStick,
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
-            hostUsageStats
+            hostUsageStats,
+            streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8357,7 +8359,8 @@ function startGame(host, appID, appDetails, startupContext) {
           mouseEmulationStick,
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
-          hostUsageStats
+          hostUsageStats,
+          streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -10614,6 +10617,13 @@ function saveMouseEmulationStick() {
   setMouseEmulationStick($(this).data('value'), true);
 }
 
+var gamepadDeadzoneValues={left:0,right:0};
+function normalizeGamepadDeadzone(v){var n=parseInt(v,10);if(!isFinite(n))n=0;return Math.max(0,Math.min(50,n));}
+function getGamepadDeadzoneSettings(){return{left:gamepadDeadzoneValues.left,right:gamepadDeadzoneValues.right};}
+window.getGamepadDeadzoneSettings=getGamepadDeadzoneSettings;
+function setGamepadDeadzoneSetting(side,v,persist){var left=side==='left',n=normalizeGamepadDeadzone(v);gamepadDeadzoneValues[left?'left':'right']=n;var slider=document.getElementById(left?'leftStickDeadzoneSlider':'rightStickDeadzoneSlider'),label=document.getElementById(left?'leftStickDeadzoneValue':'rightStickDeadzoneValue');if(slider&&String(slider.value)!==String(n))slider.value=String(n);if(label)label.textContent=n+'%';if(persist)storeData(left?'leftStickDeadzone':'rightStickDeadzone',n,null);}
+function saveGamepadDeadzone(){setGamepadDeadzoneSetting(this.id==='leftStickDeadzoneSlider'?'left':'right',this.value,true);}
+
 function updateMouseEmulationStickVisibility(enabled) {
   const option = document.getElementById('mouseEmulationStickOption');
   if (!option) return;
@@ -12219,7 +12229,9 @@ function readStreamingSettingsSnapshot() {
     var defaults = {
       resolution: '1280:720', frameRate: '60', bitrate: 10,
       framePacing: true, optimizeGames: true, rumbleFeedback: true,
-      mouseEmulation: false, mouseEmulationStick: 'right', selectHoldStreamMenu: true, flipABfaceButtons: false,
+      mouseEmulation: false, mouseEmulationStick: 'right',
+      leftStickDeadzone: 0, rightStickDeadzone: 0,
+      selectHoldStreamMenu: true, flipABfaceButtons: false,
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
@@ -12258,6 +12270,8 @@ function readStreamingSettingsSnapshot() {
     }) : Promise.resolve();
     return persistDefaults.then(function() {
     var values = Object.assign({}, defaults, stored);
+    values.leftStickDeadzone=normalizeGamepadDeadzone(values.leftStickDeadzone);values.rightStickDeadzone=normalizeGamepadDeadzone(values.rightStickDeadzone);
+    setGamepadDeadzoneSetting('left',values.leftStickDeadzone,false);setGamepadDeadzoneSetting('right',values.rightStickDeadzone,false);
     ambilightPreferences.ambilightEnabled = values.ambilightEnabled === true ||
       values.ambilightEnabled === 'true' || values.ambilightEnabled === 1;
     ambilightPreferences.ambilightWledIp =
@@ -12312,6 +12326,8 @@ function readStreamingSettingsSnapshot() {
       rumbleFeedback: boolValue(values.rumbleFeedback, true) ? 1 : 0,
       mouseEmulation: boolValue(values.mouseEmulation, false) ? 1 : 0,
       mouseEmulationStick: values.mouseEmulationStick === 'left' ? 'left' : 'right',
+      leftStickDeadzone: values.leftStickDeadzone,
+      rightStickDeadzone: values.rightStickDeadzone,
       selectHoldStreamMenu: boolValue(values.selectHoldStreamMenu, true) ? 1 : 0,
       flipABfaceButtons: boolValue(values.flipABfaceButtons, false) ? 1 : 0,
       flipXYfaceButtons: boolValue(values.flipXYfaceButtons, false) ? 1 : 0,
@@ -12630,6 +12646,8 @@ function loadUserDataCb() {
   getData('mouseEmulationStick', function(previousValue) {
     setMouseEmulationStick(previousValue.mouseEmulationStick, false);
   });
+  getData('leftStickDeadzone',function(v){setGamepadDeadzoneSetting('left',v.leftStickDeadzone,false);});
+  getData('rightStickDeadzone',function(v){setGamepadDeadzoneSetting('right',v.rightStickDeadzone,false);});
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored Select hold stream menu preferences.');
   getData('selectHoldStreamMenu', function(previousValue) {

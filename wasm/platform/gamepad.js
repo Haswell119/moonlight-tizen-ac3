@@ -1,6 +1,12 @@
 const Controller = (function() {
   let pollingInterval = null;
   const gamepads = {};
+  const gamepadDeadzone = {
+    getSettings:function(){return typeof global.getGamepadDeadzoneSettings==='function'?global.getGamepadDeadzoneSettings():{left:0,right:0};},
+    isOutside:function(x,y,p){var d=Math.max(0,Math.min(50,Number(p)||0))/100;return Math.sqrt(x*x+y*y)>d;},
+    applyVector:function(x,y,p){x=Math.max(-1,Math.min(1,Number(x)||0));y=Math.max(-1,Math.min(1,Number(y)||0));var d=Math.max(0,Math.min(50,Number(p)||0))/100;if(d===0)return{x:x,y:y};var m=Math.sqrt(x*x+y*y);if(m<=d||m===0)return{x:0,y:0};var c=Math.max(Math.abs(x),Math.abs(y)),r=m/c,o=((m-d)/(r-d))*r,s=o/m;return{x:x*s,y:y*s};}
+  };
+  global.GamepadDeadzone=gamepadDeadzone;
   let gamepadConnectedListener = null;
   let gamepadDisconnectedListener = null;
 
@@ -49,7 +55,7 @@ const Controller = (function() {
 
       if (!changes) return false;
       window.dispatchEvent(new CustomEvent('gamepadinputchanged', {
-        detail: { gamepadIndex: this.index, changes },
+        detail: { gamepadIndex: this.index, changes, axes: this.axes.slice() },
       }));
       return true;
     }

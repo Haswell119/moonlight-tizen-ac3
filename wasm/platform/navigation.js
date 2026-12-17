@@ -2146,27 +2146,12 @@ const Views = {
     },
   },
   InputSettings: {
-    view: new ListView(() => [
-      'rumbleFeedbackBtn',
-      'mouseEmulationBtn',
-      'selectMouseEmulationStick',
-      'selectHoldStreamMenuBtn',
-      'flipABfaceButtonsBtn',
-      'flipXYfaceButtonsBtn'
-    ]),
-    up: function() {
-      this.view.prevOption();
-      focusElement(this.view.current());
-    },
-    down: function() {
-      this.view.nextOption();
-      focusElement(this.view.current());
-    },
-    left: function() {},
-    right: function() {},
-    accept: function() {
-      clickElement(this.view.current());
-    },
+    view: new ListView(() => ['rumbleFeedbackBtn','mouseEmulationBtn','selectMouseEmulationStick','leftStickDeadzoneSlider','rightStickDeadzoneSlider','selectHoldStreamMenuBtn','flipABfaceButtonsBtn','flipXYfaceButtonsBtn']),
+    up: function() { this.view.prevOption(); focusElement(this.view.current()); },
+    down: function() { this.view.nextOption(); focusElement(this.view.current()); },
+    left: function() { var e=document.getElementById(this.view.current()); if(e&&e.classList.contains('stick-deadzone-slider')){e.stepDown();e.dispatchEvent(new Event('input',{bubbles:true}));} },
+    right: function() { var e=document.getElementById(this.view.current()); if(e&&e.classList.contains('stick-deadzone-slider')){e.stepUp();e.dispatchEvent(new Event('input',{bubbles:true}));} },
+    accept: function() { var id=this.view.current(); if(id!=='leftStickDeadzoneSlider'&&id!=='rightStickDeadzoneSlider')clickElement(id); },
     back: function() {
       // Remove focus from the current element before changing the view
       blurElement(this.view.current());

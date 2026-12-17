@@ -787,5 +787,8 @@
   "Could not initialize the native playback service.": "Não foi possível inicializar o serviço de reprodução nativo.",
   "channel": "canal",
   "channels": "canais",
-  "channels (few)": "canais"
+  "channels (few)": "canais",
+  "Left stick deadzone": "Zona morta do analógico esquerdo",
+  "Right stick deadzone": "Zona morta do analógico direito",
+  "- Ignores small stick movements within the selected radius.": "- Ignora pequenos movimentos do analógico que permanecem dentro do raio selecionado."
 }

@@ -787,5 +787,8 @@
   "Could not initialize the native playback service.": "Не удалось инициализировать нативную службу воспроизведения.",
   "channel": "канал",
   "channels": "каналов",
-  "channels (few)": "канала"
+  "channels (few)": "канала",
+  "Left stick deadzone": "Мёртвая зона левого стика",
+  "Right stick deadzone": "Мёртвая зона правого стика",
+  "- Ignores small stick movements within the selected radius.": "- Игнорирует небольшие движения стика в пределах выбранного радиуса."
 }

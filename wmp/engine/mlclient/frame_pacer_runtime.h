@@ -88,8 +88,11 @@ static inline int wmp_frame_pacer_plan(
     relative_pts_ns = pts_ns - plan->next.pts_origin_ns;
 
     /* Unknown duration or a multi-frame PTS jump must never create a long
-     * blocking wait. Re-anchor this frame and resume pacing from here. */
-    if (!frame_duration_ns || relative_pts_ns > frame_duration_ns) {
+     * blocking wait. Compare adjacent source timestamps, not the absolute
+     * distance from the pacing origin. Re-anchor at the discontinuity. */
+    if (!frame_duration_ns ||
+        (plan->next.last_pts_valid && pts_ns > plan->next.last_pts_ns &&
+         pts_ns - plan->next.last_pts_ns > frame_duration_ns)) {
         plan->next.pts_origin_ns = pts_ns;
         plan->next.mono_origin_ns = now_ns;
         plan->next.last_pts_ns = pts_ns;

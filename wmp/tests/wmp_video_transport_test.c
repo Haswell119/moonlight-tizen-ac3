@@ -331,7 +331,9 @@ static int run_transport_pacing_lifecycle(void)
     /* Pause interrupts the wait but must not commit or replace its AU. */
     /* The real rebuild barrier interrupts the wait and acknowledges the
      * consumer pause without consuming the pending AU. */
+    generation = s_video_transport_generation;
     video_transport_pause();
+    CHECK(s_video_transport_generation == generation + 1);
     CHECK(pthread_join(thread, NULL) == 0);
     thread_started = 0;
     CHECK(args.result == 0);

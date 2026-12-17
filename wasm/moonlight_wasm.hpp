@@ -489,7 +489,9 @@ void AudDecCompleteSurroundUpmixRequest(bool success);
 void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
 int AudDecCaptureSurroundUpmixRequest();
 void stun(int callbackId);
-void pair(int callbackId, std::string serverMajorVersion, std::string appVersion,\n          std::string gfeVersion, int serverFamily, int httpsPort, std::string address,\n          int httpPort, std::string randomNumber, std::string uniqueId);
+void pair(int callbackId, std::string serverMajorVersion, std::string appVersion,
+          std::string gfeVersion, int serverFamily, int httpsPort, std::string address,
+          int httpPort, std::string randomNumber, std::string uniqueId);
 void wakeOnLan(int callbackId, std::string macAddress);
 
 EM_BOOL handleKeyDown(int eventType, const EmscriptenKeyboardEvent* keyEvent, void* userData);

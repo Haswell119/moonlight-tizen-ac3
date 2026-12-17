@@ -353,16 +353,21 @@ function replaceKnownStatsLabels(text) {
 
 
 var connectionWarningMessage = null;
+var startupSyncIndicatorActive = false;
 
 function renderConnectionWarnings() {
-  if (connectionWarningMessage) {
-    $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
-    $('#connection-warnings').text(translateBackendMessage(connectionWarningMessage));
+  var indicator = $('#connection-warnings');
+  indicator.toggleClass('startup-sync-active', startupSyncIndicatorActive);
+  if (connectionWarningMessage || startupSyncIndicatorActive) {
+    indicator.css('background', connectionWarningMessage
+      ? 'rgba(0, 0, 0, 0.5)' : 'transparent');
+    indicator.text(connectionWarningMessage
+      ? translateBackendMessage(connectionWarningMessage) : '');
     fadeInUiElement('connection-warnings', 'inline-block');
   } else {
     fadeOutUiElement('connection-warnings', function() {
-      $('#connection-warnings').css('background', 'transparent');
-      $('#connection-warnings').text('');
+      indicator.css('background', 'transparent');
+      indicator.text('');
     });
   }
 }
@@ -567,7 +572,8 @@ function hidePerformanceStatsForStreamTermination() {
   } else if (typeof hideStreamDiagnosticsLayer === 'function') {
     hideStreamDiagnosticsLayer();
   }
-  $('#connection-warnings').removeClass('startup-sync-warning').css('display', 'none').text('');
+  startupSyncIndicatorActive = false;
+  $('#connection-warnings').removeClass('startup-sync-warning startup-sync-active').css('display', 'none').text('');
   $('#performance-stats').css('display', 'none').text('');
   resetPerformanceStatsOverlayElementsCache();
   resetPerformanceStatsGraph();
@@ -2188,6 +2194,8 @@ function beginPerformanceStatsStream() {
   performanceStatsCollectionRequested = false;
   window._slowOpusDecoderActive = false;
   window._confirmedGameMode = false;
+  startupSyncIndicatorActive = false;
+  $('#connection-warnings').removeClass('startup-sync-active');
   performanceStatsPresentationInitialized = false;
   performanceStatsFirstRevealCompleted = false;
   performanceStatsOverlayVisible = false;
@@ -3400,6 +3408,9 @@ function handleMessage(msg) {
       }
     }
 
+  } else if (msg.indexOf('StartupSyncIndicator: ') === 0) {
+    startupSyncIndicatorActive = msg.replace('StartupSyncIndicator: ', '').trim() === '1';
+    renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
     // Clear only the connection warning; preserve a pending fallback warning.
     connectionWarningMessage = null;

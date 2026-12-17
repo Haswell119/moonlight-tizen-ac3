@@ -239,6 +239,9 @@ namespace MoonlightWmpHost
         internal delegate int LowLatencyModeActiveFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int VideoSyncStatusFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void SetPerformanceStatsEnabledFn(int enabled);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -329,6 +332,7 @@ namespace MoonlightWmpHost
         internal readonly GetCaptureTimingInfoFn GetCaptureTimingInfo;
         internal readonly GetEncryptionStatusFn GetEncryptionStatus;
         internal readonly LowLatencyModeActiveFn GetLowLatencyModeActive;
+        internal readonly VideoSyncStatusFn VideoSyncStatus;
         internal readonly SetPerformanceStatsEnabledFn SetPerformanceStatsEnabled;
         internal readonly LastErrorFn LastError;
         internal readonly StartSessionConfigFn StartSessionConfig;
@@ -409,6 +413,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_encryption_status");
             GetLowLatencyModeActive = Bind<LowLatencyModeActiveFn>(
                 resolve, "ml_engine_low_latency_mode_active");
+            VideoSyncStatus = Bind<VideoSyncStatusFn>(
+                resolve, "ml_engine_video_sync_status");
             SetPerformanceStatsEnabled = Bind<SetPerformanceStatsEnabledFn>(
                 resolve, "ml_engine_set_performance_stats_enabled");
             LastError = Bind<LastErrorFn>(resolve, "ml_engine_last_error");

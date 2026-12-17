@@ -2421,6 +2421,7 @@ namespace MoonlightWmpHost
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
             int lastAudioProcessingRoute = -1;
+            int lastStartupSyncIndicator = -1;
             string diagnostic = null;
             int terminationCode = 0;
             DateTime nextDiagnosticLog = DateTime.UtcNow.AddSeconds(1);
@@ -2547,6 +2548,16 @@ namespace MoonlightWmpHost
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
+
+                    int syncStatus = _engine.VideoSyncStatus();
+                    int startupSyncIndicator =
+                        syncStatus == 0 || syncStatus == 2 || syncStatus == 3 ? 1 : 0;
+                    if (startupSyncIndicator != lastStartupSyncIndicator)
+                    {
+                        Event(appId, remotePort, "StartupSyncIndicator: " +
+                            startupSyncIndicator.ToString(CultureInfo.InvariantCulture), null);
+                        lastStartupSyncIndicator = startupSyncIndicator;
+                    }
 
                     // Failure is persistent in the native processor. Poll only while
                     // the control MessagePort exists; no native callback performs IPC.

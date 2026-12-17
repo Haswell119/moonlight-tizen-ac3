@@ -1915,6 +1915,20 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     line-height: 1.2;
     white-space: pre-wrap;
 }
+#connection-warnings.startup-sync-active:before {
+    content: "sync";
+    display: inline-block;
+    margin-right: 8px;
+    font-family: "Material Icons";
+    font-size: 1.8rem;
+    font-weight: normal;
+    vertical-align: middle;
+    animation: moonlightStartupSyncRotate 1.2s linear infinite;
+}
+@keyframes moonlightStartupSyncRotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
 #performance-stats {
     color: #fff;
     background: transparent;

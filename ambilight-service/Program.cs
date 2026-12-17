@@ -183,6 +183,9 @@ namespace MoonlightAmbilight
                 {
                     initError = VideoPlaneCapture.Init();
                     if (initError != null) { VideoPlaneCapture.Shutdown(); return initError; }
+                    Console.WriteLine("[Ambilight] " + VideoPlaneCapture.PreloadStatus +
+                        "; HDR decoder " + VideoPlaneCapture.HdrSelfTestStatus +
+                        "; capture library " + VideoPlaneCapture.ResolvedPath);
                 }
                 else return "Unknown capture backend. Use video_plane or ppi.";
 

@@ -71,105 +71,127 @@ static bool is_xml_space(char c) {
  */
 static int xml_search(const char* data, size_t len, const char* node, char** result) {
     const char* p;
-    const char* root_open;
-    const char* root_close;
     const char* root_end;
-    const char* value_start;
-    const char* value_end;
-    const char* node_open;
-    const char* node_close;
-    char start_tag[64];
-    char end_tag[64];
+    const char* data_end;
     size_t node_len;
-    size_t value_len;
-    size_t i;
+    bool found = false;
+    char wanted_start[64];
+    char wanted_end[64];
 
     if (result == NULL)
         return GS_INVALID;
     *result = NULL;
-    if (data == NULL || len == 0 || len > PAIRING_XML_MAX_SIZE)
+    if (data == NULL || node == NULL || len == 0 || len > PAIRING_XML_MAX_SIZE)
         return GS_INVALID;
     if (memchr(data, '\0', len) != NULL)
         return GS_INVALID;
 
     node_len = strlen(node);
-    if (node_len == 0 || node_len > 48)
-        return GS_INVALID;
-    if (snprintf(start_tag, sizeof(start_tag), "<%s>", node) >= (int)sizeof(start_tag) ||
-        snprintf(end_tag, sizeof(end_tag), "</%s>", node) >= (int)sizeof(end_tag))
+    if (node_len == 0 || node_len > 48 ||
+        snprintf(wanted_start, sizeof(wanted_start), "<%s>", node) >= (int)sizeof(wanted_start) ||
+        snprintf(wanted_end, sizeof(wanted_end), "</%s>", node) >= (int)sizeof(wanted_end))
         return GS_INVALID;
 
+    data_end = data + len;
     p = data;
-    while ((size_t)(p - data) < len && is_xml_space(*p))
+    while (p < data_end && is_xml_space(*p))
         p++;
-    if ((size_t)(p - data) + 5 <= len && memcmp(p, "<?xml", 5) == 0) {
-        const char* declaration_end = find_bytes(p, len - (size_t)(p - data), "?>", 2);
+    if ((size_t)(data_end - p) >= 5 && memcmp(p, "<?xml", 5) == 0) {
+        const char* declaration_end = find_bytes(p, (size_t)(data_end - p), "?>", 2);
         if (declaration_end == NULL)
             return GS_INVALID;
         p = declaration_end + 2;
-        while ((size_t)(p - data) < len && is_xml_space(*p))
+        while (p < data_end && is_xml_space(*p))
             p++;
     }
 
-    if ((size_t)(p - data) + 5 > len || memcmp(p, "<root", 5) != 0)
+    if ((size_t)(data_end - p) < 6 || memcmp(p, "<root", 5) != 0 ||
+        (p[5] != '>' && !is_xml_space(p[5])))
         return GS_INVALID;
-    if ((size_t)(p - data) + 5 < len &&
-        p[5] != '>' && !is_xml_space(p[5]))
+    root_end = memchr(p, '>', (size_t)(data_end - p));
+    if (root_end == NULL || root_end == p || root_end[-1] == '/')
         return GS_INVALID;
-    root_open = p;
-    root_end = memchr(root_open, '>', len - (size_t)(root_open - data));
-    if (root_end == NULL || root_end == root_open || root_end[-1] == '/')
-        return GS_INVALID;
+    p = root_end + 1;
 
-    root_close = find_bytes(root_end + 1,
-        len - (size_t)((root_end + 1) - data), "</root>", 7);
-    if (root_close == NULL)
-        return GS_INVALID;
-    p = root_close + 7;
-    while ((size_t)(p - data) < len && is_xml_space(*p))
-        p++;
-    if ((size_t)(p - data) != len)
-        return GS_INVALID;
+    /*
+     * GFE's pairing response is a root element containing scalar child
+     * elements. Walk every child in order, rather than searching arbitrary
+     * substrings, so nested, duplicated, mismatched or malformed markup fails.
+     */
+    while (p < data_end) {
+        const char* tag_start;
+        const char* tag_end;
+        const char* value_start;
+        const char* value_end;
+        const char* close;
+        char close_tag[64];
+        size_t tag_len;
+        size_t close_len;
+        size_t value_len;
+        size_t i;
 
-    node_open = find_bytes(root_end + 1,
-        (size_t)(root_close - (root_end + 1)), start_tag, strlen(start_tag));
-    if (node_open == NULL)
-        return GS_FAILED;
-    if (find_bytes(node_open + strlen(start_tag),
-        (size_t)(root_close - (node_open + strlen(start_tag))),
-        start_tag, strlen(start_tag)) != NULL)
-        return GS_INVALID;
-
-    value_start = node_open + strlen(start_tag);
-    node_close = find_bytes(value_start,
-        (size_t)(root_close - value_start), end_tag, strlen(end_tag));
-    if (node_close == NULL)
-        return GS_INVALID;
-    if (find_bytes(node_close + strlen(end_tag),
-        (size_t)(root_close - (node_close + strlen(end_tag))),
-        end_tag, strlen(end_tag)) != NULL)
-        return GS_INVALID;
-
-    value_end = node_close;
-    while (value_start < value_end && is_xml_space(*value_start))
-        value_start++;
-    while (value_end > value_start && is_xml_space(value_end[-1]))
-        value_end--;
-    value_len = (size_t)(value_end - value_start);
-    if (value_len == 0)
-        return GS_INVALID;
-
-    for (i = 0; i < value_len; i++) {
-        if (value_start[i] == '<' || value_start[i] == '>' || value_start[i] == '&')
+        while (p < data_end && is_xml_space(*p))
+            p++;
+        if ((size_t)(data_end - p) >= 7 && memcmp(p, "</root>", 7) == 0) {
+            p += 7;
+            break;
+        }
+        if (p >= data_end || *p != '<' || (p + 1 < data_end && p[1] == '/'))
             return GS_INVALID;
+
+        tag_start = ++p;
+        while (p < data_end &&
+               ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+                (*p >= '0' && *p <= '9') || *p == '_' || *p == '-'))
+            p++;
+        tag_end = p;
+        tag_len = (size_t)(tag_end - tag_start);
+        if (tag_len == 0 || tag_len > 48 || p >= data_end || *p != '>')
+            return GS_INVALID;
+        p++;
+
+        if (snprintf(close_tag, sizeof(close_tag), "</%.*s>", (int)tag_len, tag_start) >=
+            (int)sizeof(close_tag))
+            return GS_INVALID;
+        close_len = strlen(close_tag);
+        close = find_bytes(p, (size_t)(data_end - p), close_tag, close_len);
+        if (close == NULL)
+            return GS_INVALID;
+
+        value_start = p;
+        value_end = close;
+        for (i = 0; i < (size_t)(value_end - value_start); i++) {
+            if (value_start[i] == '<' || value_start[i] == '>' || value_start[i] == '&')
+                return GS_INVALID;
+        }
+        while (value_start < value_end && is_xml_space(*value_start))
+            value_start++;
+        while (value_end > value_start && is_xml_space(value_end[-1]))
+            value_end--;
+        value_len = (size_t)(value_end - value_start);
+
+        if (tag_len == node_len && memcmp(tag_start, node, node_len) == 0) {
+            if (found || value_len == 0)
+                return GS_INVALID;
+            *result = malloc(value_len + 1);
+            if (*result == NULL)
+                return GS_OUT_OF_MEMORY;
+            memcpy(*result, value_start, value_len);
+            (*result)[value_len] = '\0';
+            found = true;
+        }
+
+        p = close + close_len;
     }
 
-    *result = malloc(value_len + 1);
-    if (*result == NULL)
-        return GS_OUT_OF_MEMORY;
-    memcpy(*result, value_start, value_len);
-    (*result)[value_len] = '\0';
-    return GS_OK;
+    while (p < data_end && is_xml_space(*p))
+        p++;
+    if (p != data_end) {
+        free(*result);
+        *result = NULL;
+        return GS_INVALID;
+    }
+    return found ? GS_OK : GS_FAILED;
 }
 
 static int hex_value(char c) {

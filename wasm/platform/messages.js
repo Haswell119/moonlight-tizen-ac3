@@ -335,9 +335,14 @@ function replaceKnownStatsLabels(text) {
     })
     .replace(/Codec:/g, t('Codec:'))
     .replace(/Frame rates:/g, t('Frame rates:'))
-    .replace(/\\bRecv\\b/g, t('Recv'))
-    .replace(/\\bDec\\b/g, t('Dec'))
-    .replace(/\\bAccepted\\b/g, t('Accepted'))
+    .replace(/\bRecv\b/g, t('Recv'))
+    .replace(/\bDec\b/g, t('Dec'))
+    .replace(/\bAccepted\b/g, t('Accepted'))
+    .replace(/(\d+)\s+channels?\b/gi, function(match, count) {
+      var number = Number(count);
+      var key = number === 1 ? 'channel' : (number % 10 >= 2 && number % 10 <= 4 && (number % 100 < 12 || number % 100 > 14) ? 'channels (few)' : 'channels');
+      return count + ' ' + t(key);
+    })
     .replace(/Incoming bitrate from network:/g, t('Incoming bitrate from network:'))
     .replace(/Frames missing from stream:/g, t('Frames missing from stream:'))
     .replace(/Average network latency:/g, t('Average network latency:'))

@@ -1458,6 +1458,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
     hostProtocol.includes('StartupSyncMsg: Synchronizing the stream startup...') &&
     hostProtocol.includes('StartupSyncDegradedMsg:') &&
+    hostProtocol.includes('bool startupSyncApplicable = !lowLatencyModeActive;') &&
     hostProtocol.includes('_engine.VideoSyncStatus()') &&
     engineApiCs.includes('ml_engine_video_sync_status') &&
     engineApi.includes('int ml_engine_video_sync_status(void)') &&

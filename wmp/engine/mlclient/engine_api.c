@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <stddef.h>
 #include <dlfcn.h>
+#include <pthread.h>
 
 #include "Limelight.h"
 #include "errors.h"

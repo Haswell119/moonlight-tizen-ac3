@@ -237,8 +237,11 @@ assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || 
   engineApi.includes('int game_mode = config->game_mode != 0;') &&
   engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
   engineApi.includes('game_mode);') &&
-  !hostProtocol.includes('lowLatencyMode') &&
-  !engineApi.includes('low_latency_mode')),
+  !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
+  !hostProtocol.includes('request.LowLatencyMode') &&
+  !hostProtocol.includes('LegacyLowLatencyMask') &&
+  !engineApi.includes('int low_latency_mode') &&
+  !engineApi.includes('requested_low_latency_mode')),
   'Game Mode is the sole low-latency preference crossing managed/native code');
 
 assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&

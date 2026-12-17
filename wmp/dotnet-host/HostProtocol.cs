@@ -2285,6 +2285,28 @@ namespace MoonlightWmpHost
                         continue;
                     }
 
+                    // NUDGE diagnostics are sampled independently of the visible
+                    // statistics rows and never change the native correction policy.
+                    if (_engine.GetNudgeDiagnostic != null)
+                    {
+                        var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
+                        nudgeDiagnostic.StructSize =
+                            Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
+                        if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
+                        {
+                            string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
+                                nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
+                            SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
+                        }
+                    }
 
                     lock (Gate) collectStats = _statsEnabled;
                     if (!collectStats) { nextStatsMessage = DateTime.UtcNow; continue; }
@@ -2544,19 +2566,34 @@ namespace MoonlightWmpHost
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
+                bool startupSyncApplicable = request.GameMode == 0;
+                bool startupSyncDegradedReported = false;
+                int lastStartupSyncStatus = -1;
+                if (startupSyncApplicable)
+                    Event(appId, remotePort,
+                        "StartupSyncMsg: Synchronizing the stream startup...", null);
 
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
 
                     int syncStatus = _engine.VideoSyncStatus();
-                    int startupSyncIndicator =
-                        syncStatus == 0 || syncStatus == 2 || syncStatus == 3 ? 1 : 0;
-                    if (startupSyncIndicator != lastStartupSyncIndicator)
+                    if (startupSyncApplicable && syncStatus != lastStartupSyncStatus)
                     {
-                        Event(appId, remotePort, "StartupSyncIndicator: " +
-                            startupSyncIndicator.ToString(CultureInfo.InvariantCulture), null);
-                        lastStartupSyncIndicator = startupSyncIndicator;
+                        if (syncStatus == 3 && !startupSyncDegradedReported)
+                        {
+                            Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
+                            startupSyncDegradedReported = true;
+                        }
+                        else if (syncStatus == 1)
+                        {
+                            Event(appId, remotePort,
+                                startupSyncDegradedReported
+                                    ? "StartupSyncRecoveredMsg:"
+                                    : "StartupSyncDoneMsg:", null);
+                            startupSyncDegradedReported = false;
+                        }
+                        lastStartupSyncStatus = syncStatus;
                     }
 
                     // Failure is persistent in the native processor. Poll only while

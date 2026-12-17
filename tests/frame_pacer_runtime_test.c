@@ -231,6 +231,55 @@ static void test_regressions_and_unknown_duration_fail_open(void)
                                 origin + 2 * NS_PER_MS, &plan) == 0);
 }
 
+static uint64_t test_random_state = 0x4d595df4d0f33173ull;
+
+static uint32_t test_random_u32(void)
+{
+    test_random_state ^= test_random_state << 13;
+    test_random_state ^= test_random_state >> 7;
+    test_random_state ^= test_random_state << 17;
+    return (uint32_t)(test_random_state >> 16);
+}
+
+static void test_randomized_stream_never_waits_more_than_one_frame(void)
+{
+    static const uint64_t durations[] = {
+        6944444ull, 8333333ull, 16666667ull, 33333333ull, 41666667ull
+    };
+    wmp_frame_pacer_state_t state = {0};
+    uint64_t pts = 0;
+    uint64_t now = 80 * NS_PER_S;
+    unsigned i;
+
+    for (i = 0; i < 50000; ++i) {
+        uint64_t duration = durations[test_random_u32() %
+            (sizeof(durations) / sizeof(durations[0]))];
+        uint32_t jitter = test_random_u32() % 9u;
+        uint32_t queue_depth = 1u + test_random_u32() % 8u;
+        int result;
+
+        /* Mostly regular cadence with occasional one-to-eight-frame gaps. */
+        pts += duration + (duration / 100ull) * jitter;
+        if ((i % 97u) == 0)
+            pts += duration * (1u + test_random_u32() % 8u);
+        now += test_random_u32() % (uint32_t)(duration * 2ull);
+
+        result = wmp_frame_pacer_plan(&state, 1, pts, duration, now, &plan);
+        assert(result >= 0);
+        if (result > 0) {
+            assert(plan.wait);
+            assert(plan.deadline_ns > now);
+            assert(plan.deadline_ns - now <= duration);
+        }
+
+        /* Model the real consumer: bypass if a backlog exists, otherwise
+         * complete the wait at the calculated deadline. */
+        if (wmp_frame_pacer_should_wait(result, queue_depth))
+            now = plan.deadline_ns;
+        state = plan.next;
+    }
+}
+
 int main(void)
 {
     test_first_frame_never_waits();
@@ -247,6 +296,7 @@ int main(void)
     test_deadline_arithmetic_overflow_fails_open();
     test_wait_intervals_remain_bounded();
     test_regressions_and_unknown_duration_fail_open();
+    test_randomized_stream_never_waits_more_than_one_frame();
     puts("frame_pacer_runtime_test: all tests passed");
     return 0;
 }

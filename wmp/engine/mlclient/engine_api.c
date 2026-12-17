@@ -885,8 +885,6 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *gfe_version, const char *rtsp_url,
                             int server_codec_mode_support, const char *video_codec, int hdr,
                             const char *audio_config) {
-  /* Legacy ABI callers have no frame-pacing preference; do not inherit one. */
-  VidEsplus_SetFramePacingEnabled(0);
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
                             audio_config, 0, 1, 0, 0);
@@ -919,15 +917,11 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
    * explicit disabled preference. */
   int game_mode = config->game_mode != 0;
   int low_latency_mode = game_mode ? 0x310 : 0;
-  int frame_pacing_enabled = config->struct_size >=
-      (int32_t)(offsetof(ml_engine_session_config, frame_pacing_enabled) +
-                sizeof(config->frame_pacing_enabled))
-      ? config->frame_pacing_enabled : 0;
   if (requested_low_latency_mode != 0 && requested_low_latency_mode != 0x310)
     return GS_INVALID;
-  MLT("WMP session config requested_game_mode=%d legacy_low_latency_mask=0x%x effective_game_mode=%d effective_mask=0x%x frame_pacing=%d",
+  MLT("WMP session config requested_game_mode=%d legacy_low_latency_mask=0x%x effective_game_mode=%d effective_mask=0x%x",
       config->game_mode != 0, requested_low_latency_mode, game_mode,
-      low_latency_mode, frame_pacing_enabled);
+      low_latency_mode);
 
   /* Normal preroll sessions retain the bounded legacy NUDGE policy.
    * ESPlusPlayer gates it on the effective DisablePreroll state, not this
@@ -943,7 +937,6 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   ml_engine_set_dolby_passthrough_enabled(
       config->audio_enabled && config->dolby_passthrough_enabled);
   ml_engine_set_performance_stats_enabled(config->performance_stats_enabled);
-  VidEsplus_SetFramePacingEnabled(frame_pacing_enabled);
   ml_engine_set_connection_warnings_enabled(config->connection_warnings_enabled);
 
   return start_session_impl(

@@ -92,7 +92,9 @@ static inline int wmp_frame_pacer_plan(
      * distance from the pacing origin. Re-anchor at the discontinuity. */
     if (!frame_duration_ns ||
         (plan->next.last_pts_valid && pts_ns > plan->next.last_pts_ns &&
-         pts_ns - plan->next.last_pts_ns > frame_duration_ns)) {
+         pts_ns - plan->next.last_pts_ns > frame_duration_ns &&
+         pts_ns - plan->next.last_pts_ns - frame_duration_ns >
+             frame_duration_ns / 4ull)) {
         plan->next.pts_origin_ns = pts_ns;
         plan->next.mono_origin_ns = now_ns;
         plan->next.last_pts_ns = pts_ns;

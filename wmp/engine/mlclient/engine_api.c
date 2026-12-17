@@ -262,8 +262,6 @@ static void cl_stageComplete(int stage) {
 /* Shared tail of both start paths: callbacks, LiStartConnection, input.
    Uses g_sc/g_si. Returns 0 or 1 (LiStartConnection failed). */
 static int start_connection(void) {
-  /* Register once before any Common C API call; the callback is process-global. */
-  pthread_once(&g_common_c_logging_once, configure_common_c_logging);
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   g_stream_info_last_time_ms = 0;  /* First poll establishes the post-handshake baseline. */
   g_stream_info_last_video_bytes = 0;
@@ -846,6 +844,8 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
                               int game_mode, int low_latency_mode) {
+  /* Register before the first Common C API call; the callback is process-global. */
+  pthread_once(&g_common_c_logging_once, configure_common_c_logging);
   if (low_latency_mode != 0 && low_latency_mode != 0x310)
     return invalid_settings(width, height, fps, bitrate_kbps, "unsupported low-latency mask");
   MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x",

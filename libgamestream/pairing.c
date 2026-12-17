@@ -607,7 +607,7 @@ int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
     } else if (serverMajorVersion >= 7) {
         return GS_INVALID;
     }
-    if (server_info->https_port == 0)
+    if (server_info->https_port <= 5)
         return GS_INVALID;
     if (serverMajorVersion >= 7 &&
         server_info->server_family == GS_SERVER_FAMILY_UNKNOWN)

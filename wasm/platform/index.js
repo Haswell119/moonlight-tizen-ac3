@@ -9329,6 +9329,14 @@ function cacheHostAppList(host, appList) {
   savePreviewApps();
 }
 
+function updateFramePacingSettingAvailability(engine) {
+  var selectedEngine = engine;
+  if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
+    selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
+  }
+  $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS');
+}
+
 function saveStreamingEngine() {
   var chosenEngine = $(this).data('value');
   if (chosenEngine !== 'EMSS' && chosenEngine !== 'ESPLUSPLAYER') return;

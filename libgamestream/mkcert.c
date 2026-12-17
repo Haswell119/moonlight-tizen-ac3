@@ -21,7 +21,6 @@
 #include <openssl/crypto.h>
 #include <openssl/pem.h>
 #include <openssl/conf.h>
-#include <openssl/pkcs12.h>
 #include <openssl/rsa.h>
 
 static const int NUM_BITS = 2048;
@@ -33,58 +32,45 @@ int mkcert(X509 **x509p, EVP_PKEY **pkeyp, int bits, int serial, int years);
 CERT_KEY_PAIR mkcert_generate() {
     X509 *x509 = NULL;
     EVP_PKEY *pkey = NULL;
-    PKCS12 *p12 = NULL;
 
     if (!mkcert(&x509, &pkey, NUM_BITS, SERIAL, NUM_YEARS)) {
-        return (CERT_KEY_PAIR) {NULL, NULL, NULL};
+        return (CERT_KEY_PAIR) {NULL, NULL};
     }
 
-    p12 = PKCS12_create("limelight", "GameStream", pkey, x509, NULL, 0, 0, 0, 0, 0);
-    if (p12 == NULL) {
-        X509_free(x509);
-        EVP_PKEY_free(pkey);
-        return (CERT_KEY_PAIR) {NULL, NULL, NULL};
-    }
-
-    return (CERT_KEY_PAIR) {x509, pkey, p12};
+    return (CERT_KEY_PAIR) {x509, pkey};
 }
 
 void mkcert_free(CERT_KEY_PAIR certKeyPair) {
     X509_free(certKeyPair.x509);
     EVP_PKEY_free(certKeyPair.pkey);
-    PKCS12_free(certKeyPair.p12);
 }
 
-void mkcert_save(const char* certFile, const char* p12File, const char* keyPairFile, CERT_KEY_PAIR certKeyPair) {
+int mkcert_save(const char* certFile, const char* keyPairFile, CERT_KEY_PAIR certKeyPair) {
     FILE* certFilePtr = NULL;
     FILE* keyPairFilePtr = NULL;
-    FILE* p12FilePtr = NULL;
     int ret = 0;
 
-    if (certFile == NULL || p12File == NULL || keyPairFile == NULL ||
-        certKeyPair.x509 == NULL || certKeyPair.pkey == NULL || certKeyPair.p12 == NULL) {
-        return;
+    if (certFile == NULL || keyPairFile == NULL ||
+        certKeyPair.x509 == NULL || certKeyPair.pkey == NULL) {
+        return -1;
     }
 
     certFilePtr = fopen(certFile, "w");
     keyPairFilePtr = fopen(keyPairFile, "w");
-    p12FilePtr = fopen(p12File, "wb");
-    if (certFilePtr == NULL || keyPairFilePtr == NULL || p12FilePtr == NULL) {
+    if (certFilePtr == NULL || keyPairFilePtr == NULL) {
         ret = -1;
         goto cleanup;
     }
 
     if (PEM_write_PrivateKey(keyPairFilePtr, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL) != 1 ||
-        PEM_write_X509(certFilePtr, certKeyPair.x509) != 1 ||
-        i2d_PKCS12_fp(p12FilePtr, certKeyPair.p12) != 1) {
+        PEM_write_X509(certFilePtr, certKeyPair.x509) != 1) {
         ret = -1;
     }
 
 cleanup:
-    if (p12FilePtr != NULL && fclose(p12FilePtr) != 0) ret = -1;
     if (certFilePtr != NULL && fclose(certFilePtr) != 0) ret = -1;
     if (keyPairFilePtr != NULL && fclose(keyPairFilePtr) != 0) ret = -1;
-    (void)ret;
+    return ret;
 }
 
 int mkcert(X509 **x509p, EVP_PKEY **pkeyp, int bits, int serial, int years) {

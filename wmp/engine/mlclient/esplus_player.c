@@ -384,6 +384,7 @@ static void nudge_observer_ensure_init_locked(void)
 }
 
 static uint64_t s_last_video_pts_ms, s_last_audio_pts_ms;
+static uint64_t s_nudge_obs_seek_seq;
 static int s_last_audio_pts_valid; /* Protected by s_lock. */
 static uint64_t s_last_video_t; /* monotonic time of newest accepted video packet */
 volatile int s_need_idr;
@@ -1408,6 +1409,7 @@ void esplus_sample_tick(uint64_t now_ms)
         obs_record.target_ms = esplus_cfg.target_depth_ms;
         obs_record.correction_us = correction_us;
         obs_record.player_gen = s_player_generation;
+        obs_record.seek_seq = s_nudge_obs_seek_seq;
         if (play > 0 && fresh)
             obs_record.flags |= NUDGE_OBS_F_VALID;
         if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
@@ -1458,6 +1460,7 @@ void esplus_sample_tick(uint64_t now_ms)
             if (catchup_audio_enabled)
                 AudEsplus_EndCatchupSeek(1);
             pthread_mutex_lock(&s_lock);
+            s_nudge_obs_seek_seq = catchup_seq;
             s_seek_call_in_flight = 0;
             if (s_seek_callback_fired &&
                 __atomic_load_n(&s_native_seek_seq, __ATOMIC_ACQUIRE) == catchup_seq) {

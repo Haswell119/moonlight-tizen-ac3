@@ -22,15 +22,21 @@ typedef struct {
 
 /*
  * Build a pacing plan without mutating the committed state. The caller commits
- * plan.next only after the wait completes. A cancelled wait can therefore retry
- * the same queue entry without silently advancing the PTS baseline.
+ * plan.next only after the wait completes or is deliberately bypassed because
+ * the transport has accumulated a backlog.
+ *
+ * A frame may be held only when its PTS is at most one frame duration ahead of
+ * the current pacing epoch. Larger jumps are treated as discontinuities and
+ * re-anchored at now, never as permission to accumulate hundreds of
+ * milliseconds of latency. Late frames are always delivered immediately.
  *
  * Return: 1 when a wait is required, 0 for immediate delivery, -1 on invalid
- * input or arithmetic overflow. Late frames are always delivered immediately.
+ * input or arithmetic overflow.
  */
 static inline int wmp_frame_pacer_plan(
     const wmp_frame_pacer_state_t *state, int enabled,
-    uint64_t pts_ns, uint64_t now_ns, wmp_frame_pacer_plan_t *plan)
+    uint64_t pts_ns, uint64_t frame_duration_ns, uint64_t now_ns,
+    wmp_frame_pacer_plan_t *plan)
 {
     uint64_t relative_pts_ns;
     uint64_t deadline_ns;
@@ -80,6 +86,19 @@ static inline int wmp_frame_pacer_plan(
     }
 
     relative_pts_ns = pts_ns - plan->next.pts_origin_ns;
+
+    /* Unknown duration or a multi-frame PTS jump must never create a long
+     * blocking wait. Re-anchor this frame and resume pacing from here. */
+    if (!frame_duration_ns || relative_pts_ns > frame_duration_ns) {
+        plan->next.pts_origin_ns = pts_ns;
+        plan->next.mono_origin_ns = now_ns;
+        plan->next.last_pts_ns = pts_ns;
+        plan->next.max_pts_ns = pts_ns;
+        plan->next.last_pts_valid = 1;
+        plan->next.max_pts_valid = 1;
+        return 0;
+    }
+
     if (UINT64_MAX - plan->next.mono_origin_ns < relative_pts_ns)
         return -1;
 
@@ -102,6 +121,13 @@ static inline int wmp_frame_pacer_plan(
     plan->deadline_ns = deadline_ns;
     plan->wait = 1;
     return 1;
+}
+
+/* The current queue head is included in depth. Never wait when another frame
+ * is already queued behind it: drain backlog instead of adding pacing latency. */
+static inline int wmp_frame_pacer_should_wait(int plan_result, uint32_t queue_depth)
+{
+    return plan_result > 0 && queue_depth == 1;
 }
 
 static inline uint64_t wmp_frame_pacer_bounded_wait_ns(

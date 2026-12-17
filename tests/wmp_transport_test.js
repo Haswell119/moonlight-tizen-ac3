@@ -102,9 +102,11 @@ assert.ok(commonLimelightHeader.includes('LiGenerateClientKeyPair') &&
   'Common C must own RSA client credential generation and propagate random-number failures');
 assert.ok(wasmHttp.includes('LiGenerateClientKeyPair(&config)') &&
   engineUi.includes('LiGenerateClientKeyPair(&config)') &&
+  wasmHttp.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
+  engineUi.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
   !wasmHttp.includes('mkcert_generate()') &&
   !engineUi.includes('mkcert_generate()'),
-  'WASM and WMP must obtain client PEM credentials from the shared Common C API');
+  'WASM and WMP must obtain RSA-2048, ten-year PEM credentials from the shared Common C API');
 assert.ok(wasmHttp.includes('EVP_PKEY_bits(key) != 2048') &&
   wasmHttp.includes('X509_check_private_key(cert, key)') &&
   wasmHttp.includes('X509* oldCert = g_Cert') &&

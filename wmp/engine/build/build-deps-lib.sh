@@ -115,7 +115,7 @@ int main(void){ curl_global_init(CURL_GLOBAL_DEFAULT); SSL_library_init();
     ((void*)gs_pair_ex!=0)&&((void*)gs_pair_cancel!=0)&&
     ((void*)uuid_generate_random!=0)&&((void*)uuid_unparse!=0); }
 EOF
-"$GCC" $BASE -I"$CRYPTO_PREFIX/include" -c "$OUT/linktest.c" -o "$OUT/linktest.o"
+"$GCC" $BASE $GINC -I"$CRYPTO_PREFIX/include" -c "$OUT/linktest.c" -o "$OUT/linktest.o"
 "$GCC" $BASE -o "$OUT/linktest" "$OUT/linktest.o" "$OUT"/obj/*.o "$OUT"/gs/*.o \
   -L"$CRYPTO_PREFIX/lib" -Wl,--exclude-libs,ALL \
   -lcurl -lssl -lcrypto -ldl -lpthread

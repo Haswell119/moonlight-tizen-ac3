@@ -201,7 +201,7 @@ assert.ok(hostProtocol.includes('(value.LowLatencyMode != 0 && value.LowLatencyM
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
   engineApiHeader.includes('int32_t game_mode;') &&
   engineApiHeader.includes('int32_t low_latency_mode;') &&
-  engineApiCs.includes('public int GameMode;') &&
+  engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
   engineApiCs.includes('public int LowLatencyMode;') &&
   messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   !messagesJs.includes("(args[28] === true || args[28] === 1 || args[28] === 'true') ? 0x310 : 0") &&

@@ -31,6 +31,7 @@
 #include "esplus_stats.h"
 #include "mldiag.h"
 #include "mltrace.h"
+#include "nudge_obs_transport.h"
 
 /* The isolated NUDGE harness links this file without video_esplus.c. */
 #if defined(__GNUC__)
@@ -371,7 +372,16 @@ extern void LiRequestIdrFrame(void);
 esplus_stats_t esplus_stats;
 esplus_cfg_t esplus_cfg;
 volatile int esplus_performance_stats_enabled;
+static NudgeObsTransport s_nudge_obs_transport;
+static int s_nudge_obs_transport_initialized;
 
+static void nudge_observer_ensure_init_locked(void)
+{
+    if (!s_nudge_obs_transport_initialized) {
+        nudge_obs_transport_init(&s_nudge_obs_transport, NULL);
+        s_nudge_obs_transport_initialized = 1;
+    }
+}
 
 static uint64_t s_last_video_pts_ms, s_last_audio_pts_ms;
 static int s_last_audio_pts_valid; /* Protected by s_lock. */
@@ -384,6 +394,8 @@ static uint32_t s_fps_sub0;
 void esplus_set_performance_stats_enabled(int enabled)
 {
     pthread_mutex_lock(&s_lock);
+    nudge_observer_ensure_init_locked();
+    nudge_obs_transport_set_enabled(&s_nudge_obs_transport, enabled != 0);
     if (enabled) {
         s_fps_t0 = 0;
         s_fps_sub0 = __atomic_load_n(&esplus_stats.submitted, __ATOMIC_RELAXED);
@@ -490,6 +502,28 @@ static void nudge_update(int32_t lead, uint64_t now_ms)
     if (correction_us > 1000000) correction_us = 1000000;
     if (correction_us < -1000000) correction_us = -1000000;
     __atomic_store_n(&s_corr_us, correction_us, __ATOMIC_RELAXED);
+}
+
+uint64_t esplus_mono_ms(void);
+
+int esplus_catchup_completed(void)
+{
+    return __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_COMPLETED;
+}
+
+int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out)
+{
+    if (!out) return -1;
+    if (!s_nudge_obs_transport_initialized ||
+        !nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
+        memset(out, 0, sizeof(*out));
+        out->diagnostic.state = NUDGE_DIAG_UNAVAILABLE;
+        out->diagnostic.severity = NUDGE_SEVERITY_NONE;
+        out->candidate = NUDGE_DIAG_UNAVAILABLE;
+        return 0;
+    }
+    nudge_obs_transport_consume(&s_nudge_obs_transport, esplus_mono_ms(), out);
+    return 0;
 }
 
 uint32_t esplus_sample_seq(void) { return s_tick_seq; }
@@ -1181,6 +1215,10 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
 void esplus_sample_tick(uint64_t now_ms)
 {
     uint64_t play = 0;
+    NudgeObsRecord obs_record;
+    uint32_t obs_epoch = 0;
+    int publish_obs = 0;
+    memset(&obs_record, 0, sizeof(obs_record));
     uint64_t catchup_pts_ms = 0;
     uint64_t catchup_seq = 0;
     int request_idr = 0;
@@ -1356,8 +1394,40 @@ void esplus_sample_tick(uint64_t now_ms)
             request_idr = 1;
         }
     }
+    if (nudge_obs_transport_is_enabled(&s_nudge_obs_transport)) {
+        uint64_t age_ms = s_last_video_t && now_ms >= s_last_video_t
+            ? now_ms - s_last_video_t : UINT64_MAX;
+        int fresh = age_ms <= NUDGE_FRESH_MS;
+        int64_t lead = (int64_t)esplus_stats.depth_ms +
+            (fresh ? (int64_t)age_ms : 0);
+        int64_t correction_us = __atomic_load_n(&s_corr_us, __ATOMIC_RELAXED);
+        int64_t cap_us = ((int64_t)s_lead0 - esplus_cfg.target_depth_ms) * 1000;
+        obs_record.t_mono_ms = now_ms;
+        obs_record.lead_ms = lead > INT32_MAX ? INT32_MAX :
+            lead < INT32_MIN ? INT32_MIN : (int32_t)lead;
+        obs_record.target_ms = esplus_cfg.target_depth_ms;
+        obs_record.correction_us = correction_us;
+        obs_record.player_gen = s_player_generation;
+        if (play > 0 && fresh)
+            obs_record.flags |= NUDGE_OBS_F_VALID;
+        if (__atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
+            esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE)
+            obs_record.flags |= NUDGE_OBS_F_NUDGE_ACTIVE;
+        if (s_base_n >= NUDGE_BASE_TICKS)
+            obs_record.flags |= NUDGE_OBS_F_BASELINE_READY;
+        if (__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE))
+            obs_record.flags |= NUDGE_OBS_F_SEEK_IN_FLIGHT;
+        if (play > 0 && fresh && cap_us > 0 && correction_us >= cap_us)
+            obs_record.flags |= NUDGE_OBS_F_SATURATED;
+        obs_epoch = nudge_obs_transport_epoch(&s_nudge_obs_transport);
+        publish_obs = obs_epoch != 0;
+    }
     ++s_tick_seq;
     pthread_mutex_unlock(&s_lock);
+
+    if (publish_obs)
+        (void)nudge_obs_transport_publish(&s_nudge_obs_transport,
+                                          &obs_record, obs_epoch);
 
     esplus_startup_sync_tick(now_ms);
     /* Drive startup synchronization from the sampler even if the host only

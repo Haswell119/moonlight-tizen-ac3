@@ -91,9 +91,9 @@ function startESPlusPlayerSession(args, sessionId) {
     videoCodec: args[25],
     hdr: args[26],
     fullRange: args[27],
-    // Reuse Moonlight's persisted Game Mode preference for the native ESPlus path.
-    // ESPlus uses the approved SET mask; disabling Game Mode always sends zero.
-    lowLatencyMode: (args[28] === true || args[28] === 1 || args[28] === 'true') ? 0x310 : 0,
+    // Send the persisted preference as a boolean. The native host owns the
+    // conversion to ESPlus's SET mask and logs the preference at its boundary.
+    gameMode: args[28] === true || args[28] === 1 || args[28] === 'true',
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
     hardwareMetricsUrl: hardwareMetricsSupported

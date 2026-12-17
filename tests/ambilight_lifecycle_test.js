@@ -55,8 +55,9 @@ assert(projectSource.includes('TizenTpkFiles Include="res/libtzcapturec.so"') &&
   packageSource.includes('VideoPlaneHdr.cs') &&
   packageSource.includes('VideoPlaneHdrSelfTest.cs') &&
   packageSource.includes('base64 --decode ambilight-service/res/libtzcapturec.so.b64') &&
-  packageSource.includes('sha256sum -c -'),
-  'the hybrid packager must stage every new capture source and the stub payload');
+  packageSource.includes('sha256sum -c -') &&
+  packageSource.includes('Verified upstream libtzcapturec.so in Ambilight TPK'),
+  'the hybrid packager must stage every new capture source and verify the stub in the TPK');
 assert(hdrSource.includes('PqDecodeLinear') &&
   hdrSource.includes('LinearHdrDecode') &&
   hdrSelfTestSource.includes('Q60T red saturation regression') &&

@@ -137,6 +137,9 @@ assert.ok(framePacingWait.includes('!esplus_frame_pacing_ready()') &&
   esplusPlayer.includes('int esplus_frame_pacing_ready(void)') &&
   esplusPlayer.includes('state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED'),
   'normal-mode frame pacing must wait until startup sync is SYNCED or DEGRADED, while DisablePreroll bypasses that gate');
+const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
+const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
+const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);
 const pauseBranchStart = transportConsumer.indexOf('if (s_video_transport_paused ||');
 const pauseBranchEnd = transportConsumer.indexOf('if (s_video_transport_transitioning || !video_transport_peek', pauseBranchStart);
 const pauseBranch = transportConsumer.slice(pauseBranchStart, pauseBranchEnd);
@@ -217,9 +220,6 @@ assert.ok(esplusPlayer.includes('!__atomic_load_n(&s_video_ready, __ATOMIC_ACQUI
   esplusPlayer.includes('__atomic_load_n(&s_started, __ATOMIC_ACQUIRE))'),
   'DisablePreroll video must wait for successful prepare and audio must additionally wait for actual player start');
 
-const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
-const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
-const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);
 const transportAbortHelperStart = videoEsplus.indexOf('static int video_transport_should_abort_submit(');
 const transportAbortHelperEnd = videoEsplus.indexOf('\n}', transportAbortHelperStart);
 const transportAbortHelper = videoEsplus.slice(transportAbortHelperStart, transportAbortHelperEnd);

@@ -102,7 +102,7 @@ struct PerformanceStatsSnapshot {
 };
 
 enum class LoadResult {
-  Success, CertErr, PrivateKeyErr
+  Success, CertErr, PrivateKeyErr, OutOfMemory
 };
 
 // Audio backend used to render the decoded Opus stream

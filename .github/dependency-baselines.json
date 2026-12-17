@@ -39,9 +39,9 @@
       "repo": "moonlight-embedded",
       "branch": "master",
       "path": "libgamestream",
-      "baseline_sha": "33142e58ebd576085a076f4ce24881d20b3c4ef5",
-      "baseline_label": "Reviewed upstream through 33142e5 (2026-11-23; vendored Tizen subset)",
-      "note": "MEDIUM RISK: the vendored subset has local Tizen-specific changes, including IPv6/HTTP handling, and this SHA is an approximate monitoring reference—not an exact snapshot pin. Inspect relevant changes within libgamestream, compare affected files, and port selectively while preserving local behavior; never overwrite the directory wholesale."
+      "baseline_sha": "82f8071bbb0ec0e0f6fe05274e08d273516d6959",
+      "baseline_label": "Integrated upstream commit 82f8071 (2026-12-15); libgamestream replaced with the unmodified upstream directory",
+      "note": "The libgamestream directory is kept byte-for-byte aligned with this upstream snapshot. Tizen-specific compatibility code lives outside libgamestream. Review subsequent upstream commits selectively and preserve the external compatibility layers; do not overwrite or bulk-replace unrelated application code."
     },
     {
       "id": "tizen-ambilight",

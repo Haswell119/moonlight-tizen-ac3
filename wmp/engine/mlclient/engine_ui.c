@@ -12,11 +12,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #include "Limelight.h"
 #include "errors.h"
 #include "http.h"
-#include "mkcert.h"
+#include "http/http_compat.h"
 #include "mlengine.h"
 #include "mldiag.h"
 #include "mltrace.h"
@@ -26,78 +27,154 @@ extern X509 *g_Cert;          /* client_credentials.c */
 extern EVP_PKEY *g_PrivateKey;
 extern char *g_UniqueId;
 extern char *g_CertHex;
-extern void http_cancel_request(void);  /* libgamestream http.c */
+extern void ml_http_cancel_request(void);  /* libgamestream http.c */
 
 static char *bio_to_str(BIO *b) {
-  BUF_MEM *m = NULL; BIO_get_mem_ptr(b, &m);
-  return m ? strndup(m->data, m->length) : NULL;
+  BUF_MEM *m = NULL;
+  if (b == NULL || BIO_get_mem_ptr(b, &m) <= 0 || m == NULL || m->data == NULL ||
+      m->length == SIZE_MAX)
+    return NULL;
+  return strndup(m->data, m->length);
 }
 
 int ml_engine_make_cert(char **cert_pem, char **key_pem) {
   MLT("ml_engine_make_cert");
   if (!cert_pem || !key_pem) return GS_INVALID;
   *cert_pem = *key_pem = NULL;
-  CERT_KEY_PAIR ck = mkcert_generate();
-  BIO *bc = BIO_new(BIO_s_mem()), *bk = BIO_new(BIO_s_mem());
-  if (bc && bk && PEM_write_bio_X509(bc, ck.x509) &&
-      PEM_write_bio_PrivateKey(bk, ck.pkey, NULL, NULL, 0, NULL, NULL)) {
-    *cert_pem = bio_to_str(bc); *key_pem = bio_to_str(bk);
+
+  const CLIENT_KEYPAIR_CONFIG config = {
+    "RSA", "2048", "NVIDIA GameStream Client", 3650
+  };
+  PCLIENT_KEYPAIR key_pair = LiGenerateClientKeyPair(&config);
+  if (!key_pair || !key_pair->clientCertPem || !key_pair->clientKeyPem) {
+    LiFreeClientKeyPair(key_pair);
+    MLT("ml_engine_make_cert -> %d (Common C credential generation failed)", GS_FAILED);
+    return GS_FAILED;
   }
-  BIO_free(bc); BIO_free(bk);
-  mkcert_free(ck);
-  int rc = (*cert_pem && *key_pem) ? 0 : GS_FAILED;
-  if (rc) { free(*cert_pem); free(*key_pem); *cert_pem = *key_pem = NULL; }
-  MLT("ml_engine_make_cert -> %d", rc);
-  return rc;
+
+  *cert_pem = strdup(key_pair->clientCertPem);
+  *key_pem = strdup(key_pair->clientKeyPem);
+  LiFreeClientKeyPair(key_pair);
+
+  if (!*cert_pem || !*key_pem) {
+    free(*cert_pem);
+    if (*key_pem) {
+      volatile unsigned char *p = (volatile unsigned char *)*key_pem;
+      size_t length = strlen(*key_pem);
+      while (length-- > 0) *p++ = 0;
+      free(*key_pem);
+    }
+    *cert_pem = *key_pem = NULL;
+    MLT("ml_engine_make_cert -> %d (PEM copy failed)", GS_FAILED);
+    return GS_FAILED;
+  }
+
+  MLT("ml_engine_make_cert -> 0");
+  return 0;
 }
 
 int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *unique_id) {
   static int curl_ready;
+  BIO *bio = NULL;
+  X509 *cert = NULL;
+  EVP_PKEY *key = NULL;
+  char *hex = NULL;
+  char *new_unique_id = NULL;
+
   MLT("ml_engine_http_init cert=%s key=%s id=%s", cert_pem ? "(set)" : "(null)",
       key_pem ? "(set)" : "(null)", unique_id ? "(set)" : "(null)");
-  if (!cert_pem || !key_pem || !unique_id) return GS_INVALID;
-  BIO *bio = BIO_new_mem_buf((void *)cert_pem, -1);
-  X509 *cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
-  BIO_free_all(bio);
-  if (!cert) { MLT("ml_engine_http_init -> 1 (cert)"); return 1; }
+  if (!cert_pem || !key_pem || !unique_id || !cert_pem[0] ||
+      !key_pem[0] || !unique_id[0])
+    return GS_INVALID;
+
+  bio = BIO_new_mem_buf((void *)cert_pem, -1);
+  if (!bio) return GS_OUT_OF_MEMORY;
+  cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+  BIO_free(bio);
+  bio = NULL;
+  if (!cert) return 1;
+
   bio = BIO_new_mem_buf((void *)key_pem, -1);
-  EVP_PKEY *key = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
-  BIO_free_all(bio);
-  if (!key) { X509_free(cert); MLT("ml_engine_http_init -> 2 (key)"); return 2; }
-  if (X509_check_private_key(cert, key) != 1) {
+  if (!bio) {
+    X509_free(cert);
+    return GS_OUT_OF_MEMORY;
+  }
+  key = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
+  BIO_free(bio);
+  bio = NULL;
+  if (!key) {
+    X509_free(cert);
+    return 2;
+  }
+  if (EVP_PKEY_base_id(key) != EVP_PKEY_RSA || EVP_PKEY_bits(key) != 2048 ||
+      X509_check_private_key(cert, key) != 1) {
     X509_free(cert);
     EVP_PKEY_free(key);
-    MLT("ml_engine_http_init -> 3 (certificate/private key mismatch)");
+    MLT("ml_engine_http_init -> 3 (invalid RSA-2048 certificate/private key pair)");
     return 3;
   }
 
   size_t clen = strlen(cert_pem);
-  char *hex = malloc(clen * 2 + 1);
-  if (!hex) { X509_free(cert); EVP_PKEY_free(key); return GS_OUT_OF_MEMORY; }
-  for (size_t i = 0; i < clen; i++) sprintf(&hex[i * 2], "%02x", (unsigned char)cert_pem[i]);
+  if (clen > (SIZE_MAX - 1) / 2) {
+    X509_free(cert);
+    EVP_PKEY_free(key);
+    return GS_OUT_OF_MEMORY;
+  }
+  hex = malloc(clen * 2 + 1);
+  new_unique_id = strdup(unique_id);
+  if (!hex || !new_unique_id) {
+    X509_free(cert);
+    EVP_PKEY_free(key);
+    free(hex);
+    free(new_unique_id);
+    return GS_OUT_OF_MEMORY;
+  }
+  static const char digits[] = "0123456789abcdef";
+  for (size_t i = 0; i < clen; i++) {
+    unsigned char value = (unsigned char)cert_pem[i];
+    hex[i * 2] = digits[value >> 4];
+    hex[i * 2 + 1] = digits[value & 0x0f];
+  }
+  hex[clen * 2] = '\0';
 
-  if (g_Cert) X509_free(g_Cert);
-  if (g_PrivateKey) EVP_PKEY_free(g_PrivateKey);
-  free(g_CertHex); free(g_UniqueId);
-  g_Cert = cert; g_PrivateKey = key; g_CertHex = hex; g_UniqueId = strdup(unique_id);
+  if (!curl_ready) {
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+      X509_free(cert);
+      EVP_PKEY_free(key);
+      free(hex);
+      free(new_unique_id);
+      return GS_FAILED;
+    }
+    curl_ready = 1;
+  }
 
-  if (!curl_ready) { curl_global_init(CURL_GLOBAL_DEFAULT); curl_ready = 1; }
+  /* Keep the previous credentials intact until the complete replacement exists. */
+  X509 *old_cert = g_Cert;
+  EVP_PKEY *old_key = g_PrivateKey;
+  char *old_hex = g_CertHex;
+  char *old_unique_id = g_UniqueId;
+  g_Cert = cert;
+  g_PrivateKey = key;
+  g_CertHex = hex;
+  g_UniqueId = new_unique_id;
+
+  X509_free(old_cert);
+  EVP_PKEY_free(old_key);
+  free(old_hex);
+  free(old_unique_id);
   MLT("ml_engine_http_init -> 0");
   return 0;
 }
 
-int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len) {
-  { /* the trace stops before rikey= (session key) */
-    const char *u0 = url ? url : "(null)", *rk = strstr(u0, "rikey=");
-    MLT("ml_engine_open_url url=%.*s%s ppk=%s", rk ? (int)(rk - u0) : (int)strlen(u0), u0, rk ? "rikey=(hidden)" : "",
-        ppk && *ppk ? "(set)" : "(none)");
-    (void)rk;   /* MLT is empty in release */
-  }
+static int ml_engine_open_url_internal(const char *url, const char *ppk,
+                                       HTTP_REQUEST_CONTEXT *context, int timeout_ms,
+                                       unsigned char **out, int *out_len) {
   if (!url || !out || !out_len) return GS_INVALID;
   *out = NULL; *out_len = 0;
   char *full = NULL;
   const char *u = url;
   if (strstr(url, "/launch?") || strstr(url, "/resume?")) {
+    if (context != NULL) return GS_INVALID;
     mldiag_note_launch(url);
     const char *q = LiGetLaunchUrlQueryParameters();
     size_t n = strlen(url) + strlen(q) + 1;
@@ -108,7 +185,9 @@ int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, in
   }
   PHTTP_DATA data = http_create_data();
   if (!data) { free(full); return GS_OUT_OF_MEMORY; }
-  int rc = http_request(u, ppk && *ppk ? ppk : NULL, data);
+  int rc = context != NULL
+    ? ml_http_request_with_context(u, ppk && *ppk ? ppk : NULL, data, context, timeout_ms)
+    : ml_http_request(u, ppk && *ppk ? ppk : NULL, data);
   if (rc == 0) {
     *out = malloc(data->size + 1);
     if (!*out) rc = GS_OUT_OF_MEMORY;
@@ -120,22 +199,71 @@ int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, in
   }
   http_free_data(data);
   free(full);
-  MLT("ml_engine_open_url -> %d len=%d", rc, *out_len);
   return rc;
 }
 
-int ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
-                   char **server_cert_pem) {
-  MLT("ml_engine_pair major=%d addr=%s port=%d pin=%s", server_major, address ? address : "(null)",
-      http_port, pin ? "(set)" : "(null)");
-  if (!address || !pin || !server_cert_pem) return GS_INVALID;
+int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len) {
+  { /* the trace stops before rikey= (session key) */
+    const char *u0 = url ? url : "(null)", *rk = strstr(u0, "rikey=");
+    MLT("ml_engine_open_url url=%.*s%s ppk=%s", rk ? (int)(rk - u0) : (int)strlen(u0), u0, rk ? "rikey=(hidden)" : "",
+        ppk && *ppk ? "(set)" : "(none)");
+    (void)rk;
+  }
+  int rc = ml_engine_open_url_internal(url, ppk, NULL, 0, out, out_len);
+  MLT("ml_engine_open_url -> %d len=%d", rc, out_len ? *out_len : 0);
+  return rc;
+}
+
+void* ml_engine_http_request_context_create(void) {
+  return ml_http_request_context_create();
+}
+
+void ml_engine_http_request_context_cancel(void *context) {
+  ml_http_request_context_cancel((HTTP_REQUEST_CONTEXT*)context);
+}
+
+void ml_engine_http_request_context_reset(void *context) {
+  ml_http_request_context_reset((HTTP_REQUEST_CONTEXT*)context);
+}
+
+void ml_engine_http_request_context_free(void *context) {
+  ml_http_request_context_free((HTTP_REQUEST_CONTEXT*)context);
+}
+
+int ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
+                                    int timeout_ms, unsigned char **out, int *out_len) {
+  if (context == NULL || timeout_ms <= 0) return GS_INVALID;
+  return ml_engine_open_url_internal(url, ppk, (HTTP_REQUEST_CONTEXT*)context,
+                                     timeout_ms, out, out_len);
+}
+
+int ml_engine_pair(int server_major, const char *app_version, const char *gfe_version,
+                   int server_family, int https_port, const char *address, int http_port,
+                   const char *pin, char **server_cert_pem) {
+  MLT("ml_engine_pair major=%d appVersion=%s family=%d httpsPort=%d addr=%s port=%d pin=%s",
+      server_major, app_version ? app_version : "(null)", server_family, https_port,
+      address ? address : "(null)", http_port, pin ? "(set)" : "(null)");
+  if (server_cert_pem == NULL) return GS_INVALID;
   *server_cert_pem = NULL;
-  int rc = gs_pair(server_major, address, (unsigned short)http_port, pin, server_cert_pem);
+  if (!app_version || !address || !pin ||
+      http_port <= 0 || http_port > 65535 || https_port <= 5 || https_port > 65535)
+    return GS_INVALID;
+  GS_PAIRING_SERVER_INFO server_info;
+  server_info.server_major_version = server_major;
+  server_info.app_version = app_version;
+  server_info.gfe_version = gfe_version;
+  server_info.server_family = server_family;
+  server_info.https_port = (unsigned short)https_port;
+  int rc = gs_pair_ex(&server_info, address, (unsigned short)http_port, pin, server_cert_pem);
   MLT("ml_engine_pair -> %d", rc);
   return rc;
 }
 
-void ml_engine_cancel_request(void) { MLT("ml_engine_cancel_request"); http_cancel_request(); }
+void ml_engine_cancel_request(void) {
+  MLT("ml_engine_cancel_request");
+  gs_pair_cancel();
+  ml_http_cancel_request();
+}
 
 int ml_engine_running(void);
 

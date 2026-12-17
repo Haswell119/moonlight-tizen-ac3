@@ -53,6 +53,7 @@ add_library(moonlight-common-c STATIC
     moonlight-common-c/src/Misc.c
     moonlight-common-c/src/Platform.c
     moonlight-common-c/src/PlatformCrypto.c
+    moonlight-common-c/src/ClientKeypair.c
     moonlight-common-c/src/PlatformSockets.c
     moonlight-common-c/src/RecorderCallbacks.c
     moonlight-common-c/src/RtpAudioQueue.c
@@ -86,12 +87,15 @@ set_target_properties(moonlight-common-c
             "-s USE_CRYPTO=1 -s USE_SSL=1")
 
 add_library(libgamestream STATIC
+    # Upstream HTTP transport. The client/XML layer remains excluded until
+    # the Expat dependency has an acceptable security baseline.
     libgamestream/http.c
-    libgamestream/mkcert.c
-    libgamestream/pairing.c
+    # Project-owned libuuid compatibility, kept outside upstream libgamestream.
+    compat/uuid/uuid.c
 )
 target_include_directories(libgamestream PUBLIC
-    libgamestream)
+    libgamestream
+    compat)
 set_target_properties(libgamestream
     PROPERTIES
         COMPILE_FLAGS
@@ -255,7 +259,7 @@ target_compile_definitions(opus PUBLIC
 
 set(FFMPEG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/install" CACHE PATH "Minimal Emscripten FFmpeg installation")
 
-foreach(component avcodec swresample avutil)
+foreach(component avfilter avcodec swresample avutil)
     if(NOT EXISTS "${FFMPEG_ROOT}/lib/lib${component}.a")
         message(FATAL_ERROR "Missing FFmpeg static library: ${FFMPEG_ROOT}/lib/lib${component}.a")
     endif()
@@ -265,6 +269,8 @@ foreach(component avcodec swresample avutil)
 endforeach()
 
 add_executable(moonlight-wasm
+    compat/http/http_compat.c
+    compat/pairing/pairing.c
     wasm/libchelper.c
     wasm/auddec.cpp
     wasm/dolby_decoder.cpp
@@ -289,6 +295,8 @@ target_include_directories(moonlight-wasm PUBLIC
     moonlight-common-c/nanors/deps
     moonlight-common-c/nanors/deps/obl
     libgamestream
+    compat
+    compat/pairing
     h264bitstream
     opus/include
     opus/src
@@ -331,6 +339,7 @@ target_link_libraries(moonlight-wasm PUBLIC
     libgamestream
     h264bitstream
     opus
+    ffmpeg_avfilter
     ffmpeg_avcodec
     ffmpeg_swresample
     ffmpeg_avutil

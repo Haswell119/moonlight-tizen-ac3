@@ -25,6 +25,7 @@
             appId: actionData.appId,
             appName: actionData.appName || actionData.appTitle || actionData.title || actionData.name || null
           };
+          document.documentElement.classList.add('direct-smart-hub-launch');
           return;
         }
       }
@@ -68,24 +69,17 @@
   <link rel="stylesheet" href="static/css/material.min.css">
   <link rel="stylesheet" href="static/css/style.css">
   <style>
-    /* Used only for direct Smart Hub launches, which intentionally bypass the home UI. */
-    html.app-starting:not(.native-stream-launch),
-    html.app-starting:not(.native-stream-launch) body {
-      background-color: #000 !important;
+    /* The document canvas is always transparent; the normal body owns the theme background. */
+    html {
+      background-color: transparent !important;
+    }
+    /* A cold Smart Hub launch bypasses the home UI and keeps the body transparent throughout. */
+    html.direct-smart-hub-launch body {
+      background: transparent !important;
+      background-color: transparent !important;
     }
     html.app-starting .mdl-layout {
       visibility: hidden !important;
-    }
-    /* Native playback is rendered by Wayland behind the Web application.
-       Keep the direct-launch document and transition surface alpha-transparent. */
-    html.app-starting.native-stream-launch,
-    html.app-starting.native-stream-launch body {
-      background-color: transparent !important;
-    }
-    html.app-starting.native-stream-launch #stream-transition-layer,
-    html.app-starting.native-stream-launch #stream-transition-frame {
-      background: transparent !important;
-      background-color: transparent !important;
     }
   </style>
   <script type="text/javascript" src="platform.js"></script>
@@ -589,6 +583,30 @@
                 </label>
               </div>
             </div>
+            <div class="setting-option">
+              <label data-i18n="Left gamepad stick deadzone">Left gamepad stick deadzone</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Ignores small movements of the gamepad stick within the selected radius.">- Ignores small movements of the gamepad stick within the selected radius.</span>
+              <div id="leftStickDeadzoneMenu">
+                <button type="button" id="selectLeftStickDeadzone" class="mdl-button mdl-js-button mdl-js-ripple-effect">0%</button>
+              </div>
+              <div id="leftStickDeadzonePopup" class="leftStickDeadzoneMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectLeftStickDeadzone">
+                <span id="leftStickDeadzoneLowestValue">0</span>
+                <input type="range" id="leftStickDeadzoneSlider" class="mdl-slider mdl-js-slider" min="0" max="50" step="1" value="0">
+                <span id="leftStickDeadzoneHighestValue">50</span>
+              </div>
+            </div>
+            <div class="setting-option">
+              <label data-i18n="Right gamepad stick deadzone">Right gamepad stick deadzone</label>
+              <span class="mdl-list__item-text-body" data-i18n="- Ignores small movements of the gamepad stick within the selected radius.">- Ignores small movements of the gamepad stick within the selected radius.</span>
+              <div id="rightStickDeadzoneMenu">
+                <button type="button" id="selectRightStickDeadzone" class="mdl-button mdl-js-button mdl-js-ripple-effect">0%</button>
+              </div>
+              <div id="rightStickDeadzonePopup" class="rightStickDeadzoneMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectRightStickDeadzone">
+                <span id="rightStickDeadzoneLowestValue">0</span>
+                <input type="range" id="rightStickDeadzoneSlider" class="mdl-slider mdl-js-slider" min="0" max="50" step="1" value="0">
+                <span id="rightStickDeadzoneHighestValue">50</span>
+              </div>
+            </div>
           </div>
           <div id="audioSettings" class="settings-options">
             <div class="setting-option">
@@ -607,17 +625,17 @@
                 <li class="mdl-menu__item" data-value="EMSS_DOLBY_HARDWARE" data-i18n="Direct mode">Direct mode</li>
                 <li class="mdl-menu__item" data-value="EMSS_DOLBY_HARDWARE_FALLBACK" data-i18n="Compatibility mode">Compatibility mode</li>
                 <li class="mdl-menu__item" data-value="EMSS_DOLBY_TV" data-i18n="Process on the TV">Process on the TV</li>
-                <li class="mdl-menu__item" data-value="EMSS_DOLBY_SOFTWARE" data-i18n="Process in Moonlight">Process in Moonlight</li>
                 <li class="mdl-menu__item" data-value="WEBAUDIO" data-i18n="Play using WebAudio">Play using WebAudio</li>
                 <li class="mdl-menu__item" data-value="WMP_DIRECT" data-i18n="Direct mode">Direct mode</li>
                 <li class="mdl-menu__item" data-value="WMP_MOONLIGHT_PCM" data-i18n="Process in Moonlight">Process in Moonlight</li>
+                <li class="mdl-menu__item" data-value="WMP_PULSEAUDIO" data-i18n="Direct TV output mode">Direct TV output mode</li>
                 <li class="mdl-menu__item" data-value="DISABLED" data-i18n="Disabled">Disabled</li>
               </ul>
             </div>
             <div id="ac3AudioModeOption" class="setting-option">
               <label id="dolbyAudioHeading" data-i18n="Dolby audio output">Dolby audio output</label>
-              <span class="mdl-list__item-text-body" data-i18n="Enable this to negotiate Dolby Digital (DD) or Dolby Digital Plus (DD+) audio with the host instead of the default format. This feature allows you to send surround sound (5.1) through the TV's optical output, although it may also work over HDMI or other connections if your equipment is compatible. Dolby Digital audio uses less bandwidth than Opus, which GameStream-compatible hosts traditionally send by default. If the host does not provide the format, Moonlight will always fall back to Opus.">
-                Enable this to negotiate Dolby Digital (DD) or Dolby Digital Plus (DD+) audio with the host instead of the default format. This feature allows you to send surround sound (5.1) through the TV's optical output, although it may also work over HDMI or other connections if your equipment is compatible. Dolby Digital audio uses less bandwidth than Opus, which GameStream-compatible hosts traditionally send by default. If the host does not provide the format, Moonlight will always fall back to Opus.
+              <span class="mdl-list__item-text-body" data-i18n="When enabled, audio will be played using Dolby Digital format.">
+                When enabled, audio will be played using Dolby Digital format.
               </span>
               <div id="ac3AudioModeMenu">
                 <label id="ac3AudioModeBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="ac3AudioModeSwitch">
@@ -627,38 +645,38 @@
                   </span>
                 </label>
               </div>
-              <div class="setting-sub-options">
-                <div id="dolbyChannelLayoutOption" class="setting-option">
-                  <label><span data-i18n="Dolby Digital speaker layout">Dolby Digital speaker layout</span>
-                    <span class="badge badge-experimental" data-i18n="Experimental">Experimental</span>
-                  </label>
-                  <span class="mdl-list__item-text-body" data-i18n="Select how the speakers are arranged in your setup. If you use &quot;Rear speakers&quot; (the most common setup), the speakers will be assumed to be positioned behind the listener.">
-                    Select how the speakers are arranged in your setup. If you use "Rear speakers" (the most common setup), the speakers will be assumed to be positioned behind the listener.
-                  </span>
-                  <div id="dolbyChannelLayoutMenu">
-                    <button type="button" id="selectDolbyChannelLayout" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="Back" data-i18n="Rear speakers">Rear speakers</button>
-                  </div>
-                  <ul class="dolbyChannelLayoutMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectDolbyChannelLayout">
-                    <li class="mdl-menu__item" data-value="Normal" data-i18n="Side speakers">Side speakers</li>
-                    <li class="mdl-menu__item" data-value="Back" data-i18n="Rear speakers">Rear speakers</li>
-                  </ul>
-                </div>
-                
+            </div>
+            <div id="dolbyChannelLayoutOption" class="setting-option">
+              <label data-i18n="Speaker layout">Speaker layout</label>
+              <span class="mdl-list__item-text-body" data-i18n="Select the speaker layout that matches the equipment used for playback. If you use an external decoder, Discrete channels is recommended.">
+                Select the speaker layout that matches the equipment used for playback. If you use an external decoder, Discrete channels is recommended.
+              </span>
+              <div id="dolbyChannelLayoutMenu">
+                <button type="button" id="selectDolbyChannelLayout" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="Discrete" data-i18n="Discrete channels">Discrete channels</button>
               </div>
+              <ul class="dolbyChannelLayoutMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectDolbyChannelLayout">
+                <li class="mdl-menu__item" data-value="Stereo" data-i18n="Speaker layout Stereo">Stereo</li>
+                <li class="mdl-menu__item" data-value="Surround" data-i18n="Virtual Surround">Virtual Surround</li>
+                <li class="mdl-menu__item" data-value="3_1" data-i18n="Stereo 3.1">Stereo 3.1</li>
+                <li class="mdl-menu__item" data-value="Normal" data-i18n="5.1">5.1</li>
+                <li class="mdl-menu__item" data-value="Back" data-i18n="5.1 (back)">5.1 (back)</li>
+                <li class="mdl-menu__item" data-value="7_1" data-i18n="7.1">7.1</li>
+                <li class="mdl-menu__item" data-value="Discrete" data-i18n="Discrete channels">Discrete channels</li>
+              </ul>
             </div>
             <div id="audioConfigOption" class="setting-option">
-              <label><span data-i18n="Speakers setup">Speakers setup</span>
+              <label><span data-i18n="Requested audio channels">Requested audio channels</span>
               </label>
-              <span class="mdl-list__item-text-body" data-i18n="- Choose 5.1 or 7.1 surround sound for home-theater systems or use Stereo for general audio compatibility.">
-                - Choose 5.1 or 7.1 surround sound for home-theater systems or use Stereo for general audio compatibility.
+              <span class="mdl-list__item-text-body" data-i18n="Select the number of audio channels to request from the GameStream host. This does not determine the speaker layout or the number of channels ultimately played by your TV.">
+                Select the number of audio channels to request from the GameStream host. This does not determine the speaker layout or the number of channels ultimately played by your TV.
               </span>
               <div id="audioConfigMenu">
-                <button type="button" id="selectAudio" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="Stereo" data-i18n="Stereo">Stereo</button>
+                <button type="button" id="selectAudio" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="Stereo" data-i18n="Request 2 channels">Stereo</button>
               </div>
               <ul class="audioConfigMenu mdl-menu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectAudio">
-                <li class="mdl-menu__item" data-value="Stereo" data-i18n="Stereo">Stereo</li>
-                <li class="mdl-menu__item" data-value="51Surround" data-i18n="5.1 Surround Sound">5.1 Surround Sound</li>
-                <li class="mdl-menu__item" data-value="71Surround" data-optical-incompatible="true" data-i18n="7.1 Surround Sound">7.1 Surround Sound</li>
+                <li class="mdl-menu__item" data-value="Stereo" data-i18n="Request 2 channels">Request 2 channels</li>
+                <li class="mdl-menu__item" data-value="51Surround" data-i18n="Request 6 channels">Request 6 channels</li>
+                <li class="mdl-menu__item" data-value="71Surround" data-optical-incompatible="true" data-i18n="Request 8 channels">Request 8 channels</li>
               </ul>
             </div>
             <div id="audioSyncOption" class="setting-option">
@@ -717,7 +735,7 @@
                 <li id="av1" class="mdl-menu__item" data-value="AV1" data-i18n="AV1">AV1</li>
               </ul>
             </div>
-            <div id="videoFramePacingOption" class="setting-option">
+            <div id="videoFramePacingOption" class="setting-option" style="display: none;">
               <label data-i18n="Video frame pacing">Video frame pacing</label>
               <span class="mdl-list__item-text-body" data-i18n="Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.">
                 Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.
@@ -873,6 +891,16 @@
                     <span id="performanceStatsOpacityLowestValue">0</span>
                     <input type="range" id="performanceStatsOpacitySlider" class="mdl-slider mdl-js-slider" min="0" max="100" step="5" value="70">
                     <span id="performanceStatsOpacityHighestValue">100</span>
+                  </div>
+                </div>
+                <div id="hostUsageStatsSetting" class="setting-option">
+                  <label data-i18n="Host usage statistics">Host usage statistics</label>
+                  <span class="mdl-list__item-text-body" data-i18n="When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.">When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.</span>
+                  <div id="hostUsageStatsMenu">
+                    <label id="hostUsageStatsBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="hostUsageStatsSwitch">
+                      <input type="checkbox" id="hostUsageStatsSwitch" class="mdl-switch__input">
+                      <span class="mdl-switch__label" data-i18n="Display host usage stats">Display host usage stats</span>
+                    </label>
                   </div>
                 </div>
               </div>

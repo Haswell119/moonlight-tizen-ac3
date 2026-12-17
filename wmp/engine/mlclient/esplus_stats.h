@@ -15,11 +15,11 @@ typedef struct {
   volatile uint32_t transport_queue_depth, transport_queue_max;
   volatile uint32_t transport_buffers_inflight, transport_backpressure_count;
   volatile uint32_t transport_pool_wait_count, transport_errors;
-  volatile uint32_t dropped_late;   /* retained legacy counter; Stage 1 does not shed frames */
-  volatile uint32_t dropped_full;   /* retained legacy counter; Stage 1 does not drop on queue pressure */
+  volatile uint32_t dropped_late;   /* retained compatibility counter */
+  volatile uint32_t dropped_full;   /* retained compatibility counter */
   volatile uint32_t underruns, overruns; /* video queue-empty/full notifications, not dropped frames */
   volatile uint32_t errors, last_error;
-  volatile uint32_t recoveries;     /* retained for the frozen ml_engine_stats ABI; catch-up seeks are not counted */
+  volatile uint32_t recoveries;     /* retained for the frozen ml_engine_stats ABI */
   volatile int      recovery_state; /* retained ABI field; 2 records native resource conflict */
   volatile int32_t  depth_ms;       /* video: last pts - playing_time; INT32_MIN when unavailable */
   volatile int32_t  audio_depth_ms;  /* raw audio PTS - playback clock */
@@ -39,7 +39,7 @@ typedef struct {
   volatile uint32_t host_latency_count, host_latency_min, host_latency_max;
   /* Per-poll host-latency window, atomically exchanged by engine_api.c. */
   volatile uint64_t host_latency_window_total;
-  /* Packed per-snapshot libopus decode window: sum_us in high 32 bits, packet count in low 32. */
+  /* Packed per-snapshot software OPUS fallback decode window: sum_us in high 32 bits, packet count in low 32. */
   volatile uint64_t opus_decode_window;
   volatile uint32_t host_latency_window_count, host_latency_window_min, host_latency_window_max;
   /* Host-to-client arrival latency, measured at VidDecSubmit() entry. */
@@ -52,8 +52,13 @@ typedef struct {
 } esplus_stats_t;
 
 enum { ESPLUS_LAT_OFF, ESPLUS_LAT_NUDGE, ESPLUS_LAT_ARRIVAL };
-typedef struct { int latency_mode, target_depth_ms, nudge_max_ms_per_s, drop_after_ms,
-                 depth_poll_ms, catchup_ms; } esplus_cfg_t;
+typedef struct {
+  int latency_mode;
+  int target_depth_ms;
+  int nudge_max_ms_per_s;
+  int depth_poll_ms;
+  int catchup_ms;
+} esplus_cfg_t;
 
 extern esplus_stats_t esplus_stats;   /* counters: update with __atomic_fetch_add(..., __ATOMIC_RELAXED) */
 extern volatile int esplus_performance_stats_enabled;
@@ -64,13 +69,8 @@ extern esplus_cfg_t esplus_cfg;       /* read once per session in esplus_create_
  * depth_poll_ms; the host test calls it with a fake clock. */
 void esplus_sample_tick(uint64_t now_ms);
 
-/* Effective latency mode: explicit setting, or automatic 60 fps default. */
-int esplus_lat_mode(void);
-/* Latency nudge (mode nudge): ms the video sink subtracts from each PTS. Lock-free. */
-int32_t esplus_correction_ms(void);
-/* Sampler sequence retained for legacy diagnostics; Stage 1 does not shed late frames. */
+/* Sampler sequence for diagnostics. */
 uint32_t esplus_sample_seq(void);
-/* Persistent catch-up seek IDR gate accessors are defined by esplus_idr_gate.h. */
 /* CLOCK_MONOTONIC in ms (sampler, arrival-mode PTS). */
 uint64_t esplus_mono_ms(void);
 

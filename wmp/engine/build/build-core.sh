@@ -20,7 +20,7 @@ SHIM=$OUT/shim
 mkdir -p "$OUT" "$SHIM"
 
 # Two vestigial Emscripten references in the fork's Platform.h. The real native
-# port removes them (route Limelog to ListenerCallbacks.logMessage); this shim
+# port routes Limelog through LiSetLoggingCallback; this shim
 # only lets the feasibility build proceed. No core .c file calls any emscripten API.
 cat > "$SHIM/emscripten.h" <<'EOF'
 #include <stdio.h>

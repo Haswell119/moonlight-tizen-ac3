@@ -37,48 +37,11 @@ static volatile int s_video_player_rebuilding;
 static uint32_t s_last_frame_number;
 static int s_have_frame_number;
 
-/* Session-scoped frame-pacing telemetry. Counts are updated by the sole
- * transport consumer and emitted after it has joined. */
-typedef struct {
-    volatile uint64_t disabled_frames;
-    volatile uint64_t not_ready_frames;
-    volatile uint64_t eligible_frames;
-    volatile uint64_t calls;
-    volatile uint64_t completed;
-    volatile uint64_t cancelled;
-    volatile uint64_t errors;
-    volatile uint64_t effective_waits;
-    volatile uint64_t total_wait_ns;
-    volatile uint64_t max_wait_ns;
-} video_pacing_stats_t;
-
-static video_pacing_stats_t s_video_pacing_stats;
-
-static uint64_t video_pacing_now_ns(void)
+static uint64_t video_monotonic_ns(void)
 {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
-}
-
-static void video_pacing_stats_reset(void)
-{
-    memset(&s_video_pacing_stats, 0, sizeof(s_video_pacing_stats));
-}
-
-static void video_pacing_stats_log(void)
-{
-    MLT("frame_pacing_summary disabled_frames=%llu not_ready_frames=%llu eligible_frames=%llu calls=%llu completed=%llu cancelled=%llu errors=%llu effective_waits=%llu total_wait_ms=%llu max_wait_ms=%llu",
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.disabled_frames, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.not_ready_frames, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.eligible_frames, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.calls, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.completed, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.cancelled, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.errors, __ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&s_video_pacing_stats.effective_waits, __ATOMIC_RELAXED),
-        (unsigned long long)(__atomic_load_n(&s_video_pacing_stats.total_wait_ns, __ATOMIC_RELAXED) / 1000000ull),
-        (unsigned long long)(__atomic_load_n(&s_video_pacing_stats.max_wait_ns, __ATOMIC_RELAXED) / 1000000ull));
 }
 
 static int s_hevc_mdcv_available;
@@ -148,6 +111,7 @@ typedef enum {
     VIDEO_PREROLL_CANCELLED
 } video_preroll_state_e;
 static video_preroll_state_e s_video_preroll_state = VIDEO_PREROLL_COLLECTING;
+static video_preroll_state_e s_video_seek_previous_preroll_state = VIDEO_PREROLL_COLLECTING;
 #define VIDEO_PREROLL_MIN_ACCESS_UNITS 3u
 static volatile int s_video_transport_fatal;
 
@@ -249,135 +213,13 @@ static int video_transport_should_abort_submit(int *transition_aborted)
     int abort_submit;
     pthread_mutex_lock(&s_video_transport_mutex);
     if (transition_aborted)
-        *transition_aborted = s_video_transport_transitioning;
+        *transition_aborted = s_video_transport_transitioning || s_video_transport_paused;
     abort_submit = s_video_transport_transitioning ||
         s_video_transport_stopping || s_video_transport_paused ||
         __atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE);
     pthread_mutex_unlock(&s_video_transport_mutex);
     return abort_submit;
 }
-
-#define VIDEO_AU_TRACE_CAPACITY 512u
-#define VIDEO_AU_TRACE_POST_START_MS 3000u
-#define VIDEO_AU_TRACE_PRESTART_LIMIT_MS 6000u
-
-typedef struct {
-    uint32_t frame_number;
-    uint64_t generation;
-    uint64_t pts_ns_raw;
-    uint64_t pts_ns_effective;
-    uint64_t enqueue_mono_ms;
-    uint64_t submit_first_mono_ms;
-    uint64_t submit_accepted_mono_ms;
-    uint64_t submit_finished_mono_ms;
-    uint32_t preroll_state;
-    uint32_t attempts;
-    uint32_t backpressure_count;
-    int32_t status;
-    int32_t raw_status;
-    uint32_t outcome; /* 1=accepted, 2=generation-cancelled, 3=failed, 5=not-prepared, 6=transport-aborted */
-} video_au_trace_record_t;
-
-static video_au_trace_record_t s_video_au_trace[VIDEO_AU_TRACE_CAPACITY];
-static uint32_t s_video_au_trace_count;
-static uint32_t s_video_au_trace_dropped;
-static volatile uint64_t s_video_au_trace_first_ms;
-
-static void video_au_trace_begin(uint64_t now_ms)
-{
-    uint64_t expected = 0;
-    (void)__atomic_compare_exchange_n(&s_video_au_trace_first_ms, &expected,
-                                     now_ms, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
-}
-
-static void video_au_trace_append(const video_au_trace_record_t *record)
-{
-    if (!record) return;
-    if (s_video_au_trace_count < VIDEO_AU_TRACE_CAPACITY)
-        s_video_au_trace[s_video_au_trace_count++] = *record;
-    else
-        ++s_video_au_trace_dropped;
-}
-
-static int video_au_trace_window_finished(uint64_t now_ms)
-{
-    uint64_t first_ms = __atomic_load_n(&s_video_au_trace_first_ms, __ATOMIC_ACQUIRE);
-    uint64_t started_ms;
-    if (!first_ms) return 0;
-    started_ms = esplus_video_start_completed_mono_ms();
-    if (started_ms)
-        return now_ms >= started_ms && now_ms - started_ms >= VIDEO_AU_TRACE_POST_START_MS;
-    return now_ms >= first_ms && now_ms - first_ms >= VIDEO_AU_TRACE_PRESTART_LIMIT_MS;
-}
-
-
-static void video_au_trace_record_unsubmitted(
-    const video_transport_entry_t *entry,
-    uint32_t outcome,
-    uint32_t preroll_state)
-{
-    video_au_trace_record_t trace = {0};
-    uint64_t now_ms;
-    if (!entry) return;
-    now_ms = esplus_mono_ms();
-    if (video_au_trace_window_finished(now_ms)) return;
-    trace.frame_number = entry->frame_number;
-    trace.generation = entry->generation;
-    trace.pts_ns_raw = entry->packet.pts_ns;
-    trace.pts_ns_effective = entry->packet.pts_ns;
-    trace.enqueue_mono_ms = entry->enqueue_mono_ns / 1000000ull;
-    trace.submit_finished_mono_ms = now_ms;
-    trace.preroll_state = preroll_state;
-    trace.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
-    trace.raw_status = INT_MIN;
-    trace.outcome = outcome;
-    video_au_trace_append(&trace);
-}
-
-/* Called only by the transport consumer after releasing transport ownership. */
-static void video_au_trace_flush(void)
-{
-    uint32_t i;
-    for (i = 0; i < s_video_au_trace_count; ++i) {
-        const video_au_trace_record_t *r = &s_video_au_trace[i];
-        VIDEO_PTS_ORIGIN_RECORD origin = {0};
-        const int originAvailable = LiTakeVideoPtsOriginRecord(r->frame_number, &origin);
-        /* MLT_DIAG expands to ((void)0) when MLT_TRACE is disabled. */
-        (void)r;
-        (void)originAvailable;
-        MLT_DIAG("startup_au frame=%u generation=%llu pts_raw_ns=%llu pts_effective_ns=%llu enqueue_ms=%llu submit_first_ms=%llu submit_accepted_ms=%llu submit_duration_ms=%llu preroll_state=%u attempts=%u backpressure=%u status=%d raw=%d outcome=%u pts_origin_available=%d rtp_ts=%u presentation_us=%llu presentation_us_final=%llu synthetic_pts=%u receive_us=%llu",
-                 r->frame_number, (unsigned long long)r->generation,
-                 (unsigned long long)r->pts_ns_raw,
-                 (unsigned long long)r->pts_ns_effective,
-                 (unsigned long long)r->enqueue_mono_ms,
-                 (unsigned long long)r->submit_first_mono_ms,
-                 (unsigned long long)r->submit_accepted_mono_ms,
-                 (unsigned long long)(r->submit_finished_mono_ms >= (r->submit_first_mono_ms ? r->submit_first_mono_ms : r->enqueue_mono_ms) ? r->submit_finished_mono_ms - (r->submit_first_mono_ms ? r->submit_first_mono_ms : r->enqueue_mono_ms) : 0),
-                 r->preroll_state, r->attempts, r->backpressure_count, r->status,
-                 r->raw_status, r->outcome, originAvailable,
-                 originAvailable ? origin.rtp_timestamp : 0,
-                 (unsigned long long)(originAvailable ? origin.presentation_us : 0),
-                 (unsigned long long)(originAvailable ? origin.presentation_us_final : 0),
-                 originAvailable ? origin.synthetic_pts : 0,
-                 (unsigned long long)(originAvailable ? origin.receive_us : 0));
-    }
-    if (s_video_au_trace_dropped)
-        MLT_DIAG("startup_au trace buffer full dropped=%u capacity=%u",
-                 s_video_au_trace_dropped, VIDEO_AU_TRACE_CAPACITY);
-    {
-        VIDEO_PTS_ORIGIN_STATS stats;
-        LiGetVideoPtsOriginStats(&stats);
-        MLT_DIAG("video_pts_origin captured=%llu matched=%llu stale=%llu dropped_full=%llu dropped_contention=%llu",
-                 (unsigned long long)stats.captured,
-                 (unsigned long long)stats.matched,
-                 (unsigned long long)stats.stale,
-                 (unsigned long long)stats.dropped_full,
-                 (unsigned long long)stats.dropped_contention);
-    }
-    s_video_au_trace_count = 0;
-    s_video_au_trace_dropped = 0;
-}
-
 
 static void *video_transport_consumer(void *unused)
 {
@@ -400,12 +242,10 @@ static void *video_transport_consumer(void *unused)
         uint64_t backpressure_start_ms = 0;
         int backpressure_timeout = 0;
         int transition_aborted = 0;
-        int transport_aborted = 0;
         int fatal = 0;
-        uint64_t pacing_generation = 0;
-        int pacing_active = 0;
         esplus_video_submit_diagnostic_t submit_diagnostic = {0};
-        video_au_trace_record_t trace = {0};
+        uint64_t effective_pts_ns = 0;
+        uint64_t accepted_submit_mono_ms = 0;
 
         pthread_mutex_lock(&s_video_transport_mutex);
         while (!s_video_transport_stopping &&
@@ -434,13 +274,9 @@ static void *video_transport_consumer(void *unused)
         if (s_video_transport_stopping) {
             while (s_video_transport_producers != 0)
                 pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
-            while (video_transport_pop(&entry)) {
-                video_au_trace_record_unsubmitted(&entry, 6,
-                    (uint32_t)s_video_preroll_state);
+            while (video_transport_pop(&entry))
                 video_transport_return_buffer_locked(entry.buffer_index);
-            }
             pthread_mutex_unlock(&s_video_transport_mutex);
-            video_au_trace_flush();
             return NULL;
         }
 
@@ -448,10 +284,11 @@ static void *video_transport_consumer(void *unused)
             __atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE)) {
             while (s_video_transport_producers != 0 && !s_video_transport_stopping)
                 pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
-            while (video_transport_pop(&entry)) {
-                video_au_trace_record_unsubmitted(&entry, 6,
-                    (uint32_t)s_video_preroll_state);
-                video_transport_return_buffer_locked(entry.buffer_index);
+            /* A pause only cancels the wait; it does not consume queued entries.
+             * Fatal teardown still drains them so the pool can be reclaimed. */
+            if (__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE)) {
+                while (video_transport_pop(&entry))
+                    video_transport_return_buffer_locked(entry.buffer_index);
             }
             s_video_transport_pause_ack = 1;
             pthread_cond_broadcast(&s_video_transport_cond);
@@ -472,11 +309,7 @@ static void *video_transport_consumer(void *unused)
             video_transport_release_slot();
             video_transport_return_buffer_locked(entry.buffer_index);
             pthread_cond_broadcast(&s_video_transport_cond);
-            {
-                uint32_t preroll_state = (uint32_t)s_video_preroll_state;
-                pthread_mutex_unlock(&s_video_transport_mutex);
-                video_au_trace_record_unsubmitted(&entry, 2, preroll_state);
-            }
+            pthread_mutex_unlock(&s_video_transport_mutex);
             continue;
         }
         /*
@@ -486,7 +319,7 @@ static void *video_transport_consumer(void *unused)
          */
         if (entry.collect_stats &&
             __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
-            uint64_t dequeue_ns = video_pacing_now_ns();
+            uint64_t dequeue_ns = video_monotonic_ns();
             if (dequeue_ns >= entry.enqueue_mono_ns && entry.enqueue_mono_ns != 0) {
                 __atomic_fetch_add(&esplus_stats.frame_queue_delay_window_total_us,
                     (dequeue_ns - entry.enqueue_mono_ns) / 1000ull, __ATOMIC_RELAXED);
@@ -494,78 +327,17 @@ static void *video_transport_consumer(void *unused)
                     1u, __ATOMIC_RELAXED);
             }
         }
-        /* Snapshot the pacer cancellation epoch before publishing the
-         * in-flight reservation. BeginSeek drops the transport mutex before
-         * incrementing that epoch, so cancellation cannot be lost in the
-         * gap between reservation and entering esplus_frame_pace(). */
-        /* Do not pace startup/preroll traffic. The first native playback-clock
-         * advance is the readiness boundary; the pacer anchors on the first AU
-         * after that point, so startup PTS gaps cannot stall the payload pool. */
-        if (!esplus_frame_pacing_enabled()) {
-            __atomic_fetch_add(&s_video_pacing_stats.disabled_frames, 1, __ATOMIC_RELAXED);
-        } else if (!esplus_video_ready()) {
-            __atomic_fetch_add(&s_video_pacing_stats.not_ready_frames, 1, __ATOMIC_RELAXED);
-        } else {
-            __atomic_fetch_add(&s_video_pacing_stats.eligible_frames, 1, __ATOMIC_RELAXED);
-            if (esplus_frame_pacing_get_generation(&pacing_generation) != 0) {
-                /*
-                 * Pacing is optional: if its synchronization cannot initialize,
-                 * disable it and keep the native video transport alive.
-                 */
-                MLT("frame pacing initialization failed; disabling pacing and continuing video without it");
-                esplus_set_frame_pacing_enabled(0);
-            } else {
-                pacing_active = 1;
-            }
+        /* The final generation/state check and submit reservation are atomic
+         * with respect to BeginSeek, pause, rebuild and stop. */
+        if (s_video_transport_stopping || s_video_transport_paused ||
+            s_video_transport_transitioning ||
+            entry.generation != s_video_transport_generation) {
+            pthread_mutex_unlock(&s_video_transport_mutex);
+            continue;
         }
         s_video_transport_submit_inflight = 1;
-        trace.preroll_state = (uint32_t)s_video_preroll_state;
+        effective_pts_ns = entry.packet.pts_ns;
         pthread_mutex_unlock(&s_video_transport_mutex);
-        trace.frame_number = entry.frame_number;
-        trace.generation = entry.generation;
-        trace.pts_ns_raw = entry.packet.pts_ns;
-        trace.pts_ns_effective = entry.packet.pts_ns;
-        trace.enqueue_mono_ms = entry.enqueue_mono_ns / 1000000ull;
-        trace.status = WMP_ESPLUS_SUBMIT_NOT_PREPARED;
-        trace.raw_status = INT_MIN;
-
-        /* Pacing is outside the BACKPRESSURE retry loop and before the first
-         * native submit. The pacer anchors itself on the first valid packet
-         * after an invalidation; disabled pacing remains a no-op. */
-        if (pacing_active) {
-            uint64_t pace_start_ns = video_pacing_now_ns();
-            uint64_t pace_elapsed_ns;
-            esplus_frame_pace_result_t pace_result =
-                esplus_frame_pace(entry.packet.pts_ns, pacing_generation);
-            uint64_t pace_end_ns = video_pacing_now_ns();
-            pace_elapsed_ns = pace_end_ns >= pace_start_ns
-                ? pace_end_ns - pace_start_ns : 0;
-            __atomic_fetch_add(&s_video_pacing_stats.calls, 1, __ATOMIC_RELAXED);
-            if (pace_elapsed_ns >= 1000000ull) {
-                __atomic_fetch_add(&s_video_pacing_stats.effective_waits, 1, __ATOMIC_RELAXED);
-                __atomic_fetch_add(&s_video_pacing_stats.total_wait_ns, pace_elapsed_ns, __ATOMIC_RELAXED);
-                {
-                    uint64_t previous = __atomic_load_n(&s_video_pacing_stats.max_wait_ns, __ATOMIC_RELAXED);
-                    while (pace_elapsed_ns > previous &&
-                           !__atomic_compare_exchange_n(&s_video_pacing_stats.max_wait_ns,
-                               &previous, pace_elapsed_ns, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-                }
-            }
-            if (pace_result == ESPLUS_FRAME_PACE_COMPLETED) {
-                __atomic_fetch_add(&s_video_pacing_stats.completed, 1, __ATOMIC_RELAXED);
-            } else if (pace_result == ESPLUS_FRAME_PACE_CANCELLED) {
-                __atomic_fetch_add(&s_video_pacing_stats.cancelled, 1, __ATOMIC_RELAXED);
-                transition_aborted = 1;
-            } else if (pace_result == ESPLUS_FRAME_PACE_ERROR) {
-                __atomic_fetch_add(&s_video_pacing_stats.errors, 1, __ATOMIC_RELAXED);
-                /*
-                 * A scheduler failure must not discard this access unit or
-                 * poison the transport. Submit it now and leave pacing off.
-                 */
-                MLT("frame pacing failed; disabling pacing and submitting current video packet without pacing");
-                esplus_set_frame_pacing_enabled(0);
-            }
-        }
 
         if (entry.measure_submit_time)
             submit_start_us = LiGetMicroseconds();
@@ -578,27 +350,16 @@ static void *video_transport_consumer(void *unused)
              * case the current call is allowed to return, but a BACKPRESSURE
              * result is not retried once the transition is observed. */
             if (video_transport_should_abort_submit(&transition_aborted)) {
-                if (!transition_aborted)
-                    transport_aborted = 1;
                 break;
             }
 
-            {
-                uint64_t attempt_ms = esplus_mono_ms();
-                if (!trace.submit_first_mono_ms)
-                    trace.submit_first_mono_ms = attempt_ms;
-                ++trace.attempts;
-            }
             result = esplus_submit_video(&entry.packet, &submit_diagnostic);
-            trace.pts_ns_effective = submit_diagnostic.pts_ns_effective;
-            trace.status = (int32_t)submit_diagnostic.submit_result.status;
-            trace.raw_status = submit_diagnostic.submit_result.raw_status;
+            effective_pts_ns = submit_diagnostic.pts_ns_effective;
             if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS)
-                trace.submit_accepted_mono_ms = submit_diagnostic.mono_submit_completed_ms;
+                accepted_submit_mono_ms = submit_diagnostic.mono_submit_completed_ms;
             if (result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE)
                 break;
 
-            ++trace.backpressure_count;
             __atomic_fetch_add(&esplus_stats.transport_backpressure_count, 1, __ATOMIC_RELAXED);
             /* Keep ownership until this retry boundary. If seek/rebuild/stop
              * has begun, discard this AU through the common cleanup path;
@@ -617,34 +378,29 @@ static void *video_transport_consumer(void *unused)
                  * is already visible. The next loop check covers transitions
                  * racing with this check, with at most the 2 ms sleep window. */
                 if (video_transport_should_abort_submit(&transition_aborted)) {
-                    if (!transition_aborted)
-                        transport_aborted = 1;
                     break;
                 }
                 (void)nanosleep(&delay, NULL);
             }
         }
-        if (trace.submit_accepted_mono_ms)
-            trace.submit_finished_mono_ms = trace.submit_accepted_mono_ms;
-        else if (!transition_aborted && !transport_aborted && !backpressure_timeout &&
-                 result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE &&
-                 submit_diagnostic.mono_submit_completed_ms)
-            trace.submit_finished_mono_ms = submit_diagnostic.mono_submit_completed_ms;
-        else
-            trace.submit_finished_mono_ms = esplus_mono_ms();
-
-        if (transport_aborted)
-            trace.outcome = 6;
-        else if (result.status == WMP_ESPLUS_SUBMIT_NOT_PREPARED && !transition_aborted)
-            trace.outcome = 5;
+        (void)effective_pts_ns;
+        (void)accepted_submit_mono_ms;
         if (transition_aborted) {
-            trace.outcome = 2;
-            MLT_DIAG("discarding video AU interrupted by transport transition generation=%llu status=%d",
+            MLT_DIAG("retaining video AU interrupted by pause/transport transition generation=%llu status=%d",
                      (unsigned long long)entry.generation, (int)result.status);
+            /*
+             * The ring head and payload remain consumer-owned. Pause and a
+             * rejected seek resume this exact AU; an accepted seek drains it
+             * after advancing the transport generation; stop drains on exit.
+             */
+            pthread_mutex_lock(&s_video_transport_mutex);
+            s_video_transport_submit_inflight = 0;
+            pthread_cond_broadcast(&s_video_transport_cond);
+            pthread_mutex_unlock(&s_video_transport_mutex);
+            continue;
         }
 
         if (backpressure_timeout) {
-            trace.outcome = 3;
             fatal = 1;
             __atomic_store_n(&s_video_transport_fatal, 1, __ATOMIC_RELEASE);
             __atomic_fetch_add(&esplus_stats.transport_errors, 1, __ATOMIC_RELAXED);
@@ -654,7 +410,6 @@ static void *video_transport_consumer(void *unused)
                 VIDEO_TRANSPORT_BACKPRESSURE_TIMEOUT_MS, result.raw_status);
         }
         else if (result.status == WMP_ESPLUS_SUBMIT_SUCCESS) {
-            trace.outcome = 1;
             uint64_t submit_end_us = entry.measure_submit_time ? LiGetMicroseconds() : 0;
 
             if (entry.is_idr) {
@@ -681,10 +436,8 @@ static void *video_transport_consumer(void *unused)
                 }
                 pthread_mutex_unlock(&s_video_transport_mutex);
                 if (current_generation) {
-                    EsplusDiag_RecordFirstGenIdr(
-                        entry.generation,
-                        (int64_t)(trace.pts_ns_effective / 1000000ull),
-                        trace.submit_accepted_mono_ms);
+                    esplus_startup_idr_accepted(entry.generation,
+                        (int64_t)(entry.packet.pts_ns / 1000000ull));
                 } else {
                     MLT_DIAG("IDR submit SUCCESS did not clear recovery gates: slot_generation=%llu current_generation=%llu transitioning=%d paused=%d stopping=%d",
                              (unsigned long long)entry.generation,
@@ -720,7 +473,6 @@ static void *video_transport_consumer(void *unused)
         }
         else if (result.status != WMP_ESPLUS_SUBMIT_BACKPRESSURE &&
                  result.status != WMP_ESPLUS_SUBMIT_NOT_PREPARED) {
-            trace.outcome = 3;
             fatal = 1;
             __atomic_store_n(&s_video_transport_fatal, 1, __ATOMIC_RELEASE);
             __atomic_fetch_add(&esplus_stats.transport_errors, 1, __ATOMIC_RELAXED);
@@ -738,9 +490,6 @@ static void *video_transport_consumer(void *unused)
         s_video_transport_submit_inflight = 0;
         pthread_cond_broadcast(&s_video_transport_cond);
         pthread_mutex_unlock(&s_video_transport_mutex);
-
-        if (!video_au_trace_window_finished(esplus_mono_ms()))
-            video_au_trace_append(&trace);
 
         if (fatal)
             LiReportVideoRendererError();
@@ -780,10 +529,6 @@ static int video_transport_start(void)
         s_video_free_stack[s_video_free_count++] = i;
     }
     s_video_transport_stopping = 0;
-    video_pacing_stats_reset();
-    s_video_au_trace_count = 0;
-    s_video_au_trace_dropped = 0;
-    __atomic_store_n(&s_video_au_trace_first_ms, 0, __ATOMIC_RELEASE);
     s_video_transport_transitioning = 0;
     s_video_transport_submit_inflight = 0;
     ++s_video_transport_generation;
@@ -835,6 +580,7 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
                                    uint64_t *generation)
 {
     int wait_started = 0;
+    uint64_t pool_wait_start_ns = 0;
     uint32_t wait_timeout_ms = esplus_video_feed_enabled()
         ? VIDEO_TRANSPORT_BACKPRESSURE_TIMEOUT_MS : VIDEO_TRANSPORT_PREROLL_WAIT_TIMEOUT_MS;
     struct timespec deadline;
@@ -867,7 +613,11 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
                 deadline.tv_nsec -= 1000000000L;
             }
             wait_started = 1;
+            pool_wait_start_ns = video_monotonic_ns();
             __atomic_fetch_add(&esplus_stats.transport_pool_wait_count, 1, __ATOMIC_RELAXED);
+            MLT("video payload pool wait begin timeout_ms=%u queue_depth=%u free_buffers=%u inflight=%u",
+                wait_timeout_ms, video_transport_queue_depth(), s_video_free_count,
+                __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED));
         }
         wait_rc = pthread_cond_timedwait(&s_video_transport_cond,
                                          &s_video_transport_mutex, &deadline);
@@ -875,13 +625,25 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
             !s_video_transport_stopping && !s_video_transport_paused &&
             !s_video_transport_transitioning &&
             !__atomic_load_n(&s_video_transport_fatal, __ATOMIC_ACQUIRE)) {
+            uint64_t pool_wait_end_ns = video_monotonic_ns();
+            uint32_t queue_depth = video_transport_queue_depth();
+            uint32_t free_count = s_video_free_count;
+            uint32_t inflight = __atomic_load_n(
+                &esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED);
+            uint64_t elapsed_ms = pool_wait_start_ns && pool_wait_end_ns >= pool_wait_start_ns
+                ? (pool_wait_end_ns - pool_wait_start_ns) / 1000000ull : 0;
+            (void)queue_depth;
+            (void)free_count;
+            (void)inflight;
+            (void)elapsed_ms;
             __atomic_store_n(&s_video_transport_fatal, 1, __ATOMIC_RELEASE);
             __atomic_fetch_add(&esplus_stats.transport_errors, 1, __ATOMIC_RELAXED);
             --s_video_transport_producers;
             pthread_cond_broadcast(&s_video_transport_cond);
             pthread_mutex_unlock(&s_video_transport_mutex);
-            MLT("video payload pool exhausted for %u ms; terminating without dropping a queued access unit",
-                wait_timeout_ms);
+            MLT("video payload pool exhausted timeout_ms=%u elapsed_ms=%llu queue_depth=%u free_buffers=%u inflight=%u; terminating without dropping a queued access unit",
+                wait_timeout_ms, (unsigned long long)elapsed_ms, queue_depth,
+                free_count, inflight);
             return -1;
         }
         if (wait_rc != 0 && wait_rc != ETIMEDOUT) {
@@ -905,6 +667,15 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
 
     *index = s_video_free_stack[--s_video_free_count];
     *buffer = &s_video_payload_pool[*index];
+    if (wait_started) {
+        uint64_t pool_wait_end_ns = video_monotonic_ns();
+        (void)pool_wait_end_ns;
+        MLT("video payload pool wait end elapsed_us=%llu queue_depth=%u free_buffers=%u inflight=%u",
+            (unsigned long long)(pool_wait_end_ns >= pool_wait_start_ns
+                ? (pool_wait_end_ns - pool_wait_start_ns) / 1000ull : 0),
+            video_transport_queue_depth(), s_video_free_count,
+            __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED));
+    }
     if (generation) *generation = s_video_transport_generation;
     __atomic_fetch_add(&esplus_stats.transport_buffers_inflight, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&s_video_transport_mutex);
@@ -1031,21 +802,30 @@ static void video_transport_pause(void)
     s_video_transport_paused = 1;
     pthread_cond_broadcast(&s_video_transport_cond);
     pthread_mutex_unlock(&s_video_transport_mutex);
-
-    /* The consumer may be asleep in frame pacing while pause waits for its
-     * acknowledgement. Cancel first, without holding the transport mutex. */
-    esplus_frame_pacing_cancel_waiters();
-
+    /* Drop the lock before waiting for the consumer's pause acknowledgement. */
     pthread_mutex_lock(&s_video_transport_mutex);
     while (s_video_transport_producers != 0 ||
            (!s_video_transport_pause_ack && s_video_transport_running &&
             !s_video_transport_stopping))
         pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
+
+    /*
+     * Rebuild advances the transport generation, but the queue head is the
+     * consumer-owned AU. Retag only that AU;
+     * later queued entries remain stale and are returned by the consumer.
+     */
+    {
+        video_transport_entry_t pending;
+        if (video_transport_peek(&pending)) {
+            uint32_t tail = __atomic_load_n(&s_video_ring_tail, __ATOMIC_RELAXED);
+            s_video_ring[tail % VIDEO_TRANSPORT_CAPACITY].generation =
+                s_video_transport_generation;
+        }
+    }
     pthread_mutex_unlock(&s_video_transport_mutex);
 
-    /* Rebuild starts a new native playback epoch: clear the old baseline. */
-    esplus_frame_pacing_invalidate();
-    MLT("video transport paused and drained for ESPlus rebuild");
+    /* Preserve the PTS epoch so the retained AU can resume its original deadline. */
+    MLT("video transport paused for ESPlus rebuild; retained queue head retagged");
 }
 
 static void video_transport_resume(void)
@@ -1098,8 +878,6 @@ static void video_transport_stop(void)
     pthread_mutex_unlock(&s_video_transport_mutex);
 
     if (join) {
-        MLT("video transport stop phase=frame_pacing_invalidate_begin");
-        esplus_frame_pacing_invalidate();
         MLT("video transport stop phase=consumer_join_begin");
         pthread_join(thread, NULL);
         MLT("video transport stop phase=consumer_join_complete");
@@ -1122,9 +900,83 @@ static void video_transport_stop(void)
     pthread_mutex_unlock(&s_video_transport_mutex);
     MLT("video transport stop phase=complete joined=%d", join);
     if (join) {
-        video_pacing_stats_log();
         MLT("video transport stopped; consumer joined before ESPlus close");
     }
+}
+
+
+/*
+ * Seek barrier for the live video transport. Stop admitting new work and wait
+ * for admitted producers/native submission to finish. Queued AUs are retained
+ * until the native seek is accepted; a rejected seek therefore resumes the
+ * original queue and transport generation unchanged.
+ */
+int VidEsplus_BeginSeek(void)
+{
+    if (esplus_low_latency_mode_active())
+        return 0;
+    pthread_mutex_lock(&s_video_transport_mutex);
+    if (!s_video_transport_running || s_video_transport_stopping ||
+        s_video_transport_transitioning || s_video_transport_paused) {
+        pthread_mutex_unlock(&s_video_transport_mutex);
+        return 0;
+    }
+    s_video_transport_transitioning = 1;
+    s_video_seek_previous_preroll_state = s_video_preroll_state;
+    s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
+    pthread_cond_broadcast(&s_video_transport_cond);
+
+    while ((s_video_transport_producers != 0 ||
+            s_video_transport_submit_inflight) &&
+           s_video_transport_running && !s_video_transport_stopping)
+        pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
+
+    if (!s_video_transport_running || s_video_transport_stopping) {
+        s_video_transport_transitioning = 0;
+        pthread_cond_broadcast(&s_video_transport_cond);
+        pthread_mutex_unlock(&s_video_transport_mutex);
+        return 0;
+    }
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    MLT_DIAG("video transport seek barrier acquired generation=%llu",
+        (unsigned long long)VidEsplus_GetTransportGeneration());
+    return 1;
+}
+
+void VidEsplus_EndSeek(int accepted)
+{
+    video_transport_entry_t entry;
+    uint64_t generation;
+
+    pthread_mutex_lock(&s_video_transport_mutex);
+    if (s_video_transport_running && !s_video_transport_stopping &&
+        s_video_transport_transitioning) {
+        if (accepted) {
+            /* The queue belongs to the old playback epoch: return every
+             * retained payload before opening the new generation. */
+            while (video_transport_pop(&entry))
+                video_transport_return_buffer_locked(entry.buffer_index);
+            ++s_video_transport_generation;
+            s_video_preroll_generation = s_video_transport_generation;
+            s_video_preroll_count = 0;
+            s_video_preroll_has_idr = 0;
+            s_video_preroll_notified = 0;
+            __atomic_store_n(&s_video_preroll_first_ms, 0, __ATOMIC_RELAXED);
+            __atomic_store_n(&s_video_preroll_ready_ms, 0, __ATOMIC_RELAXED);
+            s_video_preroll_state = esplus_video_feed_enabled()
+                ? VIDEO_PREROLL_FEED_ENABLED : VIDEO_PREROLL_COLLECTING;
+        } else {
+            s_video_preroll_state = s_video_seek_previous_preroll_state;
+        }
+        s_video_transport_transitioning = 0;
+        pthread_cond_broadcast(&s_video_transport_cond);
+    }
+    generation = s_video_transport_generation;
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    (void)generation;
+    MLT_DIAG("video transport seek barrier %s generation=%llu",
+        accepted ? "committed" : "aborted",
+        (unsigned long long)generation);
 }
 
 void VidEsplus_NotifyVideoReady(void)
@@ -1160,80 +1012,6 @@ uint64_t VidEsplus_GetTransportGeneration(void)
     generation = s_video_transport_generation;
     pthread_mutex_unlock(&s_video_transport_mutex);
     return generation;
-}
-void VidEsplus_BeginSeek(void)
-{
-    uint64_t generation;
-    pthread_mutex_lock(&s_video_transport_mutex);
-    if (!s_video_transport_running || s_video_transport_stopping) {
-        pthread_mutex_unlock(&s_video_transport_mutex);
-        return;
-    }
-    s_video_transport_transitioning = 1;
-    s_video_preroll_state = VIDEO_PREROLL_CANCELLED;
-    pthread_cond_broadcast(&s_video_transport_cond);
-    /* Do not hold the transport mutex while entering the independent pacing
-     * synchronization domain. Wake a paced submit before waiting for it to
-     * clear submit_inflight, avoiding a seek/pacing circular wait. */
-    pthread_mutex_unlock(&s_video_transport_mutex);
-
-    esplus_frame_pacing_cancel_waiters();
-
-    pthread_mutex_lock(&s_video_transport_mutex);
-    while (s_video_transport_producers != 0 || s_video_transport_submit_inflight)
-        pthread_cond_wait(&s_video_transport_cond, &s_video_transport_mutex);
-    generation = s_video_transport_generation;
-    pthread_mutex_unlock(&s_video_transport_mutex);
-    MLT_DIAG("video transport seek transition quiesced generation=%llu",
-             (unsigned long long)generation);
-    (void)generation; /* MLT_DIAG compiles away when native tracing is disabled. */
-}
-
-void VidEsplus_EndSeek(int accepted)
-{
-    uint64_t generation;
-    int invalidate_baseline = 0;
-
-    pthread_mutex_lock(&s_video_transport_mutex);
-    if (s_video_transport_running && !s_video_transport_stopping) {
-        if (accepted) {
-            ++s_video_transport_generation;
-            invalidate_baseline = 1;
-            /* Keep the consumer behind the transition barrier until the
-             * previous pacing baseline has been invalidated. */
-        } else {
-            s_video_transport_transitioning = 0;
-            s_video_preroll_state = esplus_video_feed_enabled()
-                ? VIDEO_PREROLL_FEED_ENABLED
-                : (s_video_preroll_notified ? VIDEO_PREROLL_READY : VIDEO_PREROLL_COLLECTING);
-            pthread_cond_broadcast(&s_video_transport_cond);
-        }
-    }
-    generation = s_video_transport_generation;
-    pthread_mutex_unlock(&s_video_transport_mutex);
-
-    /* A rejected seek keeps the prior baseline; only a committed seek starts
-     * a new pacing epoch. Do this outside the transport lock, while the
-     * transition barrier still prevents a new-generation submit. */
-    if (invalidate_baseline) {
-        esplus_frame_pacing_invalidate();
-
-        pthread_mutex_lock(&s_video_transport_mutex);
-        if (s_video_transport_running && !s_video_transport_stopping) {
-            s_video_preroll_state = esplus_video_feed_enabled()
-                ? VIDEO_PREROLL_FEED_ENABLED
-                : (s_video_preroll_notified ? VIDEO_PREROLL_READY : VIDEO_PREROLL_COLLECTING);
-            s_video_transport_transitioning = 0;
-            pthread_cond_broadcast(&s_video_transport_cond);
-        }
-        generation = s_video_transport_generation;
-        pthread_mutex_unlock(&s_video_transport_mutex);
-    }
-
-    MLT_DIAG("video transport seek transition %s generation=%llu",
-             accepted ? "committed" : "aborted",
-             (unsigned long long)generation);
-    (void)generation; /* MLT_DIAG compiles away when native tracing is disabled. */
 }
 
 void VidEsplus_CancelPlayerRebuild(void)
@@ -1668,21 +1446,7 @@ static void VidDecStart(void)
      * starts feeding. Audio preroll must not wait for accepted video. */
     esplus_stream_clock_reset();
     esplus_stream_clock_start();
-    switch (esplus_lat_mode()) {
-    case ESPLUS_LAT_NUDGE:
-        MLT("Stage-1 video transport: effective latency mode=NUDGE (bounded PTS correction enabled); arrival-time substitution disabled");
-        break;
-    case ESPLUS_LAT_ARRIVAL:
-        MLT("Stage-1 video transport: effective latency mode=ARRIVAL (arrival-time PTS substitution enabled); NUDGE disabled");
-        break;
-    default:
-        MLT("Stage-1 video transport: effective latency mode=OFF (source-relative PTS preserved); NUDGE and arrival-time substitution disabled");
-        break;
-    }
-    if (esplus_cfg.drop_after_ms == 0)
-        MLT("Stage-1 frame shedding disabled (drop_after_ms=0)");
-    else
-        MLT("Stage-1 frame shedding threshold configured drop_after_ms=%d", esplus_cfg.drop_after_ms);
+    MLT("live video source PTS preserved for optional transport pacing; pacing is independent of sync corrections");
     {
         int prepare_rc = esplus_prepare();
         MLT_DIAG("VidDecStart esplus_prepare RETURN rc=%d", prepare_rc);
@@ -1923,7 +1687,7 @@ static int VidDecSubmit(PDECODE_UNIT du)
         s_have_base = 1;
     }
     /* Stage 1 transports the source presentation timeline unchanged:
-     * no arrival-clock substitution and no latency/nudge PTS correction. */
+     * no arrival-clock substitution or timestamp correction. */
     pts_ns = wmp_video_pts_from_source_us(
         du->presentationTimeUs, s_base_pts_us, 0);
 
@@ -1931,8 +1695,7 @@ static int VidDecSubmit(PDECODE_UNIT du)
     entry.buffer_index = payload_index;
     entry.generation = transport_generation;
     entry.frame_number = du->frameNumber;
-    entry.enqueue_mono_ns = video_pacing_now_ns();
-    video_au_trace_begin(entry.enqueue_mono_ns / 1000000ull);
+    entry.enqueue_mono_ns = video_monotonic_ns();
     entry.packet.type = WMP_ESPLUS_STREAM_VIDEO;
     entry.packet.data = payload->data;
     entry.packet.size = (uint32_t)offset;

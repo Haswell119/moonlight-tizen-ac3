@@ -68,6 +68,8 @@
     var stage = document.getElementById('html-launch-splash-stage');
     var canvas = document.getElementById('html-launch-splash-stars');
     if (!overlay || !stage || !canvas) {
+      // No splash animation will run, so reveal the normal theme background immediately.
+      document.documentElement.classList.add('normal-launch-background-ready');
       if (typeof onComplete === 'function') onComplete();
       return false;
     }
@@ -439,6 +441,8 @@
       // Let the UI's own opacity transition begin before fading the splash away.
       requestFrame(function() {
         requestFrame(function() {
+          // Restore the theme background in the same frame that starts the splash fadeout.
+          document.documentElement.classList.add('normal-launch-background-ready');
           overlay.addEventListener('transitionend', handleSplashFadeTransitionEnd, false);
           overlay.style.transition = 'opacity 500ms ease-in-out';
           overlay.style.opacity = '0';

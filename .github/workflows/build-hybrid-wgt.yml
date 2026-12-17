@@ -56,14 +56,12 @@ jobs:
           matrix='{"include":[]}'
           if [[ "$BUILD_RELEASE" == "true" ]]; then
             matrix="$(jq -c '.include += [
-              {"variant":"release","build_variant":"release","dotnet_configuration":"Release","debug_mode":"false","force_game_mode":"false","show_private_data":"false","enable_native_traces":"false","base_wgt":"MoonlightWeb-base.wgt","output_name":"Moonlight.wgt","artifact_name":"Moonlight"},
-              {"variant":"release-forcegm","build_variant":"release","dotnet_configuration":"Release","debug_mode":"false","force_game_mode":"true","show_private_data":"false","enable_native_traces":"false","base_wgt":"Moonlight-ForceGM-base.wgt","output_name":"Moonlight-ForceGM.wgt","artifact_name":"Moonlight-ForceGM"}
+              {"variant":"release","build_variant":"release","dotnet_configuration":"Release","debug_mode":"false","show_private_data":"false","enable_native_traces":"false","standard_artifact":"Moonlight","forcegm_artifact":"Moonlight-ForceGM"}
             ]' <<< "$matrix")"
           fi
           if [[ "$BUILD_DEBUG" == "true" ]]; then
             matrix="$(jq -c --arg private_data "$SHOW_PRIVATE_DATA" --arg native_traces "$ENABLE_NATIVE_TRACES" '.include += [
-              {"variant":"debug","build_variant":"debug","dotnet_configuration":"Debug","debug_mode":"true","force_game_mode":"false","show_private_data":$private_data,"enable_native_traces":$native_traces,"base_wgt":"Moonlight-Debug-base.wgt","output_name":"Moonlight-Debug.wgt","artifact_name":"Moonlight-Debug"},
-              {"variant":"debug-forcegm","build_variant":"debug","dotnet_configuration":"Debug","debug_mode":"true","force_game_mode":"true","show_private_data":$private_data,"enable_native_traces":$native_traces,"base_wgt":"Moonlight-Debug-ForceGM-base.wgt","output_name":"Moonlight-Debug-ForceGM.wgt","artifact_name":"Moonlight-Debug-ForceGM"}
+              {"variant":"debug","build_variant":"debug","dotnet_configuration":"Debug","debug_mode":"true","show_private_data":$private_data,"enable_native_traces":$native_traces,"standard_artifact":"Moonlight-Debug","forcegm_artifact":"Moonlight-Debug-ForceGM"}
             ]' <<< "$matrix")"
           fi
           if [[ "$(jq '.include | length' <<< "$matrix")" -eq 0 ]]; then
@@ -256,7 +254,7 @@ jobs:
             -e EMSDK=/opt/emscripten-release-bundle/emsdk \
             -e BUILD_TYPE=release \
             -e DEBUG_MODE=${{ matrix.debug_mode }} \
-            -e FORCE_GAME_MODE=${{ matrix.force_game_mode }} \
+            -e FORCE_GAME_MODE=false \
             -e LOG_SHOW_PRIVATE_DATA=${{ matrix.show_private_data }} \
             -e REPO_OWNER="$GITHUB_REPOSITORY_OWNER" \
             -e REPO_NAME="${GITHUB_REPOSITORY#*/}" \
@@ -312,11 +310,10 @@ jobs:
             tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-
             tizen-nuget-${{ runner.os }}-tizen-6.1-v5-
 
-      - name: Package the Tizen Core hybrid workspaces
+      - name: Package both hybrid WGT variants from the shared build
         shell: bash
         env:
-          BUILD_OUTPUT_NAME: ${{ matrix.output_name }}
-          BASE_WGT_NAME: ${{ matrix.base_wgt }}
+          BASE_WGT_NAME: MoonlightWeb-base.wgt
           DOTNET_BUILD_CONFIGURATION: ${{ matrix.dotnet_configuration }}
         run: |
           set -euo pipefail
@@ -327,7 +324,6 @@ jobs:
             -w /workspace \
             -e RUNNER_TEMP=/runner-temp -e NUGET_PACKAGES=/runner-temp/nuget/packages \
             -e GITHUB_SHA="$GITHUB_SHA" \
-            -e BUILD_OUTPUT_NAME="$BUILD_OUTPUT_NAME" \
             -e BASE_WGT_NAME="$BASE_WGT_NAME" \
             -e DOTNET_BUILD_CONFIGURATION="$DOTNET_BUILD_CONFIGURATION" \
             "$image" bash /workspace/scripts/package-hybrid-wgt.sh
@@ -349,10 +345,18 @@ jobs:
               echo "--- $log (last 300 lines) ---"
               tail -n 300 "$log"
             done
-      - name: Upload ${{ matrix.variant }} hybrid WGT for Apps2Samsung
+      - name: Upload standard ${{ matrix.variant }} hybrid WGT
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact_name }}
-          path: ${{ runner.temp }}/hybrid-output/${{ matrix.output_name }}
+          name: ${{ matrix.standard_artifact }}
+          path: ${{ runner.temp }}/hybrid-output/${{ matrix.variant == 'release' && 'Moonlight.wgt' || 'Moonlight-Debug.wgt' }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload ForceGM ${{ matrix.variant }} hybrid WGT
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.forcegm_artifact }}
+          path: ${{ runner.temp }}/hybrid-output/${{ matrix.variant == 'release' && 'Moonlight-ForceGM.wgt' || 'Moonlight-Debug-ForceGM.wgt' }}
           if-no-files-found: error
           retention-days: 14

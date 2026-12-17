@@ -89,12 +89,17 @@ body[data-color-theme="midnight-violet"] {
 ============================= */
 body {
     color: #fff;
-    background-color: var(--theme-background);
+    background-color: transparent;
     font-family: 'Roboto', sans-serif;
     scroll-behavior: smooth;
     -webkit-user-select: none;
     -moz-user-select: none;
     user-select: none;
+}
+
+/* Reveal the theme background only when the normal launch splash starts fading out. */
+html.normal-launch-background-ready body {
+    background-color: var(--theme-background);
 }
 /* Four isolated fullscreen UI layers. Only these roots define global stacking. */
 #wasm_module {
@@ -149,14 +154,7 @@ html.video-texture-active #wasm_module {
     height: 100%;
     z-index: 0;
     pointer-events: none;
-    /* Startup state: a flat theme color, with no CSS gradient. */
-    background-color: var(--theme-background);
-    background-image: none;
-}
 
-/* Keep the interface's CSS background black throughout stream startup, playback and shutdown. */
-#background-layer.stream-background-black {
-    background: #000 !important;
 }
 
 /* CSS background is strictly a fallback when WebGL 2.0 cannot be used. */
@@ -692,7 +690,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .gamepad-test-stick-arrow {
     fill: none !important;
     stroke: #ffd45c !important;
-    stroke-width: 3 !important;
+    stroke-width: 4.5 !important;
     stroke-linecap: round;
     stroke-linejoin: round;
     filter: drop-shadow(0 0 5px rgba(255, 212, 92, 0.9));
@@ -1134,6 +1132,19 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 #streamMenuDialog .stream-menu-option--stats {
     background-color: rgba(98, 80, 143, 0.530) !important;
+}
+#streamMenuDialog .stream-menu-option--upmix {
+    background-color: rgba(34, 105, 158, 0.560) !important;
+}
+#streamMenuDialog .stream-menu-option--upmix.hovered,
+#streamMenuDialog .stream-menu-option--upmix:focus {
+    background-color: rgba(45, 132, 192, 0.690) !important;
+    box-shadow: 0 0 0 3px rgba(105, 185, 238, 0.790);
+}
+#streamMenuDialog .stream-menu-option--upmix:disabled {
+    opacity: 0.48;
+    box-shadow: none !important;
+    cursor: default;
 }
 #streamMenuDialog .stream-menu-option--disconnect {
     background-color: rgba(179, 38, 30, 0.564) !important;
@@ -1904,6 +1915,67 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     line-height: 1.2;
     white-space: pre-wrap;
 }
+/* The degraded startup-sync warning uses the original circular spinner. */
+#connection-warnings.startup-sync-warning {
+    display: inline-flex;
+    align-items: center;
+}
+#connection-warnings.startup-sync-warning::before {
+    content: "";
+    display: inline-block;
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+    margin-right: 10px;
+    box-sizing: border-box;
+    border: 3px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: connection-warning-sync-spin 0.8s linear infinite;
+}
+@keyframes connection-warning-sync-spin {
+    to { transform: rotate(360deg); }
+}
+/* NUDGE status text deliberately shares the severity color of its leading icon. */
+#performance-stats .performance-stats-nudge-status {
+    display: inline-flex;
+    align-items: baseline;
+    margin-right: 2px;
+}
+#performance-stats .performance-stats-nudge-status-icon {
+    display: inline-block;
+    position: relative;
+    top: 2px;
+    margin-right: 2px;
+    font-size: 14px;
+    line-height: 1;
+}
+#performance-stats .performance-stats-nudge-severity--none {
+    color: #858b96;
+}
+#performance-stats .performance-stats-nudge-severity--ok {
+    color: #35c879;
+}
+#performance-stats .performance-stats-nudge-severity--warn {
+    color: #f2cc45;
+}
+#performance-stats .performance-stats-nudge-severity--error {
+    color: #ff4d4f;
+}
+
+/* The catch-up one-shot indicator is visually separated from NUDGE status details. */
+#performance-stats .performance-stats-nudge-catchup-separator {
+    color: #fff;
+}
+#performance-stats .performance-stats-nudge-catchup-icon {
+    display: inline-block;
+    margin-left: 3px;
+    color: #fff;
+    font-size: 14px;
+    line-height: 1;
+    vertical-align: -2px;
+}
+
 #performance-stats {
     color: #fff;
     background: transparent;
@@ -2037,6 +2109,74 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     width: 100%;
     height: 160px;
     margin-top: 16px;
+}
+#performance-stats-hardware-metrics {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 100px;
+    margin-top: 16px;
+    margin-bottom: -8px;
+    box-sizing: border-box;
+}
+#performance-stats .performance-stats-hardware-metrics-title {
+    width: 100%;
+    margin: 0 0 2px;
+    overflow: hidden;
+    color: rgba(255,255,255,0.9);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#performance-stats .performance-stats-hardware-gauges {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    width: 100%;
+    height: 80px;
+}
+#performance-stats .performance-stats-hardware-gauge {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    overflow: hidden;
+    white-space: nowrap;
+}
+#performance-stats .performance-stats-hardware-gauge-canvas {
+    display: block;
+    width: 96px;
+    max-width: 100%;
+    height: 56px;
+    flex: 0 0 56px;
+}
+#performance-stats .performance-stats-hardware-gauge-value {
+    position: absolute;
+    top: 36px;
+    left: 0;
+    width: 100%;
+    color: #858b96;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    text-align: center;
+}
+#performance-stats .performance-stats-hardware-gauge-label {
+    max-width: 100%;
+    margin-top: 0;
+    color: #aaaaaa;
+    font-size: 12px;
+    line-height: 1.15;
+    text-align: center;
 }
 #performance-stats-capture-graph {
     display: block;
@@ -2395,7 +2535,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     border: 1px solid #FFA620;
 }
 #selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #removeAllHostsBtn,
-#selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #navigationGuideBtn,
+#selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #navigationGuideBtn,
 #checkUpdatesBtn, #restartAppBtn {
     font-size: 1.45rem;
     letter-spacing: 0.5px;
@@ -2405,8 +2545,8 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldStreamMenuBtn,
 #flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #ac3AudioModeBtn, #audioSyncBtn, #forceSoftwareOpusBtn,
 #selectAudioJitter, #playHostAudioBtn, #decryptHostAudioBtn,
-#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
-#disableWarningsBtn, #performanceStatsBtn, #forceVideoTextureBtn, #automaticUpdateChecksBtn, #navigationGuideBtn, #checkUpdatesBtn, #restartAppBtn {
+#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
+#disableWarningsBtn, #performanceStatsBtn, #hostUsageStatsBtn, #forceVideoTextureBtn, #automaticUpdateChecksBtn, #navigationGuideBtn, #checkUpdatesBtn, #restartAppBtn {
     color: var(--theme-text-primary);
     background-color: var(--theme-surface);
     width: 100%;
@@ -2520,6 +2660,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background-color: var(--theme-accent);
 }
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
+.leftStickDeadzoneMenu, .rightStickDeadzoneMenu,
 .languageMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
 .videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__container {
@@ -2527,6 +2668,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 .videoResolutionMenu, .videoFramerateMenu, .videoBitrateMenu, .performanceStatsOpacityMenu,
+.leftStickDeadzoneMenu, .rightStickDeadzoneMenu,
 .languageMenu, .streamingEngineMenu, .ambientBackgroundMenu, .audioBackendMenu, .audioConfigMenu, .dolbyChannelLayoutMenu, .audioJitterMenu,
 .videoCodecMenu, .performanceStatsPositionMenu, .configSummaryPositionMenu, .uiViewportMenu,
 .mouseEmulationStickMenu, .mdl-menu__outline {
@@ -2534,18 +2676,21 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     top: 2.5px !important;
     border-radius: 0 0 8px 8px;
 }
-.videoBitrateMenu, .performanceStatsOpacityMenu, .audioJitterMenu {
+.videoBitrateMenu, .performanceStatsOpacityMenu, .audioJitterMenu,
+.leftStickDeadzoneMenu, .rightStickDeadzoneMenu {
     background-color: var(--theme-surface-deep);
     display: flex;
     align-items: center;
 }
-.videoBitrateMenu, .audioJitterMenu, .mdl-menu__container {
+.videoBitrateMenu, .audioJitterMenu, .leftStickDeadzoneMenu, .rightStickDeadzoneMenu, .mdl-menu__container {
     height: 20% !important;
 }
 .mdl-slider {
     width: 74rem;
 }
-.videoBitrateMenu > .mdl-slider__container {
+.videoBitrateMenu > .mdl-slider__container,
+.leftStickDeadzoneMenu > .mdl-slider__container,
+.rightStickDeadzoneMenu > .mdl-slider__container {
     flex: 1 1 0;
     width: auto !important;
     min-width: 0;
@@ -2576,13 +2721,15 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .mdl-slider.is-upgraded:focus:not(:active)::-webkit-slider-thumb {
     box-shadow: 0 0 0 10px var(--theme-accent-40);
 }
-#bitrateLowestValue, #performanceStatsOpacityLowestValue, #jitterLowestValue {
+#bitrateLowestValue, #performanceStatsOpacityLowestValue, #jitterLowestValue,
+#leftStickDeadzoneLowestValue, #rightStickDeadzoneLowestValue {
     color: var(--theme-text-primary);
     margin: 0 -12px 0 14px;
     font-size: 1.45rem;
     letter-spacing: 0.5px;
 }
-#bitrateHighestValue, #performanceStatsOpacityHighestValue, #jitterHighestValue {
+#bitrateHighestValue, #performanceStatsOpacityHighestValue, #jitterHighestValue,
+#leftStickDeadzoneHighestValue, #rightStickDeadzoneHighestValue {
     color: var(--theme-text-primary);
     margin: 0 12px 0 -14px;
     font-size: 1.45rem;
@@ -2651,7 +2798,8 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #configSummaryPositionMenu > #selectConfigSummaryPosition, #dolbyChannelLayoutMenu > #selectDolbyChannelLayout,
 #audioJitterMenu > #selectAudioJitter, #videoCodecMenu > #selectCodec,
 #performanceStatsPositionMenu > #selectPerformanceStatsPosition,
-#performanceStatsOpacityMenu > #selectPerformanceStatsOpacity, #mouseEmulationStickMenu > #selectMouseEmulationStick {
+#performanceStatsOpacityMenu > #selectPerformanceStatsOpacity, #mouseEmulationStickMenu > #selectMouseEmulationStick,
+#leftStickDeadzoneMenu > #selectLeftStickDeadzone, #rightStickDeadzoneMenu > #selectRightStickDeadzone {
     color: var(--theme-text-primary);
     background: url('../res/ic_arrow_drop_down_48px.svg') 94.8% 50% no-repeat var(--theme-surface);
 }
@@ -2693,6 +2841,8 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #selectStreamingEngine:hover, #selectStreamingEngine:focus, #selectResolution:hover, #selectResolution:focus, #selectFramerate:hover, #selectFramerate:focus, #selectBitrate:hover, #selectBitrate:focus, #selectUiViewport:hover, #selectUiViewport:focus,
 #selectPerformanceStatsPosition:hover, #selectPerformanceStatsPosition:focus, #selectPerformanceStatsPosition.hovered,
 #selectPerformanceStatsOpacity:hover, #selectPerformanceStatsOpacity:focus, #selectPerformanceStatsOpacity.hovered,
+#selectLeftStickDeadzone:hover, #selectLeftStickDeadzone:focus, #selectLeftStickDeadzone.hovered,
+#selectRightStickDeadzone:hover, #selectRightStickDeadzone:focus, #selectRightStickDeadzone.hovered,
 #framePacingBtn:hover, #framePacingBtn:focus, #ambilightBtn:hover, #ambilightBtn:focus, #selectLanguage:hover, #selectLanguage:focus, #selectAmbientBackground:hover, #selectAmbientBackground:focus, #selectConfigSummaryPosition:hover, #selectConfigSummaryPosition:focus, #ipAddressFieldModeBtn:hover, #ipAddressFieldModeBtn:focus,
 #navigationSoundBtn:hover, #navigationSoundBtn:focus, #streamTransitionBackgroundBtn:hover, #streamTransitionBackgroundBtn:focus, #screensaverBtn:hover, #screensaverBtn:focus, #sortAppsListBtn:hover,
 #discoverNewHostsAtStartupBtn:hover, #discoverNewHostsAtStartupBtn:focus, #selectMouseEmulationStick:hover, #selectMouseEmulationStick:focus, #sortAppsListBtn:focus, #sortAppsByUsageBtn:hover, #sortAppsByUsageBtn:focus, #optimizeGamesBtn:hover, #optimizeGamesBtn:focus, #quitAppAfterDisconnectBtn:hover, #quitAppAfterDisconnectBtn:focus, #removeAllHostsBtn:hover, #removeAllHostsBtn:focus, #rumbleFeedbackBtn:hover,
@@ -3301,32 +3451,6 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     display: inline-block;
     margin-left: 3px;
 }
-/* NUDGE status text deliberately shares the severity color of its leading icon. */
-#performance-stats .performance-stats-nudge-status {
-    display: inline-flex;
-    align-items: baseline;
-    margin-right: 2px;
-}
-#performance-stats .performance-stats-nudge-status-icon {
-    display: inline-block;
-    position: relative;
-    top: 2px;
-    margin-right: 2px;
-    font-size: 14px;
-    line-height: 1;
-}
-#performance-stats .performance-stats-nudge-severity--none {
-    color: #858b96;
-}
-#performance-stats .performance-stats-nudge-severity--ok {
-    color: #35c879;
-}
-#performance-stats .performance-stats-nudge-severity--warn {
-    color: #f2cc45;
-}
-#performance-stats .performance-stats-nudge-severity--error {
-    color: #ff4d4f;
-}
 #performance-stats .performance-stats-audio-mode-icon--hardware {
     color: #35c879;
 }
@@ -3417,20 +3541,6 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 
-/* The catch-up one-shot indicator is visually separated from NUDGE status details. */
-#performance-stats .performance-stats-nudge-catchup-separator {
-    color: #fff;
-}
-#performance-stats .performance-stats-nudge-catchup-icon {
-    display: inline-block;
-    margin-left: 3px;
-    color: #fff;
-    font-size: 14px;
-    line-height: 1;
-    vertical-align: -2px;
-}
-
-
 /* The pointer must not interact with the home UI; it is enabled only during streaming. */
 html:not(.streaming-active),
 html:not(.streaming-active) body,
@@ -3439,24 +3549,3 @@ html:not(.streaming-active) body * {
 }
 
 
-/* Startup synchronization remains visible while NUDGE is still converging. */
-#loadingSpinnerMessage.startup-syncing {
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-}
-#loadingSpinnerMessage.startup-syncing::before {
-    content: "";
-    display: inline-block;
-    flex: 0 0 16px;
-    width: 16px;
-    height: 16px;
-    box-sizing: border-box;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: startup-sync-spin 0.8s linear infinite;
-}
-@keyframes startup-sync-spin {
-    to { transform: rotate(360deg); }
-}

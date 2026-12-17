@@ -5,6 +5,7 @@
  */
 #ifndef MLENGINE_H
 #define MLENGINE_H
+
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -13,14 +14,12 @@ extern "C" {
 typedef enum ml_engine_audio_playback_mode {
   ML_ENGINE_AUDIO_PLAYBACK_DIRECT = 0,
   ML_ENGINE_AUDIO_PLAYBACK_MOONLIGHT_PCM = 1,
-  ML_ENGINE_AUDIO_PLAYBACK_DISABLED = 2
+  ML_ENGINE_AUDIO_PLAYBACK_DISABLED = 2,
+  ML_ENGINE_AUDIO_PLAYBACK_PULSEAUDIO = 3
 } ml_engine_audio_playback_mode;
 
 /* 1 while a session is active, 0 once it has ended (host drop / error / stop). */
 int  ml_engine_running(void);
-/* -1 while an enabled request is pending; 1 after ON succeeds; 0 otherwise. */
-int  ml_engine_get_cloud_game_mode_status(void);
-
 /* Block until the session ends or ml_engine_stop() is called. */
 void ml_engine_wait(void);
 
@@ -33,8 +32,16 @@ void ml_engine_stop(void);
 int  ml_engine_make_cert(char **cert_pem, char **key_pem);
 int  ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *unique_id);
 int  ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len);
-int  ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
-                    char **server_cert_pem);
+/* Independent background HTTP requests; context lifetime must cover the request. */
+void* ml_engine_http_request_context_create(void);
+void  ml_engine_http_request_context_cancel(void *context);
+void  ml_engine_http_request_context_reset(void *context);
+void  ml_engine_http_request_context_free(void *context);
+int   ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
+                                      int timeout_ms, unsigned char **out, int *out_len);
+int  ml_engine_pair(int server_major, const char *app_version, const char *gfe_version,
+                    int server_family, int https_port, const char *address, int http_port,
+                    const char *pin, char **server_cert_pem);
 void ml_engine_cancel_request(void);
 int  ml_engine_start_session(const char *host, int width, int height, int fps, int bitrate_kbps,
                              const char *rikey_hex, int rikeyid, const char *app_version,
@@ -68,8 +75,6 @@ void ml_engine_set_connection_warnings_enabled(int enabled);
 /* Select whether the WMP audio renderer may advertise optional AC-3/E-AC-3
  * passthrough during the next session's RTSP negotiation. */
 void ml_engine_set_dolby_passthrough_enabled(int enabled);
-/* Configure the optional WMP video frame pacer for the next/current session. */
-void ml_engine_set_frame_pacing_enabled(int enabled);
 /* Enable/disable the live performance-statistics sampling path. */
 void ml_engine_set_performance_stats_enabled(int enabled);
 
@@ -111,9 +116,10 @@ typedef struct ml_engine_nudge_diagnostic {
   uint32_t window_secs;
   uint32_t dropped_records;
   uint32_t epoch;
-  uint32_t catchup_completed; /* 1 only for CATCHUP_COMPLETED in this player session. */
+  uint32_t catchup_completed;
 } ml_engine_nudge_diagnostic;
 int ml_engine_get_nudge_diagnostic(ml_engine_nudge_diagnostic *out);
+
 /* Negotiated stream metadata and rolling compressed-payload bitrate. */
 typedef struct ml_engine_stream_info {
   int32_t struct_size;
@@ -154,21 +160,33 @@ int ml_engine_get_capture_timing_info(ml_engine_capture_timing_info *out);
 /* 1 once the preliminary startup seek (if needed), target-generation IDR and
  * advancing native clock have established an acceptable startup position. */
 int ml_engine_video_ready(void);
-/* Called only after the WebApp confirms that the startup transition is hidden. */
-int ml_engine_transition_hidden(void);
+/* 0=syncing, 1=SYNCED or subsequently recovered, 2=startup seek pending,
+ * 3=DEGRADED and still converging, 4=inactive/not initialized. */
+int ml_engine_video_sync_status(void);
+int ml_engine_low_latency_mode_active(void);
+/* Debug-only SET ABI validation: A=video, B=audio, C=sequential A/V, D=parallel A/V, E=repeated A/V. */
 /* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual
  * depth >= 1 second, 4=failed or not initialized. */
-int ml_engine_video_sync_status(void);
 /* 1 once the effective ESPlus start() call has completed. */
 int ml_engine_video_start_completed(void);
 /* Registered output codec exposed by the stream metadata API. */
 int ml_engine_get_active_audio_codec(void);
 /* Audio processing route: 0=unknown, 1=hardware/direct, 2=software processing. */
 int ml_engine_get_audio_processing_route(void);
+/* Surround upmix status bits: 1=visible, 2=available, 4=enabled,
+ * 8=request pending, 16=persistent FAILED state. */
+int ml_engine_get_surround_upmix_status(void);
+/* Persistent native failure reason, or 0 while the session is healthy. */
+int ml_engine_get_surround_upmix_failure_code(void);
+int ml_engine_get_surround_upmix_failure_diagnostic(int *failure_code, int *failure_stage, int *failure_av_error);
+typedef void (*ml_engine_surround_upmix_callback)(uint64_t request_id, int enabled, int success);
+void ml_engine_set_surround_upmix_callback(ml_engine_surround_upmix_callback callback);
+void ml_engine_notify_surround_upmix_applied(uint64_t request_id, int enabled, int success);
+int ml_engine_set_surround_upmix_enabled(int enabled, uint64_t request_id);
 /* Requested quality: 0=normal, 1=HQ. Host-reported quality: 0=normal, 1=HQ, -1=unknown. */
 int ml_engine_get_requested_audio_quality(void);
 int ml_engine_get_host_reported_audio_quality(void);
-/* Atomically take the mean libopus decode execution time (microseconds) since the previous stats snapshot; 0 outside the ESPlus libopus fallback. */
+/* Atomically take the mean software OPUS fallback decode execution time (microseconds) since the previous stats snapshot; 0 outside the ESPlus OPUS fallback. */
 uint32_t ml_engine_take_opus_software_decode_average_us(void);
 /* Returns the Common C negotiated media-encryption bitmask, or -1 while unknown. */
 int ml_engine_get_encryption_status(void);
@@ -192,13 +210,18 @@ typedef struct ml_engine_session_config {
   int32_t audio_enabled;
   int32_t game_mode;
   int32_t debug_mode;
-  int32_t audio_sync_enabled;
-  int32_t frame_pacing_enabled;
+
   int32_t dolby_passthrough_enabled;
   int32_t performance_stats_enabled;
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
+  /* Reserved ABI slot; ignored. Game Mode controls ESPlus negotiation. */
+  int32_t reserved_low_latency_mode;
+  /* Reserved ABI slots retained to preserve the established session-config layout. */
+  int32_t reserved_frame_pacing_abi;
+  int32_t reserved_frame_pacing;
+
 } ml_engine_session_config;
 int ml_engine_start_session_config(const ml_engine_session_config *config);
 

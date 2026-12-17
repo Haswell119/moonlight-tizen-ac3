@@ -140,6 +140,8 @@ bool rumbleFeedbackSwitch = false;
 // Flags for gamepad to track mouse emulation state
 bool mouseEmulationSwitch = false;
 bool mouseEmulationUseLeftStick = true;
+float leftStickDeadzone=0.0f;
+float rightStickDeadzone=0.0f;
 std::atomic<bool> mouseEmulationActive{false};
 
 // Stream termination can happen outside the gamepad polling loop. Reset the
@@ -204,18 +206,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE void setStreamMenuInputBlocked(int blocked) {
   streamMenuInputBlocked.store(newState, std::memory_order_release);
 }
 
+// Suppress vectors inside the radius without rescaling values outside it.
+static void ApplyRadialStickDeadzone(float& x,float& y,float d){if(d>0.0f&&std::sqrt(x*x+y*y)<=d){x=0.0f;y=0.0f;}}
 static bool IsGamepadNeutral(const EmscriptenGamepadEvent& gamepad) {
-  for (int i = 0; i < gamepad.numButtons; ++i) {
-    if (gamepad.digitalButton[i] == EM_TRUE ||
-        std::abs(gamepad.analogButton[i]) > 0.05f) {
-      return false;
-    }
-  }
-  for (int i = 0; i < gamepad.numAxes; ++i) {
-    if (std::abs(gamepad.axis[i]) > 0.15f) {
-      return false;
-    }
-  }
+  for(int i=0;i<gamepad.numButtons;++i)if(gamepad.digitalButton[i]==EM_TRUE||std::abs(gamepad.analogButton[i])>0.05f)return false;
+  if(gamepad.numAxes>GamepadAxis::LeftY){float x=gamepad.axis[GamepadAxis::LeftX],y=gamepad.axis[GamepadAxis::LeftY];if((std::abs(x)>0.15f||std::abs(y)>0.15f)&&std::sqrt(x*x+y*y)>leftStickDeadzone)return false;}
+  if(gamepad.numAxes>GamepadAxis::RightY){float x=gamepad.axis[GamepadAxis::RightX],y=gamepad.axis[GamepadAxis::RightY];if((std::abs(x)>0.15f||std::abs(y)>0.15f)&&std::sqrt(x*x+y*y)>rightStickDeadzone)return false;}
+  for(int i=GamepadAxis::RightY+1;i<gamepad.numAxes;++i)if(std::abs(gamepad.axis[i])>0.15f)return false;
   return true;
 }
 
@@ -299,7 +296,7 @@ static int GetButtonFlags(const EmscriptenGamepadEvent& gamepad) {
 }
 
 // Function to handle the gamepad input state
-void MoonlightInstance::HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStickSetting, bool selectHoldStreamMenu, bool flipABfaceButtons, bool flipXYfaceButtons) {
+void MoonlightInstance::HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStickSetting, bool selectHoldStreamMenu, bool flipABfaceButtons, bool flipXYfaceButtons, int leftDeadzonePercent, int rightDeadzonePercent) {
   controllerTracker.reset();
   selectPressTimes.clear();
   selectMenuTriggered.clear();
@@ -311,6 +308,8 @@ void MoonlightInstance::HandleGamepadInputState(bool rumbleFeedback, bool mouseE
   selectHoldStreamMenuSwitch = selectHoldStreamMenu;
   flipABfaceButtonsSwitch = flipABfaceButtons;
   flipXYfaceButtonsSwitch = flipXYfaceButtons;
+  leftStickDeadzone=std::max(0,std::min(50,leftDeadzonePercent))/100.0f;
+  rightStickDeadzone=std::max(0,std::min(50,rightDeadzonePercent))/100.0f;
 }
 
 // Function to poll gamepad input
@@ -411,14 +410,10 @@ void MoonlightInstance::PollGamepads() {
       * std::numeric_limits<unsigned char>::max();
     const auto rightTrigger = gamepad.analogButton[GamepadButton::RightTrigger]
       * std::numeric_limits<unsigned char>::max();
-    const auto leftStickX = gamepad.axis[GamepadAxis::LeftX]
-      * std::numeric_limits<short>::max();
-    const auto leftStickY = -gamepad.axis[GamepadAxis::LeftY]
-      * std::numeric_limits<short>::max();
-    const auto rightStickX = gamepad.axis[GamepadAxis::RightX]
-      * std::numeric_limits<short>::max();
-    const auto rightStickY = -gamepad.axis[GamepadAxis::RightY]
-      * std::numeric_limits<short>::max();
+    float lx=gamepad.axis[GamepadAxis::LeftX],ly=gamepad.axis[GamepadAxis::LeftY],rx=gamepad.axis[GamepadAxis::RightX],ry=gamepad.axis[GamepadAxis::RightY];
+    ApplyRadialStickDeadzone(lx,ly,leftStickDeadzone);ApplyRadialStickDeadzone(rx,ry,rightStickDeadzone);
+    const auto leftStickX=lx*std::numeric_limits<short>::max(),leftStickY=-ly*std::numeric_limits<short>::max();
+    const auto rightStickX=rx*std::numeric_limits<short>::max(),rightStickY=-ry*std::numeric_limits<short>::max();
 
     // Check if the current button flags match the defined button combination on the gamepad
     if (buttonFlags == STOP_STREAM_BUTTONS) {

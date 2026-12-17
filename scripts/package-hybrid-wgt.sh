@@ -19,6 +19,7 @@ run_tz() {
 
 TIZEN_CORE_CLI="/home/tizen/tizen-studio/tools/tizen-core/tz"
 DOTNET_BUILD_CONFIGURATION="${DOTNET_BUILD_CONFIGURATION:-Release}"
+BASE_WGT_NAME="${BASE_WGT_NAME:-MoonlightWeb-base.wgt}"
 case "$DOTNET_BUILD_CONFIGURATION" in
   Debug|Release) ;;
   *) echo "::error::Unsupported .NET build configuration: $DOTNET_BUILD_CONFIGURATION"; exit 1 ;;
@@ -104,9 +105,15 @@ package_base_web "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME"
 run_tz "create-dotnet-service" "$TIZEN_CORE_CLI" new -t TizenServiceApp -n AmbilightService -T dotnet -p tv-samsung-6.0 -w "$workspace"
 test -d "$service_project"
 rm -f "$service_project/AmbilightService_App.cs"
-cp ambilight-service/Program.cs ambilight-service/VideoPlaneCapture.cs ambilight-service/WledOutput.cs \
+cp ambilight-service/Program.cs ambilight-service/VideoPlaneCapture.cs \
+   ambilight-service/VideoPlanePreload.cs ambilight-service/VideoPlaneHdr.cs \
+   ambilight-service/VideoPlaneHdrSelfTest.cs ambilight-service/WledOutput.cs \
    ambilight-service/PpiCapture.cs ambilight-service/PpiSampler.cs \
    "$service_project/"
+mkdir -p "$service_project/res"
+base64 --decode ambilight-service/res/libtzcapturec.so.b64 > "$service_project/res/libtzcapturec.so"
+printf '%s  %s\n' 'f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0' 'libtzcapturec.so' |
+  (cd "$service_project/res" && sha256sum -c -)
 cp ambilight-service/tizen-manifest.xml "$service_project/tizen-manifest.xml"
 cp ambilight-service/TizenAmbilight.csproj "$service_project/AmbilightService.csproj"
 cat > "$service_project/tizen_dotnet_project.yaml" <<YAML
@@ -119,9 +126,13 @@ files:
   - AmbilightService.csproj
   - Program.cs
   - VideoPlaneCapture.cs
+  - VideoPlanePreload.cs
+  - VideoPlaneHdr.cs
+  - VideoPlaneHdrSelfTest.cs
   - WledOutput.cs
   - PpiCapture.cs
   - PpiSampler.cs
+  - res/libtzcapturec.so
   - tizen-manifest.xml
   - shared/res/AmbilightService.png
 deps: []
@@ -142,10 +153,13 @@ fi
 wmp_service_project="$(dirname "${wmp_project_metadata[0]}")"
 test -f "$wmp_service_project/tizen-manifest.xml"
 rm -f "$wmp_service_project/WmpService_App.cs"
+# Keep this source list in sync with compile-tizen-host.yml.
 cp wmp/dotnet-host/Program.cs \
    wmp/dotnet-host/EngineApi.cs \
    wmp/dotnet-host/HostLog.cs \
    wmp/dotnet-host/HostProtocol.cs \
+   wmp/dotnet-host/SurroundUpmixFailureCoordinator.cs \
+   wmp/dotnet-host/SurroundUpmixPendingRequestDispatcher.cs \
    wmp/dotnet-host/ManualLoader.cs \
    wmp/dotnet-host/WmpSupervisor.cs \
    "$wmp_service_project/"
@@ -193,6 +207,8 @@ files:
   - EngineApi.cs
   - HostLog.cs
   - HostProtocol.cs
+  - SurroundUpmixFailureCoordinator.cs
+  - SurroundUpmixPendingRequestDispatcher.cs
   - ManualLoader.cs
   - WmpSupervisor.cs
   - tizen-manifest.xml
@@ -271,6 +287,13 @@ service_tpk="${service_pkgs[0]}"
 test -s "$service_tpk"
 echo "Ambilight service TPK: $service_tpk"
 unzip -tq "$service_tpk"
+unzip -Z1 "$service_tpk" | grep -Fxq 'res/libtzcapturec.so'
+stub_sha="$(unzip -p "$service_tpk" res/libtzcapturec.so | sha256sum | cut -d' ' -f1)"
+if [[ "$stub_sha" != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0" ]]; then
+  echo "::error::Ambilight TPK is missing the verified upstream capture stub or its SHA-256 differs."
+  exit 1
+fi
+echo "Verified upstream libtzcapturec.so in Ambilight TPK: $stub_sha"
 
 mapfile -t wmp_pkgs < <(find "$wmp_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen80" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
 if (( ${#wmp_pkgs[@]} != 1 )); then
@@ -315,6 +338,28 @@ print("WMP Tizen Core dependency TPK payload and manifest verified.")
 PY
 echo "WMP service TPK: $wmp_tpk"
 
+add_forcegm_metadata() {
+  local config="$1"
+  python3 - "$config" <<'PY'
+import sys
+from pathlib import Path
+
+config = Path(sys.argv[1])
+content = config.read_text(encoding="utf-8")
+marker = '<tizen:metadata key="http://samsung.com/tv/metadata/use.voiceguide"'
+metadata = '<tizen:metadata key="http://samsung.com/tv/metadata/use.game.mode" value="true"/>\n    '
+if 'key="http://samsung.com/tv/metadata/use.game.mode"' in content:
+    raise SystemExit(f"ForceGM metadata already exists in {config}")
+if content.count(marker) != 1:
+    raise SystemExit(
+        f"Expected exactly one voiceguide metadata insertion point in {config}; "
+        f"found {content.count(marker)}"
+    )
+config.write_text(content.replace(marker, metadata + marker, 1), encoding="utf-8")
+PY
+  grep -Fq 'key="http://samsung.com/tv/metadata/use.game.mode" value="true"' "$config"
+}
+
 package_hybrid() {
   local source="$1" name="$2" base_wgt="$3" output="$4"
   local draft="$RUNNER_TEMP/$name-unsigned.wgt"
@@ -330,6 +375,12 @@ package_hybrid() {
   rm -rf "$project"
   mkdir -p "$project"
   unzip -q "$draft" -d "$project"
+
+  # ForceGM is the sole variant-specific payload change. Apply its metadata
+  # after assembling the common hybrid package and before final WGT signing.
+  if [[ "$name" == *ForceGM* ]]; then
+    add_forcegm_metadata "$project/res/wgt/config.xml"
+  fi
 
   # Tizen Core's hybrid packer currently rewrites the Samsung-specific
   # web.service declaration into the W3C feature namespace. Restore the
@@ -347,6 +398,27 @@ ET.register_namespace("", widget_ns)
 ET.register_namespace("tizen", tizen_ns)
 tree = ET.parse(config_path)
 root = tree.getroot()
+
+# Remove only exact duplicate Tizen privileges declared directly under
+# the outer widget root. Keep the first occurrence and preserve all
+# distinct privileges and unrelated XML elements.
+privilege_tag = f"{{{tizen_ns}}}privilege"
+original_privileges = []
+seen_privileges = set()
+duplicate_privileges = []
+for node in list(root):
+    if node.tag != privilege_tag:
+        continue
+    privilege_name = node.get("name")
+    if not privilege_name:
+        raise SystemExit("Outer config.xml contains a tizen:privilege without a name")
+    original_privileges.append(privilege_name)
+    if privilege_name in seen_privileges:
+        duplicate_privileges.append(privilege_name)
+        root.remove(node)
+    else:
+        seen_privileges.add(privilege_name)
+
 matches = [
     node for node in list(root)
     if node.tag.rsplit("}", 1)[-1] == "feature"
@@ -374,8 +446,29 @@ invalid = [
 ]
 if len(valid) != 1 or invalid:
     raise SystemExit("Outer config.xml web.service feature has the wrong namespace")
-print("Outer WGT config.xml web.service feature namespace verified.")
+
+# Reparse the serialized document and verify privilege deduplication without
+# losing or changing the set of declared privilege URIs.
+checked_privileges = [
+    node.get("name") for node in list(check)
+    if node.tag == privilege_tag
+]
+if any(not name for name in checked_privileges):
+    raise SystemExit("Outer config.xml contains a tizen:privilege without a name after normalization")
+if len(checked_privileges) != len(set(checked_privileges)):
+    raise SystemExit("Outer config.xml still contains duplicate Tizen privileges")
+if set(checked_privileges) != set(original_privileges):
+    raise SystemExit("Outer config.xml privilege URIs changed during normalization")
+if duplicate_privileges:
+    print("Removed duplicate outer WGT privileges: " + ", ".join(duplicate_privileges))
+print("Outer WGT config.xml web.service namespace and privilege URIs verified.")
 PY
+
+  # The outer config.xml is the manifest of the installed hybrid Tizen app.
+  # ForceGM must be declared there as well as in the embedded Web manifest.
+  if [[ "$name" == *ForceGM* ]]; then
+    add_forcegm_metadata "$project/config.xml"
+  fi
 
   # Verify the managed WMP service and its private engine payload are present.
   test -s "$project/bin/MoonlightHost.dll"
@@ -475,7 +568,8 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
 
     required = {
         "config.xml", "tizen-manifest.xml", "author-signature.xml",
-        "signature1.xml", "bin/MoonlightHost.dll", "res/lib/libmlengine.so",
+        "signature1.xml", "bin/MoonlightAmbilight.dll", "res/libtzcapturec.so",
+        "bin/MoonlightHost.dll", "res/lib/libmlengine.so",
         "shared/res/WmpService.png",
         "res/wgt/config.xml", "res/wgt/index.html",
         "res/wgt/moonlight-wasm.js", "res/wgt/moonlight-wasm.wasm",
@@ -612,6 +706,30 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
                 raise SystemExit("Moonlight Web payload changed or missing after signing: " + member)
 
     outer_config = ET.fromstring(package.read("config.xml"))
+    web_config_payload = ET.fromstring(package.read("res/wgt/config.xml"))
+    game_mode_key = "http://samsung.com/tv/metadata/use.game.mode"
+    outer_game_mode = [
+        node for node in outer_config.iter()
+        if node.tag.endswith("metadata") and node.get("key") == game_mode_key
+    ]
+    web_game_mode = [
+        node for node in web_config_payload.iter()
+        if node.tag.endswith("metadata") and node.get("key") == game_mode_key
+    ]
+    expected_game_mode_count = 1 if "ForceGM" in package_path.name else 0
+    if len(outer_game_mode) != expected_game_mode_count:
+        raise SystemExit(
+            "Final outer config.xml ForceGM metadata count must be "
+            f"{expected_game_mode_count}; found {len(outer_game_mode)}"
+        )
+    if len(web_game_mode) != expected_game_mode_count:
+        raise SystemExit(
+            "Final embedded res/wgt/config.xml ForceGM metadata count must be "
+            f"{expected_game_mode_count}; found {len(web_game_mode)}"
+        )
+    if any(node.get("value") != "true" for node in outer_game_mode + web_game_mode):
+        raise SystemExit("ForceGM metadata must have value=true in both manifests")
+
     tizen_widgets_ns = "{http://tizen.org/ns/widgets}"
     widget_ns = "{http://www.w3.org/ns/widgets}"
     web_service_features = [
@@ -646,10 +764,96 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     print("  Author and distributor XML signatures are present and structurally valid.")
     print("  Moonlight Web payload and manifest are preserved; obsolete native splash assets are absent.")
 PY
+
+  # Validate the native engine from the final signed WGT.
+  local engine="$signature_check/res/lib/libmlengine.so"
+  local symbols="$RUNNER_TEMP/$name-engine-symbols.txt"
+  local elf_header="$RUNNER_TEMP/$name-engine-elf-header.txt"
+  if ! nm -D --defined-only "$engine" > "$symbols"; then
+    echo "::error::nm failed for libmlengine.so in $output."
+    return 1
+  fi
+  if ! grep -Eq 'ml_engine_get_surround_upmix_failure_code$' "$symbols"; then
+    echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $output."
+    return 1
+  fi
+  echo "PASS: required native export found in $output."
+  if ! readelf -h "$engine" > "$elf_header"; then
+    echo "::error::readelf failed for libmlengine.so in $output."
+    return 1
+  fi
+  if ! grep -Eq 'Class:[[:space:]]+ELF32' "$elf_header"; then
+    echo "::error::libmlengine.so in $output is not ELF32."
+    return 1
+  fi
+  if ! grep -Eq 'Machine:[[:space:]]+ARM([[:space:]]|$)' "$elf_header"; then
+    echo "::error::libmlengine.so in $output is not ARM."
+    return 1
+  fi
+  echo "PASS: ELF32 / ARM verified in $output."
 }
 
-package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$BUILD_OUTPUT_NAME"
 mkdir -p "$RUNNER_TEMP/hybrid-output"
-cp "$RUNNER_TEMP/$BUILD_OUTPUT_NAME" "$RUNNER_TEMP/hybrid-output/$BUILD_OUTPUT_NAME"
-(cd "$RUNNER_TEMP/hybrid-output" && sha256sum "$BUILD_OUTPUT_NAME" > SHA256SUMS)
+
+if [[ -n "${BUILD_OUTPUT_NAME:-}" ]]; then
+  # Backward-compatible single-package mode used by release-stable.
+  package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$BUILD_OUTPUT_NAME"
+  cp "$RUNNER_TEMP/$BUILD_OUTPUT_NAME" "$RUNNER_TEMP/hybrid-output/$BUILD_OUTPUT_NAME"
+else
+  # Build/package all shared components once, then create the two final
+  # variants. They diverge only in res/wgt/config.xml before final signing.
+  standard_name="Moonlight.wgt"
+  forcegm_name="Moonlight-ForceGM.wgt"
+  if [[ "$DOTNET_BUILD_CONFIGURATION" == "Debug" ]]; then
+    standard_name="Moonlight-Debug.wgt"
+    forcegm_name="Moonlight-Debug-ForceGM.wgt"
+  fi
+
+  forcegm_source="$RUNNER_TEMP/web-forcegm"
+  cp -a "$RUNNER_TEMP/web" "$forcegm_source"
+  add_forcegm_metadata "$forcegm_source/config.xml"
+
+  package_hybrid "$RUNNER_TEMP/web" MoonlightWeb "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$standard_name"
+  package_hybrid "$forcegm_source" MoonlightWebForceGM "$RUNNER_TEMP/$BASE_WGT_NAME" "$RUNNER_TEMP/$forcegm_name"
+
+  # Enforce the key invariant: apart from regenerated signatures, the
+  # only differing members are the outer and embedded Web config.xml manifests.
+  python3 - "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/$forcegm_name" <<'PY'
+import sys
+import zipfile
+
+standard_path, forcegm_path = sys.argv[1:]
+signature_files = {"author-signature.xml", "signature1.xml", "signature2.xml"}
+with zipfile.ZipFile(standard_path) as standard, zipfile.ZipFile(forcegm_path) as forcegm:
+    standard_names = set(standard.namelist())
+    forcegm_names = set(forcegm.namelist())
+    if standard_names != forcegm_names:
+        raise SystemExit("Standard and ForceGM WGTs have different archive members")
+    changed = sorted(
+        name for name in standard_names
+        if name not in signature_files and standard.read(name) != forcegm.read(name)
+    )
+    expected_changes = ["config.xml", "res/wgt/config.xml"]
+    if changed != expected_changes:
+        raise SystemExit(
+            "Standard and ForceGM WGTs must differ only in config.xml and "
+            "res/wgt/config.xml (excluding regenerated signatures); "
+            f"changed members: {changed}"
+        )
+    metadata_key = 'key="http://samsung.com/tv/metadata/use.game.mode"'
+    for member in ("config.xml", "res/wgt/config.xml"):
+        standard_config = standard.read(member).decode("utf-8")
+        forcegm_config = forcegm.read(member).decode("utf-8")
+        if metadata_key in standard_config or forcegm_config.count(metadata_key) != 1:
+            raise SystemExit(
+                f"ForceGM metadata presence is incorrect in final {member}"
+            )
+print("Standard and ForceGM WGTs verified: identical payloads except ForceGM metadata in both manifests and regenerated signatures.")
+PY
+
+  cp "$RUNNER_TEMP/$standard_name" "$RUNNER_TEMP/hybrid-output/$standard_name"
+  cp "$RUNNER_TEMP/$forcegm_name" "$RUNNER_TEMP/hybrid-output/$forcegm_name"
+fi
+
+(cd "$RUNNER_TEMP/hybrid-output" && sha256sum *.wgt > SHA256SUMS)
 

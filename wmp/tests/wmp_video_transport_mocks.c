@@ -13,12 +13,12 @@ static int mock_bp_entered;
 static int mock_release_bp;
 static int mock_submit_calls;
 static int mock_renderer_errors;
+static uint64_t mock_last_pts_ns;
 
 int video_mock_init(void)
 {
     pthread_condattr_t attr;
     esplus_video_feed_test_set(1);
-    esplus_video_ready_test_set(1);
     int rc;
     if ((rc = pthread_condattr_init(&attr)) != 0) return rc;
     if ((rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC)) != 0) {
@@ -31,10 +31,20 @@ int video_mock_init(void)
     return rc;
 }
 
+int esplus_low_latency_mode_active(void)
+{
+    return 0;
+}
+
+void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
+{
+    (void)generation;
+    (void)pts_ms;
+}
+
 void video_mock_destroy(void)
 {
     esplus_video_feed_test_set(-1);
-    esplus_video_ready_test_set(-1);
     if (mock_sync_ready) {
         pthread_cond_destroy(&mock_cond);
         mock_sync_ready = 0;
@@ -77,12 +87,21 @@ int video_mock_errors(void)
     return value;
 }
 
+uint64_t video_mock_last_pts_ns(void)
+{
+    uint64_t value;
+    pthread_mutex_lock(&mock_mutex);
+    value = mock_last_pts_ns;
+    pthread_mutex_unlock(&mock_mutex);
+    return value;
+}
+
 wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 {
     wmp_esplus_submit_result_t result;
     int call;
-    (void)packet;
     pthread_mutex_lock(&mock_mutex);
+    if (packet) mock_last_pts_ns = packet->pts_ns;
     call = ++mock_submit_calls;
     if (call == 1) {
         mock_bp_entered = 1;
@@ -97,7 +116,7 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
 }
 
 /*
- * The transport harness builds esplus_player.c with WMP_ESPLUS_PACING_HARNESS,
+ * The transport harness builds esplus_player.c with WMP_ESPLUS_TRANSPORT_TEST_HOOKS,
  * which excludes the production diagnostic submit wrappers. Keep the
  * transport test linked against the same API used by video_esplus.c while
  * routing the actual submit result through the existing controllable mock.
@@ -106,9 +125,10 @@ wmp_esplus_submit_result_t esplus_submit_video(
     const wmp_esplus_packet_t *packet,
     esplus_video_submit_diagnostic_t *diagnostic)
 {
-    wmp_esplus_submit_result_t result = esplus_submit(packet);
+    wmp_esplus_submit_result_t result;
     struct timespec now;
 
+    result = esplus_submit(packet);
     if (diagnostic) {
         diagnostic->pts_ns_effective = packet ? packet->pts_ns : 0;
         diagnostic->submit_result = result;

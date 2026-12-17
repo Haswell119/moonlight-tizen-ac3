@@ -23,6 +23,7 @@ namespace MoonlightWmpHost
         private const string SupervisorControlPortName = "MoonlightWmpSupervisorControl";
         private const int StartupTimeoutSeconds = 15;
 
+
         private static readonly object Gate = new object();
         // Ensures an in-flight overlay sampling pass completes before a hide
         // transition is published to the WebApp.
@@ -34,9 +35,29 @@ namespace MoonlightWmpHost
         private static readonly object NativeHttpGate = new object();
         private static readonly object NativeHttpActivityGate = new object();
         private static readonly ManualResetEvent NativeHttpIdle = new ManualResetEvent(true);
+        private static readonly ManualResetEvent HardwareMetricsEnabled = new ManualResetEvent(false);
+        private static readonly ManualResetEvent HardwareMetricsStop = new ManualResetEvent(false);
+        private static readonly object HardwareMetricsRequestGate = new object();
+        private static Thread _hardwareMetricsThread;
+        private static IntPtr _hardwareMetricsRequestContext = IntPtr.Zero;
+        private static string _hardwareMetricsUrl;
+        private static string _hardwareMetricsPpk;
         private static int _nativeHttpPendingOperations;
         private static MessagePort _port;
         private static EngineApi _engine;
+        private sealed class SurroundUpmixPendingRequest
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string MessageId;
+            internal bool Enabled;
+        }
+        private static readonly object SurroundUpmixRequestGate = new object();
+        private static readonly Dictionary<ulong, SurroundUpmixPendingRequest> SurroundUpmixRequests =
+            new Dictionary<ulong, SurroundUpmixPendingRequest>();
+        private static readonly SurroundUpmixFailureCoordinator SurroundUpmixFailure =
+            new SurroundUpmixFailureCoordinator();
+        private static long _nextSurroundUpmixRequestId;
         private static Thread _worker;
         private static bool _workerActive;
         private static bool _stopRequested;
@@ -81,6 +102,7 @@ namespace MoonlightWmpHost
         private static string _activeSessionAppId;
         private static string _activeSessionRemotePort;
         private static uint _activeSessionId;
+        private static bool _activeDebugMode;
 
         // Native callbacks only enqueue bounded records. This file is written by
         // the managed diagnostic dispatcher, never from a packet/native callback.
@@ -175,10 +197,13 @@ namespace MoonlightWmpHost
             internal string AppVersion;
             internal string GfeVersion;
             internal string RtspUrl;
+            internal string HardwareMetricsUrl;
+            internal string HardwareMetricsPpk;
+            internal bool HostUsageStatsEnabled;
+            internal bool HardwareMetricsSupported;
             internal string VideoCodec;
             internal string AudioConfig;
             internal int AudioEnabled;
-            internal int AudioSyncEnabled;
             internal int Width;
             internal int Height;
             internal int Fps;
@@ -190,7 +215,6 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int PerformanceStats;
-            internal int FramePacing;
             internal int GameMode;
             internal int DisableWarnings;
             internal int DebugMode;
@@ -487,6 +511,30 @@ namespace MoonlightWmpHost
             value.AppVersion = Arg(bundle, "appVer") ?? String.Empty;
             value.GfeVersion = Arg(bundle, "gfeVer") ?? String.Empty;
             value.RtspUrl = Arg(bundle, "rtspUrl");
+            int hostUsageStatsEnabledValue;
+            if (!TryBool(Arg(bundle, "hostUsageStatsEnabled"),
+                         out hostUsageStatsEnabledValue))
+                hostUsageStatsEnabledValue = 0;
+            value.HostUsageStatsEnabled = hostUsageStatsEnabledValue != 0;
+            if (value.HostUsageStatsEnabled)
+            {
+                value.HardwareMetricsUrl = Arg(bundle, "hardwareMetricsUrl");
+                value.HardwareMetricsPpk = Arg(bundle, "hardwareMetricsPpk");
+                int hardwareMetricsSupportedValue;
+                if (!TryBool(Arg(bundle, "hardwareMetricsSupported"),
+                             out hardwareMetricsSupportedValue))
+                    hardwareMetricsSupportedValue = 0;
+                value.HardwareMetricsSupported = hardwareMetricsSupportedValue != 0;
+            }
+            if (value.HardwareMetricsSupported &&
+                (String.IsNullOrEmpty(value.HardwareMetricsUrl) ||
+                 !value.HardwareMetricsUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                 String.IsNullOrEmpty(value.HardwareMetricsPpk)))
+            {
+                value.HardwareMetricsSupported = false;
+                value.HardwareMetricsUrl = null;
+                value.HardwareMetricsPpk = null;
+            }
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
@@ -511,8 +559,6 @@ namespace MoonlightWmpHost
                 invalidField = "opticalOutputEnabled";
             else if (!TryBool(Arg(bundle, "performanceStats"), out value.PerformanceStats))
                 invalidField = "performanceStats";
-            else if (!TryBool(Arg(bundle, "gameMode"), out value.GameMode))
-                invalidField = "gameMode";
             else if (value.Width <= 0) invalidField = "w";
             else if (value.Height <= 0) invalidField = "h";
             else if (value.Fps <= 0) invalidField = "fps";
@@ -525,11 +571,21 @@ namespace MoonlightWmpHost
 
             if (invalidField == null)
             {
+                string gameMode = Arg(bundle, "gameMode");
+                if (!String.IsNullOrEmpty(gameMode) &&
+                    !TryBool(gameMode, out value.GameMode))
+                    invalidField = "gameMode";
+            }
+
+            if (invalidField == null)
+            {
                 string playbackMode = Arg(bundle, "audioPlaybackMode");
                 if (String.IsNullOrEmpty(playbackMode) || playbackMode == "WMP_DIRECT")
                     value.AudioPlaybackMode = 0;
                 else if (playbackMode == "WMP_MOONLIGHT_PCM")
                     value.AudioPlaybackMode = 1;
+                else if (playbackMode == "WMP_PULSEAUDIO")
+                    value.AudioPlaybackMode = 3;
                 else if (playbackMode == "DISABLED")
                 {
                     value.AudioPlaybackMode = 2;
@@ -543,14 +599,6 @@ namespace MoonlightWmpHost
                     value.AudioPlaybackMode = 0;
                 }
             }
-
-            // Optional for clients predating native audio-sync diagnostics.
-            if (!TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled))
-                value.AudioSyncEnabled = 0;
-
-            // Optional for older Web clients; default off when no saved preference is supplied.
-            if (!TryBool(Arg(bundle, "framePacing"), out value.FramePacing))
-                value.FramePacing = 0;
 
             if (!TryBool(Arg(bundle, "disableWarnings"), out value.DisableWarnings))
                 value.DisableWarnings = 0;
@@ -570,7 +618,7 @@ namespace MoonlightWmpHost
             return "\"" + value.Replace("\\", "\\\\")
                 .Replace("\"", "\\\"")
                 .Replace("\r", "\\r")
-                .Replace("\n", "\n") + "\"";
+                .Replace("\n", "\\n") + "\"";
         }
 
         private static void Send(Bundle message, string appId, string remotePort)
@@ -1046,6 +1094,12 @@ namespace MoonlightWmpHost
                     case "toggle_stats":
                         ToggleStats(appId, remotePort, id);
                         return;
+                    case "get_surround_upmix_status":
+                        GetSurroundUpmixStatus(appId, remotePort, id);
+                        return;
+                    case "set_surround_upmix_enabled":
+                        SetSurroundUpmixEnabled(bundle, appId, remotePort, id);
+                        return;
                     case "make_cert":
                     case "http_init":
                     case "open_url":
@@ -1058,9 +1112,6 @@ namespace MoonlightWmpHost
                         return;
                     case "stop_session":
                         StopSession(appId, remotePort, id);
-                        return;
-                    case "transition_hidden":
-                        TransitionHidden(bundle, appId, remotePort, id);
                         return;
                     case "release_session":
                         ReleaseSession(appId, remotePort, id);
@@ -1113,8 +1164,12 @@ namespace MoonlightWmpHost
             string ppkArg = Arg(bundle, "ppk");
             string addressArg = Arg(bundle, "address");
             string pinArg = Arg(bundle, "pin");
-            int serverMajorArg = 0, httpPortArg = 0;
+            string appVersionArg = Arg(bundle, "appVersion");
+            string gfeVersionArg = Arg(bundle, "gfeVersion");
+            int serverMajorArg = 0, serverFamilyArg = 0, httpsPortArg = 0, httpPortArg = 0;
             bool pairNumbersValid = TryInt(Arg(bundle, "serverMajor"), out serverMajorArg) &&
+                TryInt(Arg(bundle, "serverFamily"), out serverFamilyArg) &&
+                TryInt(Arg(bundle, "httpsPort"), out httpsPortArg) &&
                 TryInt(Arg(bundle, "httpPort"), out httpPortArg);
 
             // Native HTTP calls may block on network I/O. Never run them on the
@@ -1223,11 +1278,18 @@ namespace MoonlightWmpHost
                         if (command == "pair")
                         {
                             int serverMajor = serverMajorArg;
+                            int serverFamily = serverFamilyArg;
+                            int httpsPort = httpsPortArg;
                             int httpPort = httpPortArg;
                             string address = addressArg;
                             string pin = pinArg;
                             if (!pairNumbersValid || serverMajor <= 0 ||
+                                serverFamily < 0 || serverFamily > 2 ||
+                                httpsPort <= 5 || httpsPort > 65535 ||
+                                (serverMajor >= 7 && serverFamily == 0) ||
                                 httpPort <= 0 || httpPort > 65535 ||
+                                String.IsNullOrEmpty(appVersionArg) || appVersionArg.Length > 64 ||
+                                (gfeVersionArg != null && gfeVersionArg.Length > 64) ||
                                 String.IsNullOrEmpty(address) || address.Length > 1024 ||
                                 String.IsNullOrEmpty(pin) || pin.Length > 128)
                             {
@@ -1238,8 +1300,8 @@ namespace MoonlightWmpHost
                             IntPtr certPointer = IntPtr.Zero;
                             try
                             {
-                                int code = engine.Pair(serverMajor, address, httpPort, pin,
-                                    out certPointer);
+                                int code = engine.Pair(serverMajor, appVersionArg, gfeVersionArg,
+                                    serverFamily, httpsPort, address, httpPort, pin, out certPointer);
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",
@@ -1272,6 +1334,175 @@ namespace MoonlightWmpHost
             });
         }
 
+        private static void GetSurroundUpmixStatus(string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+            int status = engine.GetSurroundUpmixStatus();
+            Respond(appId, remotePort, id, "ok", "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+        }
+
+        private static void SetSurroundUpmixEnabled(Bundle bundle, string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            bool enabled = String.Equals(Arg(bundle, "enabled"), "true", StringComparison.OrdinalIgnoreCase) ||
+                Arg(bundle, "enabled") == "1";
+            ulong requestId = unchecked((ulong)Interlocked.Increment(ref _nextSurroundUpmixRequestId));
+            var pending = new SurroundUpmixPendingRequest
+            {
+                AppId = appId,
+                RemotePort = remotePort,
+                MessageId = id,
+                Enabled = enabled
+            };
+
+            lock (SurroundUpmixRequestGate)
+                SurroundUpmixRequests[requestId] = pending;
+
+            int accepted = engine.SetSurroundUpmixEnabled(enabled ? 1 : 0, requestId);
+            if (accepted == 0)
+            {
+                lock (SurroundUpmixRequestGate)
+                    SurroundUpmixRequests.Remove(requestId);
+                Respond(appId, remotePort, id, "error", "{\"error\":\"upmix_unavailable\"}");
+            }
+            // No response yet: the audio processing callback completes this request
+            // only after the audio processing route has accepted a packet using the requested state.
+        }
+
+        internal static void NativeSurroundUpmixCompleted(ulong requestId, int enabled, int success)
+        {
+            // The native callback may run on the audio thread. It only queues work;
+            // dictionary access, native status queries and MessagePort sends happen
+            // on a managed ThreadPool worker.
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                var completion = (SurroundUpmixCompletion)state;
+                SurroundUpmixPendingRequest request = null;
+                string responseStatus = "error";
+                string responsePayload = "{\"error\":\"audio_processing_rejected\"}";
+                bool requestRemoved = false;
+                bool responseAttempted = false;
+                try
+                {
+                    lock (SurroundUpmixRequestGate)
+                    {
+                        // Lookup and removal are one atomic ownership transfer. A
+                        // second completion or FAILED poll cannot claim this request.
+                        if (!SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                            return;
+
+                        EngineApi engine = _engine;
+                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 16;
+                        bool finalSuccess = engine != null &&
+                            SurroundUpmixFailure.CompletionSucceeded(completion.Success, status) &&
+                            request.Enabled == (completion.Enabled != 0);
+                        SurroundUpmixRequests.Remove(completion.RequestId);
+                        requestRemoved = true;
+
+                        if (finalSuccess)
+                        {
+                            responseStatus = "ok";
+                            responsePayload = "{\"status\":" +
+                                status.ToString(CultureInfo.InvariantCulture) + "}";
+                        }
+                    }
+
+                    // MessagePort delivery is outside the gate; it cannot stall
+                    // ownership transfer for other requests or the FAILED poll.
+                    responseAttempted = true;
+                    Respond(request.AppId, request.RemotePort, request.MessageId,
+                        responseStatus, responsePayload);
+                }
+                catch (Exception ex)
+                {
+                    if (!responseAttempted)
+                    {
+                        if (!requestRemoved)
+                        {
+                            lock (SurroundUpmixRequestGate)
+                            {
+                                if (SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                                {
+                                    SurroundUpmixRequests.Remove(completion.RequestId);
+                                    requestRemoved = true;
+                                }
+                                else
+                                {
+                                    request = null;
+                                }
+                            }
+                        }
+                        if (request != null)
+                        {
+                            try
+                            {
+                                responseAttempted = true;
+                                Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                                    "{\"error\":\"audio_processing_rejected\"}");
+                            }
+                            catch (Exception responseException)
+                            {
+                                Log.Error("WMP surround upmix completion error response failed: " +
+                                    responseException.Message);
+                            }
+                        }
+                    }
+                    Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
+                }
+            }, new SurroundUpmixCompletion(requestId, enabled, success));
+        }
+
+        private sealed class SurroundUpmixCompletion
+        {
+            internal readonly ulong RequestId;
+            internal readonly int Enabled;
+            internal readonly int Success;
+
+            internal SurroundUpmixCompletion(ulong requestId, int enabled, int success)
+            {
+                RequestId = requestId;
+                Enabled = enabled;
+                Success = success;
+            }
+        }
+
+        private static void ResolvePendingSurroundUpmixRequestsAsFailed()
+        {
+            List<SurroundUpmixPendingRequest> failedRequests;
+            lock (SurroundUpmixRequestGate)
+            {
+                failedRequests = new List<SurroundUpmixPendingRequest>(SurroundUpmixRequests.Values);
+                SurroundUpmixRequests.Clear();
+            }
+
+            // MessagePort delivery can block or throw. Never hold the request gate
+            // while responding; the dispatcher attempts every claimed request and
+            // isolates each delivery exception so the FAILED event is still emitted.
+            SurroundUpmixPendingRequestDispatcher.Dispatch(
+                failedRequests,
+                delegate(SurroundUpmixPendingRequest request)
+                {
+                    Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                        "{\"error\":\"audio_processing_rejected\"}");
+                },
+                delegate(SurroundUpmixPendingRequest request, Exception ex)
+                {
+                    Log.Error("WMP could not reject pending surround upmix request: " + ex.Message);
+                });
+        }
+
+
         private static void ToggleStats(string appId, string remotePort, string id)
         {
             bool enabled;
@@ -1291,6 +1522,7 @@ namespace MoonlightWmpHost
                             _statsSnapshotPending = true;
                             StatsStateChanged.Set();
                             if (_engine != null) _engine.SetPerformanceStatsEnabled(1);
+                            SetHardwareMetricsPollingEnabled(true);
 
                             Event(appId, remotePort, "StatsStateMsg: 1", null);
                         }
@@ -1307,6 +1539,7 @@ namespace MoonlightWmpHost
                         StatsStateChanged.Set();
                     }
                     if (_engine != null) _engine.SetPerformanceStatsEnabled(0);
+                    SetHardwareMetricsPollingEnabled(false);
 
                     // Drain any sampling pass that was already in progress before
                     // publishing the hide transition to the WebApp.
@@ -1641,7 +1874,9 @@ namespace MoonlightWmpHost
                 }
 
                 _workerActive = true;
+                SurroundUpmixFailure.Reset();
                 _activeSessionId = request.SessionId;
+                _activeDebugMode = request.DebugMode != 0;
                 _stopRequested = false;
                 _statsEnabled = false;
                 _statsSnapshotPending = false;
@@ -1683,51 +1918,6 @@ namespace MoonlightWmpHost
             }
         }
 
-        private static void TransitionHidden(Bundle bundle, string appId,
-                                              string remotePort, string id)
-        {
-            uint sessionId;
-            EngineApi engine;
-            if (!TryUInt(Arg(bundle, "sessionId"), out sessionId) || sessionId == 0)
-            {
-                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_session_id\"}");
-                return;
-            }
-
-            lock (Gate)
-            {
-                if (!_workerActive || _stopRequested ||
-                    _activeSessionId != sessionId || _engine == null)
-                {
-                    Respond(appId, remotePort, id, "error", "{\"error\":\"stale_session\"}");
-                    return;
-                }
-                engine = _engine;
-            }
-
-            int result;
-            try { result = engine.TransitionHidden(); }
-            catch (Exception ex)
-            {
-                Log.Error("WMP startup transition acknowledgement failed: " + ex);
-                Respond(appId, remotePort, id, "error", "{\"error\":\"activation_failed\"}");
-                return;
-            }
-
-            if (result == 0)
-            {
-                Log.Info("WMP_LIFECYCLE startup_transition_hidden session_id=" +
-                    sessionId.ToString(CultureInfo.InvariantCulture));
-                Respond(appId, remotePort, id, "ok", "{\"activated\":true}");
-            }
-            else
-            {
-                Log.Error("WMP_LIFECYCLE startup_transition_activation_rejected session_id=" +
-                    sessionId.ToString(CultureInfo.InvariantCulture) + " result=" +
-                    result.ToString(CultureInfo.InvariantCulture));
-                Respond(appId, remotePort, id, "error", "{\"error\":\"startup_not_ready\"}");
-            }
-        }
 
         private static void StopSession(string appId, string remotePort, string id)
         {
@@ -1807,6 +1997,216 @@ namespace MoonlightWmpHost
             }
         }
 
+        private static void StartHardwareMetricsWorker(StartRequest request, string appId, string remotePort)
+        {
+            if (request == null || !request.HostUsageStatsEnabled ||
+                !request.HardwareMetricsSupported)
+                return;
+            if (String.IsNullOrEmpty(request.HardwareMetricsUrl) ||
+                String.IsNullOrEmpty(request.HardwareMetricsPpk) || _engine == null ||
+                _engine.CreateHttpRequestContext == null ||
+                _engine.CancelHttpRequestContext == null ||
+                _engine.ResetHttpRequestContext == null ||
+                _engine.FreeHttpRequestContext == null ||
+                _engine.OpenUrlWithContext == null)
+            {
+                request.HardwareMetricsSupported = false;
+                return;
+            }
+
+            lock (HardwareMetricsRequestGate)
+            {
+                _hardwareMetricsUrl = request.HardwareMetricsUrl;
+                _hardwareMetricsPpk = request.HardwareMetricsPpk;
+                _hardwareMetricsRequestContext = IntPtr.Zero;
+            }
+            HardwareMetricsEnabled.Reset();
+            HardwareMetricsStop.Reset();
+            try
+            {
+                _hardwareMetricsThread = new Thread(delegate()
+                {
+                    RunHardwareMetricsLoop(appId, remotePort, request.SessionId);
+                });
+                _hardwareMetricsThread.IsBackground = true;
+                _hardwareMetricsThread.Priority = ThreadPriority.BelowNormal;
+                _hardwareMetricsThread.Name = "WMP-HardwareMetrics";
+                _hardwareMetricsThread.Start();
+            }
+            catch (Exception ex)
+            {
+                _hardwareMetricsThread = null;
+                request.HardwareMetricsSupported = false;
+                Log.Error("WMP hardware metrics worker could not start: " + ex.Message);
+            }
+        }
+
+        private static void SetHardwareMetricsPollingEnabled(bool enabled)
+        {
+            if (enabled)
+            {
+                if (_hardwareMetricsThread != null && _hardwareMetricsThread.IsAlive)
+                    HardwareMetricsEnabled.Set();
+                return;
+            }
+
+            HardwareMetricsEnabled.Reset();
+            lock (HardwareMetricsRequestGate)
+            {
+                if (_hardwareMetricsRequestContext != IntPtr.Zero && _engine != null)
+                {
+                    try { _engine.CancelHttpRequestContext(_hardwareMetricsRequestContext); }
+                    catch (Exception ex) { Log.Error("WMP hardware metrics cancellation failed: " + ex.Message); }
+                }
+            }
+        }
+
+        private static void StopHardwareMetricsWorker()
+        {
+            HardwareMetricsEnabled.Reset();
+            HardwareMetricsStop.Set();
+            lock (HardwareMetricsRequestGate)
+            {
+                if (_hardwareMetricsRequestContext != IntPtr.Zero && _engine != null)
+                {
+                    try { _engine.CancelHttpRequestContext(_hardwareMetricsRequestContext); }
+                    catch (Exception ex) { Log.Error("WMP hardware metrics shutdown cancellation failed: " + ex.Message); }
+                }
+            }
+
+            Thread worker = _hardwareMetricsThread;
+            if (worker != null && worker != Thread.CurrentThread && worker.IsAlive)
+                worker.Join();
+            _hardwareMetricsThread = null;
+            lock (HardwareMetricsRequestGate)
+            {
+                _hardwareMetricsRequestContext = IntPtr.Zero;
+                _hardwareMetricsUrl = null;
+                _hardwareMetricsPpk = null;
+            }
+        }
+
+        private static int ReadHardwareMetricsInterval(string json)
+        {
+            if (String.IsNullOrEmpty(json)) return 1000;
+            int key = json.IndexOf("\"interval_ms\"", StringComparison.Ordinal);
+            if (key < 0) return 1000;
+            int colon = json.IndexOf(':', key);
+            if (colon < 0) return 1000;
+            int end = colon + 1;
+            while (end < json.Length && Char.IsWhiteSpace(json[end])) end++;
+            int start = end;
+            while (end < json.Length && Char.IsDigit(json[end])) end++;
+            int value;
+            if (end == start || !Int32.TryParse(json.Substring(start, end - start), out value))
+                return 1000;
+            return Math.Max(500, Math.Min(10000, value));
+        }
+
+        private static void RunHardwareMetricsLoop(string appId, string remotePort, uint sessionId)
+        {
+            int intervalMs = 1000;
+            WaitHandle[] waitHandles = new WaitHandle[] { HardwareMetricsStop, HardwareMetricsEnabled };
+            EngineApi engine = _engine;
+            if (engine == null) return;
+
+            // Match EMSS: one context (and one libcurl easy handle/connection cache)
+            // belongs to this worker for its entire lifetime.
+            IntPtr context = engine.CreateHttpRequestContext();
+            if (context == IntPtr.Zero)
+            {
+                Log.Error("WMP hardware metrics HTTP context could not be created");
+                return;
+            }
+
+            lock (HardwareMetricsRequestGate)
+            {
+                _hardwareMetricsRequestContext = context;
+            }
+
+            try
+            {
+                while (true)
+                {
+                    int state = WaitHandle.WaitAny(waitHandles);
+                    if (state == 0 || HardwareMetricsStop.WaitOne(0)) break;
+                    if (!HardwareMetricsEnabled.WaitOne(0)) continue;
+
+                    string url;
+                    string ppk;
+                    lock (HardwareMetricsRequestGate)
+                    {
+                        // Serialize reset against cancellation from hide/stop. A
+                        // cancellation that follows this reset must remain effective.
+                        if (HardwareMetricsStop.WaitOne(0) ||
+                            !HardwareMetricsEnabled.WaitOne(0))
+                            continue;
+                        engine.ResetHttpRequestContext(context);
+                        url = _hardwareMetricsUrl;
+                        ppk = _hardwareMetricsPpk;
+                    }
+
+                    IntPtr output = IntPtr.Zero;
+                    int outputLength = 0;
+                    int result = -1;
+                    string response = null;
+                    try
+                    {
+                        if (HardwareMetricsEnabled.WaitOne(0) && !HardwareMetricsStop.WaitOne(0))
+                        {
+                            result = engine.OpenUrlWithContext(
+                                url, ppk, context, 2500, out output, out outputLength);
+                            if (result == 0 && output != IntPtr.Zero && outputLength > 0 &&
+                                outputLength <= 65536)
+                            {
+                                byte[] bytes = new byte[outputLength];
+                                Marshal.Copy(output, bytes, 0, outputLength);
+                                response = Encoding.UTF8.GetString(bytes);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error("WMP hardware metrics request failed: " + ex.Message);
+                    }
+                    finally
+                    {
+                        if (output != IntPtr.Zero)
+                        {
+                            try { engine.Free(output); }
+                            catch (Exception ex) { Log.Error("WMP hardware metrics response release failed: " + ex.Message); }
+                        }
+                    }
+
+                    if (!HardwareMetricsStop.WaitOne(0) &&
+                        HardwareMetricsEnabled.WaitOne(0) &&
+                        !String.IsNullOrEmpty(response) &&
+                        response.IndexOf("\"version\"", StringComparison.Ordinal) >= 0 &&
+                        response.IndexOf("\"gpus\"", StringComparison.Ordinal) >= 0)
+                    {
+                        intervalMs = ReadHardwareMetricsInterval(response);
+                        SendStatsEventIfEnabled(appId, remotePort,
+                            "HardwareMetricsMsg: " +
+                            sessionId.ToString(CultureInfo.InvariantCulture) + "|" + response, null);
+                    }
+
+                    if (HardwareMetricsStop.WaitOne(intervalMs)) break;
+                    // The enabled event is reset immediately on hide. Returning to the
+                    // top waits for a new overlay request instead of issuing background polls.
+                }
+            }
+            finally
+            {
+                lock (HardwareMetricsRequestGate)
+                {
+                    if (_hardwareMetricsRequestContext == context)
+                        _hardwareMetricsRequestContext = IntPtr.Zero;
+                }
+                try { engine.FreeHttpRequestContext(context); }
+                catch (Exception ex) { Log.Error("WMP hardware metrics context release failed: " + ex.Message); }
+            }
+        }
+
         private static bool StopWasRequested()
         {
             lock (Gate) return _stopRequested;
@@ -1821,8 +2221,6 @@ namespace MoonlightWmpHost
             DateTime nextStatsMessage = DateTime.UtcNow;
             uint lastReportedPlayerErrors = 0;
             string lastSessionInfoMessage = null;
-            bool startupSyncDegradedObserved = false;
-            bool startupSyncRecoveryReported = false;
             int lastSessionRequestedAudioQuality = Int32.MinValue;
             int lastSessionHostReportedAudioQuality = Int32.MinValue;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
@@ -1839,33 +2237,6 @@ namespace MoonlightWmpHost
                     {
                         nextStatsMessage = DateTime.UtcNow;
                         continue;
-                    }
-                    try
-                    {
-                        lock (StatsCollectionGate)
-                        {
-                            if (_engine == null || _engine.Running() == 0) break;
-                            int syncStatus = _engine.VideoSyncStatus();
-                            if (syncStatus == 3) startupSyncDegradedObserved = true;
-                            // With the overlay hidden, consume NUDGE diagnostics only
-                            // while a degraded startup is awaiting recovery.
-                            if (startupSyncDegradedObserved && !startupSyncRecoveryReported)
-                            {
-                                var diagnostic = new EngineApi.NudgeDiagnostic();
-                                diagnostic.StructSize = Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
-                                diagnostic.CatchupCompleted = 0;
-                                if (_engine.GetNudgeDiagnostic(ref diagnostic) == 0 &&
-                                    diagnostic.State == 2)
-                                {
-                                    Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
-                                    startupSyncRecoveryReported = true;
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error("WMP startup synchronization observer failed: " + ex.Message);
                     }
                     nextStatsMessage = DateTime.UtcNow;
                     continue;
@@ -1897,33 +2268,27 @@ namespace MoonlightWmpHost
                         continue;
                     }
 
-                    // This is the sole native NUDGE-observer consumer. The native
-                    // getter drains the sampler's SPSC queue before evaluating once.
-                    var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
-                    nudgeDiagnostic.StructSize =
-                        Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
-                    nudgeDiagnostic.CatchupCompleted = 0;
-                    int syncStatusForRecovery = _engine.VideoSyncStatus();
-                    if (syncStatusForRecovery == 3) startupSyncDegradedObserved = true;
-                    if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
+                    // NUDGE diagnostics are sampled independently of the visible
+                    // statistics rows and never change the native correction policy.
+                    if (_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null)
                     {
-                        if (startupSyncDegradedObserved && !startupSyncRecoveryReported &&
-                            nudgeDiagnostic.State == 2)
+                        var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
+                        nudgeDiagnostic.StructSize =
+                            Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
+                        if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
                         {
-                            Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
-                            startupSyncRecoveryReported = true;
+                            string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
+                                nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
+                            SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
                         }
-                        string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
-                            nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
-                        SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
                     }
 
                     lock (Gate) collectStats = _statsEnabled;
@@ -1952,7 +2317,8 @@ namespace MoonlightWmpHost
                         ? _engine.TakeOpusSoftwareDecodeAverageUs() : 0;
                     var captureTiming = new EngineApi.CaptureTimingInfo();
                     captureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
-                    if (_engine.GetCaptureTimingInfo(ref captureTiming) != 0)
+                    if (request.HostUsageStatsEnabled &&
+                        _engine.GetCaptureTimingInfo(ref captureTiming) != 0)
                         captureTiming = new EngineApi.CaptureTimingInfo();
 
                     // Only publish a session snapshot after the registered video
@@ -1972,7 +2338,7 @@ namespace MoonlightWmpHost
                         {
                             string sessionInfo = "StatsSessionInfoMsg: v1|" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
-                                (captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
+                                (request.HostUsageStatsEnabled && captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
                                 FormatSessionInfo(request, streamInfo,
                                     requestedAudioQuality, hostReportedAudioQuality);
                             if (SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))
@@ -2011,11 +2377,15 @@ namespace MoonlightWmpHost
                         streamInfo.VideoDroppedFramesInterval.ToString(CultureInfo.InvariantCulture) + "," +
                         streamInfo.AudioFecRecovered.ToString(CultureInfo.InvariantCulture) + "," +
                         streamInfo.AudioFecFailed.ToString(CultureInfo.InvariantCulture) + "," +
-                        streamInfo.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.SampleCount.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.MinLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.MaxLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
-                        captureTiming.AverageLatencyUs.ToString(CultureInfo.InvariantCulture);
+                        streamInfo.AudioFecOutOfOrder.ToString(CultureInfo.InvariantCulture);
+                    if (request.HostUsageStatsEnabled)
+                    {
+                        graphMessage += "," +
+                            captureTiming.SampleCount.ToString(CultureInfo.InvariantCulture) + "," +
+                            captureTiming.MinLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
+                            captureTiming.MaxLatencyUs.ToString(CultureInfo.InvariantCulture) + "," +
+                            captureTiming.AverageLatencyUs.ToString(CultureInfo.InvariantCulture);
+                    }
                     SendStatsEventIfEnabled(appId, remotePort, graphMessage, null);
 
                     // Match EMSS: the first snapshot is reveal-ready only when it contains
@@ -2028,7 +2398,7 @@ namespace MoonlightWmpHost
                         streamInfo.VideoDroppedFramesInterval > 0 ||
                         streamInfo.NetworkRttMs > 0 ||
                         streamInfo.HostLatencyMaxTenthsMs > 0 ||
-                        captureTiming.SampleCount > 0 ||
+                        (request.HostUsageStatsEnabled && captureTiming.SampleCount > 0) ||
                         streamInfo.AudioFecRecovered > 0 ||
                         streamInfo.AudioFecFailed > 0 ||
                         streamInfo.AudioFecOutOfOrder > 0;
@@ -2051,9 +2421,7 @@ namespace MoonlightWmpHost
             _activeSessionRemotePort = remotePort;
             int result = -1;
             bool videoReady = false;
-            int lastStartupSyncStatus = -1;
             bool startupWatchdogRearmedAtVideoStart = false;
-            bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
@@ -2076,16 +2444,7 @@ namespace MoonlightWmpHost
                     "; bitrateKbps=" + request.Bitrate.ToString(CultureInfo.InvariantCulture) +
                     "; audio=" + (request.AudioEnabled != 0 ? "enabled" : "disabled") +
                     "; gameMode=" + (request.GameMode != 0 ? "on" : "off"));
-                bool audioSyncPolicyEnabled = request.AudioEnabled != 0 &&
-                    request.AudioSyncEnabled != 0;
-                bool audioSyncDiagnosticsEnabled = request.DebugMode != 0 &&
-                    audioSyncPolicyEnabled;
-                RecordDiagnostic("audio sync policy: " +
-                    (audioSyncPolicyEnabled ? "enabled" : "disabled"));
-                RecordDiagnostic("audio sync diagnostics: " +
-                    (audioSyncDiagnosticsEnabled ? "enabled" : "disabled"));
-                RecordDiagnostic("frame pacing: " +
-                    (request.FramePacing != 0 ? "enabled" : "disabled"));
+                RecordDiagnostic("native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll");
                 startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
                 if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))
                 {
@@ -2115,18 +2474,17 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioConfig = request.AudioConfig;
                 nativeConfig.FullRange = request.FullRange;
                 nativeConfig.AudioEnabled = request.AudioEnabled;
-                nativeConfig.GameMode = request.GameMode;
                 nativeConfig.DebugMode = request.DebugMode;
-                nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
-                nativeConfig.FramePacingEnabled = request.FramePacing;
                 nativeConfig.DolbyPassthroughEnabled = request.OpticalOutputEnabled;
                 nativeConfig.PerformanceStatsEnabled = 0;
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
+                nativeConfig.GameMode = request.GameMode;
+                nativeConfig.ReservedLowLatencyMode = 0;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));
-                // Flush startup callbacks immediately after the blocking native
+                // Deliver startup diagnostics immediately after the blocking native
                 // startup call returns; do not wait for the periodic fallback.
                 SendNewNativeDiagnosticLogs(appId, remotePort);
                 // The Debug Mode WebApp can now retrieve the native startup trace,
@@ -2152,6 +2510,10 @@ namespace MoonlightWmpHost
                     return;
                 }
 
+                bool lowLatencyModeActive = _engine.GetLowLatencyModeActive() != 0;
+                Event(appId, remotePort, "GameModeStatus: " +
+                    (lowLatencyModeActive ? "1" : "0"), null);
+
                 if (DateTime.UtcNow >= startupDeadline)
                 {
                     startupTimedOut = true;
@@ -2176,14 +2538,54 @@ namespace MoonlightWmpHost
                     return;
                 }
 
+                // The hardware worker waits idle until the statistics overlay is requested.
+                // Its HTTPS request path has independent cancellation and does not use the
+                // serialized native HTTP gate used by session-control operations.
+                StartHardwareMetricsWorker(request, appId, remotePort);
+
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
-                Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
+                bool startupSyncApplicable = !lowLatencyModeActive;
+                bool startupSyncDegradedReported = false;
+                int lastStartupSyncStatus = -1;
+                if (startupSyncApplicable)
+                    Event(appId, remotePort,
+                        "StartupSyncMsg: Synchronizing the stream startup...", null);
 
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
+
+                    int syncStatus = _engine.VideoSyncStatus();
+                    if (startupSyncApplicable && syncStatus != lastStartupSyncStatus)
+                    {
+                        if (syncStatus == 3 && !startupSyncDegradedReported)
+                        {
+                            Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
+                            startupSyncDegradedReported = true;
+                        }
+                        else if (syncStatus == 1)
+                        {
+                            Event(appId, remotePort,
+                                startupSyncDegradedReported
+                                    ? "StartupSyncRecoveredMsg:"
+                                    : "StartupSyncDoneMsg:", null);
+                            startupSyncDegradedReported = false;
+                        }
+                        lastStartupSyncStatus = syncStatus;
+                    }
+
+                    // Failure is persistent in the native processor. Poll only while
+                    // the control MessagePort exists; no native callback performs IPC.
+                    SurroundUpmixFailure.PollDetailed(_port != null,
+                        delegate { return _engine.GetSurroundUpmixStatus(); },
+                        delegate { return _engine.GetSurroundUpmixFailureDetail(); },
+                        ResolvePendingSurroundUpmixRequestsAsFailed,
+                        delegate(string detail)
+                        {
+                            Event(appId, remotePort, "surroundUpmixFailed", detail);
+                        });
                     if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
                     {
                         startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
@@ -2294,22 +2696,9 @@ namespace MoonlightWmpHost
                                 ambilightColorSpace.ToString(CultureInfo.InvariantCulture) + "|" +
                                 (ambilightFullRange ? "1" : "0"), null);
                         }
-                        // Reveal video immediately; the deferred AVOC worker reports
-                        // its setter-confirmed state asynchronously below.
+                        // Reveal video immediately after native video readiness is confirmed.
                         Event(appId, remotePort, "displayVideo", null);
 
-                        // Publish the terminal startup-sync state before starting the
-                        // independent observer worker, so a fast NUDGE recovery cannot
-                        // overtake the DEGRADED notification on the UI message port.
-                        int startupSyncStatusAtVideoReady = _engine.VideoSyncStatus();
-                        if (startupSyncStatusAtVideoReady != lastStartupSyncStatus)
-                        {
-                            if (startupSyncStatusAtVideoReady == 3)
-                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
-                            else if (startupSyncStatusAtVideoReady == 1)
-                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                            lastStartupSyncStatus = startupSyncStatusAtVideoReady;
-                        }
 
                         statsStop.Reset();
                         statsThread = new Thread(delegate()
@@ -2372,19 +2761,25 @@ namespace MoonlightWmpHost
 
                             var layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
                             layoutCaptureTiming.StructSize = Marshal.SizeOf(typeof(EngineApi.CaptureTimingInfo));
-                            if (_engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
+                            if (request.HostUsageStatsEnabled &&
+                                _engine.GetCaptureTimingInfo(ref layoutCaptureTiming) != 0)
                                 layoutCaptureTiming = new EngineApi.CaptureTimingInfo();
-                            bool captureTimingSupported = layoutCaptureTiming.Supported != 0;
+                            bool captureTimingSupported = request.HostUsageStatsEnabled &&
+                                layoutCaptureTiming.Supported != 0;
                             if (captureTimingSupported)
                                 layoutRows.Add("captureTiming");
 
                             string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) +
-                                ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
+                                ",\"complete\":true,\"engine\":\"WMP\",\"nudgeActive\":" +
+                                (!lowLatencyModeActive ? "true" : "false") +
+                                ",\"audioEnabled\":" +
                                 (layoutAudioEnabled ? "true" : "false") +
                                 ",\"slowOpusActive\":false" +
                                 ",\"captureTimingSupported\":" +
                                 (captureTimingSupported ? "true" : "false") +
+                                ",\"hardwareMetricsSupported\":" +
+                                (request.HardwareMetricsSupported ? "true" : "false") +
                                 ",\"rows\":[\"" + string.Join("\",\"", layoutRows.ToArray()) + "\"]," +
                                 "\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
                                 "\"graphs\":[\"network\",\"hostLatency\"" +
@@ -2395,28 +2790,7 @@ namespace MoonlightWmpHost
                         }
                     }
 
-                    if (videoReady)
-                    {
-                        int startupSyncStatus = _engine.VideoSyncStatus();
-                        if (startupSyncStatus != lastStartupSyncStatus)
-                        {
-                            if (startupSyncStatus == 3)
-                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
-                            else if (startupSyncStatus == 1)
-                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                            lastStartupSyncStatus = startupSyncStatus;
-                        }
-                    }
-                    if (videoReady && !gameModeStatusPublished)
-                    {
-                        int cloudGameModeStatus = _engine.GetCloudGameModeStatus();
-                        if (cloudGameModeStatus >= 0)
-                        {
-                            Event(appId, remotePort, "GameModeStatus: " +
-                                (cloudGameModeStatus != 0 ? "1" : "0"), null);
-                            gameModeStatusPublished = true;
-                        }
-                    }
+
                     if (DateTime.UtcNow >= nextStatsMessage)
                     {
                         // Encryption status belongs to the stream transition, not to
@@ -2469,6 +2843,7 @@ namespace MoonlightWmpHost
                     (String.IsNullOrEmpty(diagnostic) ? String.Empty : ", diagnostic=" + diagnostic));
                 statsStop.Set();
                 if (statsThread != null && statsThread.IsAlive) statsThread.Join();
+                StopHardwareMetricsWorker();
                 Log.Info("WMP_LIFECYCLE engine_stop_after_loop_begin");
                 _engine.Stop();
                 Log.Info("WMP_LIFECYCLE engine_stop_after_loop_complete");
@@ -2481,6 +2856,7 @@ namespace MoonlightWmpHost
                 Log.Error("WMP_LIFECYCLE session_worker_exception " + ex);
                 statsStop.Set();
                 if (statsThread != null) statsThread.Join();
+                StopHardwareMetricsWorker();
                 try { _engine.Stop(); } catch (Exception stopError) {
                     Log.Error("WMP_LIFECYCLE engine_stop_after_exception_failed " + stopError);
                 }
@@ -2494,6 +2870,7 @@ namespace MoonlightWmpHost
             {
                 statsStop.Set();
                 if (statsThread != null && statsThread.IsAlive) statsThread.Join();
+                StopHardwareMetricsWorker();
                 Log.Info("WMP_LIFECYCLE session_worker_finally_begin");
                 lock (Gate)
                 {

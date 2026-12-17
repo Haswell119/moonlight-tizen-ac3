@@ -10,8 +10,14 @@ const platformSource = fs.readFileSync(path.join(__dirname, '../wasm/platform/in
 const messagesSource = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
 const ppiSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/PpiCapture.cs'), 'utf8');
 const serviceSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/Program.cs'), 'utf8');
+const captureSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlaneCapture.cs'), 'utf8');
 const samplerSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/PpiSampler.cs'), 'utf8');
 const outputSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/WledOutput.cs'), 'utf8');
+const preloadSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlanePreload.cs'), 'utf8');
+const hdrSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlaneHdr.cs'), 'utf8');
+const hdrSelfTestSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/VideoPlaneHdrSelfTest.cs'), 'utf8');
+const projectSource = fs.readFileSync(path.join(__dirname, '../ambilight-service/TizenAmbilight.csproj'), 'utf8');
+const packageSource = fs.readFileSync(path.join(__dirname, '../scripts/package-hybrid-wgt.sh'), 'utf8');
 
 // Startup-order regression checks: both readiness events converge on one
 // guarded coordinator, which starts the optional service at most once.
@@ -39,6 +45,29 @@ assert(messagesSource.includes('window._ambilightStreamStartRequested = false;')
   messagesSource.includes('window._streamConnectionEstablished = false;') &&
   messagesSource.includes('window._ambilightColorProfile = null;'),
   'a new stream must reset the coordinator state');
+
+// Capture preload, packaging and HDR regression coverage.
+assert(captureSource.includes('libvideo-capture.so.0') &&
+  captureSource.includes('/prd/usr/lib/') &&
+  captureSource.includes('/usr/lib/'),
+  'capture wrapper resolution must cover the Tizen 6/8 SONAME and firmware locations');
+assert(preloadSource.includes('libvideo-capture-impl-sec.so.0.1.0') &&
+  preloadSource.includes('RTLD_GLOBAL') &&
+  preloadSource.includes('Path.Combine(StubDir, TzLib)'),
+  'capture preload must probe SEC library paths and verify the bundled upstream stub');
+assert(projectSource.includes('TizenTpkFiles Include="res/libtzcapturec.so"') &&
+  packageSource.includes('VideoPlanePreload.cs') &&
+  packageSource.includes('VideoPlaneHdr.cs') &&
+  packageSource.includes('VideoPlaneHdrSelfTest.cs') &&
+  packageSource.includes('base64 --decode ambilight-service/res/libtzcapturec.so.b64') &&
+  packageSource.includes('sha256sum -c -') &&
+  packageSource.includes('Verified upstream libtzcapturec.so in Ambilight TPK'),
+  'the hybrid packager must stage every new capture source and verify the stub in the TPK');
+assert(hdrSource.includes('PqDecodeLinear') &&
+  hdrSource.includes('LinearHdrDecode') &&
+  hdrSelfTestSource.includes('Q60T red saturation regression') &&
+  hdrSelfTestSource.includes('HDR vectors'),
+  'the per-channel linear-light HDR decoder must retain an executable regression self-test');
 
 // PPI remains an explicit diagnostic backend until hardware validation is complete.
 assert(ppiSource.includes('libvideoenhance.so') &&
@@ -69,7 +98,8 @@ assert(!serviceSource.includes('PpiCapture.Read(') ||
   serviceSource.indexOf('PpiCapture.Read(') > serviceSource.indexOf('command, "ppi-probe"'),
   'PPI reads must not be wired into the automatic video-plane capture loop');
 
-function createEnvironment(platformVersion) {
+function createEnvironment(platformVersion, behavior) {
+  behavior = behavior || {};
   let running = [];
   let nextId = 0;
   const commands = [];
@@ -112,16 +142,20 @@ function createEnvironment(platformVersion) {
         success();
         setTimeout(() => {
           let replyData;
+          const failed = (command === 'start' && behavior.failStart) ||
+            (command === 'stop' && behavior.failStop) ||
+            (command === 'shutdown' && behavior.failShutdown);
           if (command === 'initialize' || command === 'start') {
             replyData = [
-              {key: 'ok', value: ['true']},
+              {key: 'ok', value: [failed ? 'false' : 'true']},
               {key: 'supported', value: ['true']}
             ];
           } else {
-            replyData = [{key: 'ok', value: ['true']}];
+            replyData = [{key: 'ok', value: [failed ? 'false' : 'true']}];
           }
+          if (failed) replyData.push({key: 'error', value: ['simulated ' + command + ' failure']});
           reply.onsuccess(replyData);
-          if (command === 'initialize' || command === 'shutdown') {
+          if ((command === 'initialize' || command === 'shutdown') && !failed) {
             running = running.filter(item => item.id !== context.id);
           }
         }, 0);
@@ -143,7 +177,7 @@ function createEnvironment(platformVersion) {
 }
 
 (async function() {
-  const env = createEnvironment('6.5');
+  const env = createEnvironment('6.0');
   assert.strictEqual(await env.api.checkPlatformCompatibility(), true);
   assert.deepStrictEqual(env.commands, [],
     'the Tizen-version compatibility check must never launch the native service');
@@ -192,14 +226,64 @@ function createEnvironment(platformVersion) {
     'the Tizen 6.5 capability probe must leave no resident service process');
 
   const tizen60 = createEnvironment('6.0');
-  assert.strictEqual(await tizen60.api.checkPlatformCompatibility(), false,
-    'Tizen 6.0 must fail the minimum platform version check');
+  assert.strictEqual(await tizen60.api.checkPlatformCompatibility(), true,
+    'Tizen 6.0 must pass the minimum platform version check');
   assert.deepStrictEqual(tizen60.commands, [], 'Tizen 6.0 version check must not launch the service');
+  assert.strictEqual(tizen60.running().length, 0,
+    'Tizen 6.0 eligibility must not create a service process outside a stream');
 
   const unsupported = createEnvironment('5.5');
   assert.strictEqual(await unsupported.api.checkPlatformCompatibility(), false);
   assert.deepStrictEqual(unsupported.commands, [],
-    'platforms below Tizen 6.5 must not launch the optional service');
+    'platforms below Tizen 6.0 must not launch the optional service');
+
+  // Turning Ambilight off stops capture but keeps the service scoped to the current
+  // streaming session; stream shutdown then terminates the process.
+  const stoppedDuringStream = createEnvironment('6.0');
+  await stoppedDuringStream.api.start('192.168.0.100', 21324, 73, {hdr: false});
+  await stoppedDuringStream.api.stop();
+  assert.deepStrictEqual(stoppedDuringStream.commands, ['start', 'stop']);
+  assert.strictEqual(stoppedDuringStream.running().length, 1,
+    'stop must stop capture without ending the owning stream service process');
+  assert.strictEqual(stoppedDuringStream.api.isActive(), false);
+  await stoppedDuringStream.api.shutdown();
+  assert.strictEqual(stoppedDuringStream.running().length, 0,
+    'stream shutdown must terminate the service after an earlier stop');
+
+  // A failed start must not claim ownership; stream shutdown still discovers and
+  // terminates the process left by the failed AppControl operation.
+  const failedStart = createEnvironment('6.0', {failStart: true});
+  await assert.rejects(
+    failedStart.api.start('192.168.0.100', 21324, 73, {hdr: true}),
+    /simulated start failure/
+  );
+  assert.strictEqual(failedStart.api.isActive(), false);
+  await failedStart.api.shutdown();
+  assert.deepStrictEqual(failedStart.killed, ['ambilight-1']);
+  assert.strictEqual(failedStart.running().length, 0,
+    'failed start cleanup must not leave a service process beyond the stream');
+
+  // A failed stop/shutdown path falls back to process termination instead of
+  // retaining the native capture worker beyond the session.
+  const failedStop = createEnvironment('6.0', {failStop: true, failShutdown: true});
+  await failedStop.api.start('192.168.0.100', 21324, 73, {hdr: false});
+  await assert.rejects(failedStop.api.stop(), /simulated stop failure/);
+  await failedStop.api.shutdown();
+  assert.deepStrictEqual(failedStop.killed, ['ambilight-1']);
+  assert.strictEqual(failedStop.running().length, 0,
+    'failed graceful stop and shutdown must fall back to process termination');
+
+  const stopBody = serviceSource.slice(
+    serviceSource.indexOf('private void StopCaptureLocked()'),
+    serviceSource.indexOf('private void CaptureLoop()')
+  );
+  assert(stopBody.indexOf('worker.Join()') >= 0 &&
+    stopBody.indexOf('worker.Join()') < stopBody.indexOf('VideoPlaneCapture.Shutdown()'),
+    'native capture resources must not be released before the worker has been joined');
+  assert(serviceSource.includes('try { StopCapture(); } catch { }') &&
+    serviceSource.includes('try { VideoPlaneCapture.Shutdown(); } catch { }') &&
+    serviceSource.includes('protected override void OnTerminate()'),
+    'start/stop/initialize exceptions and application termination must all attempt idempotent cleanup');
 
   const noService = createEnvironment('6.5');
   assert.strictEqual(await noService.api.checkPlatformCompatibility(), true);

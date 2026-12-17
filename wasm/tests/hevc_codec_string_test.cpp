@@ -32,6 +32,49 @@ static bool Check(const char* name, const std::string& spsHex, const char* expec
   return true;
 }
 
+static void AppendBits(std::vector<uint8_t>& out, size_t& bitCount,
+                       uint64_t value, unsigned int count) {
+  for (unsigned int i = 0; i < count; ++i, ++bitCount) {
+    if (bitCount % 8 == 0) out.push_back(0);
+    if ((value >> (count - i - 1)) & 1)
+      out.back() |= static_cast<uint8_t>(1u << (7 - (bitCount % 8)));
+  }
+}
+
+static bool CheckConstraintBytes(const char* name, uint64_t constraints, const char* expected) {
+  // Minimal SPS prefix through general_level_idc; the parser only needs
+  // general_profile_tier_level fields to construct the codec identifier.
+  std::vector<uint8_t> nal{0x42, 0x01};
+  std::vector<uint8_t> rbsp;
+  size_t bitCount = 0;
+  AppendBits(rbsp, bitCount, 0, 4);          // sps_video_parameter_set_id
+  AppendBits(rbsp, bitCount, 0, 3);          // sps_max_sub_layers_minus1
+  AppendBits(rbsp, bitCount, 1, 1);          // sps_temporal_id_nesting_flag
+  AppendBits(rbsp, bitCount, 0, 2);          // general_profile_space
+  AppendBits(rbsp, bitCount, 0, 1);          // general_tier_flag
+  AppendBits(rbsp, bitCount, 1, 5);          // general_profile_idc
+  AppendBits(rbsp, bitCount, 0, 32);         // general_profile_compatibility_flags
+  AppendBits(rbsp, bitCount, constraints, 48); // general_constraint_indicator_flags
+  AppendBits(rbsp, bitCount, 120, 8);        // general_level_idc
+  nal.insert(nal.end(), rbsp.begin(), rbsp.end());
+
+  std::vector<uint8_t> annexB{0, 0, 0, 1};
+  annexB.insert(annexB.end(), nal.begin(), nal.end());
+
+  std::string actual;
+  if (!moonlight::hevc::ExtractHevcSpsCodecStringFromAnnexB(
+        annexB.data(), annexB.size(), actual)) {
+    std::cerr << name << ": synthetic SPS rejected\n";
+    return false;
+  }
+  if (actual != expected) {
+    std::cerr << name << ": expected " << expected << ", got " << actual << "\n";
+    return false;
+  }
+  std::cout << name << ": " << actual << "\n";
+  return true;
+}
+
 int main() {
   // Real SPS NAL units from Eyevinn/mp4ff hevc/sps_test.go.
   // Main 10, 960x540, Level 4.1.
@@ -52,5 +95,16 @@ int main() {
     "42010101400000030000030000030000030096a001e02002207c4e5ad290964b8c0404000003000400000300658017794400014fb1000004c4b3c40",
     "hev1.1.2.L150");
 
-  return main10 && hdr10 && main ? 0 : 1;
+  const bool twoConstraintBytes = CheckConstraintBytes(
+    "Two non-zero constraint bytes", 0xB02300000000ULL,
+    "hev1.1.0.L120.B0.23");
+  const bool threeConstraintBytes = CheckConstraintBytes(
+    "Three non-zero constraint bytes", 0xB02340000000ULL,
+    "hev1.1.0.L120.B0.23.40");
+  const bool internalZeroConstraintByte = CheckConstraintBytes(
+    "Internal zero constraint byte", 0xB00023000000ULL,
+    "hev1.1.0.L120.B0.00.23");
+
+  return main10 && hdr10 && main && twoConstraintBytes &&
+         threeConstraintBytes && internalZeroConstraintByte ? 0 : 1;
 }

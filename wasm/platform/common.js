@@ -238,6 +238,8 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     if (started || completionCalled) return;
 
+    // If the splash module is unavailable, no fadeout can trigger the background hand-off.
+    document.documentElement.classList.add('normal-launch-background-ready');
     window._normalLaunchSplashPreparing = false;
     common.domContentLoaded();
     if (window._normalLaunchWindowLoadPending && typeof window.onload === 'function') {

@@ -2,6 +2,9 @@
 // Build-time logging controls. The release build stays quiet unless DEBUG_MODE is injected by CI.
 var DEBUG_MODE = false;
 var LOG_SHOW_PRIVATE_DATA = false;
+var surroundUpmixFailed = false;
+var surroundUpmixFailureReason = null;
+var surroundUpmixFailureDiagnostic = null;
 
 // Keep normal runtime logs limited to the small set of lifecycle events useful to users.
 (function installRuntimeLogPolicy() {
@@ -378,6 +381,8 @@ function cleanupWmpAfterStartupFailure() {
   if (!transport || typeof transport.abortPreparedStartup !== 'function') {
     return Promise.reject(new Error('WMP cleanup API is unavailable.'));
   }
+  var host = window.api;
+  if (host) host._useNativeWmpStreamHttp = false;
   return transport.abortPreparedStartup();
 }
 
@@ -493,7 +498,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
         });
       });
     };
-    if (typeof showStreamTransitionBackground === 'function') showStreamTransitionBackground(finishFailure);
+    if (typeof showStreamTransitionBackground === 'function') showStreamTransitionBackground(finishFailure, false, true);
     else {
       var layer = document.getElementById('stream-transition-layer');
       if (layer) {
@@ -503,23 +508,20 @@ function streamStartupTimeoutFailure(stage, customMessage) {
       finishFailure();
     }
   };
-  // Preserve EMSS's synchronous failure path; only WMP waits for verified process teardown.
-  var wmpCleanup = cleanupWmpAfterStartupFailure();
-  var remoteAppCleanup = quitRemoteAppAfterStartupFailure();
-  if (wmpCleanup) {
-    wmpCleanup.catch(function(cleanupError) {
-      console.error('[esplusplayer] Complete WMP cleanup after startup timeout failed:', cleanupError);
-      message += ' ' + t('WMP cleanup failed:') + ' ' +
-        (cleanupError && cleanupError.message ? cleanupError.message : String(cleanupError));
-    }).then(function() { return remoteAppCleanup; }).then(finishTimeoutFailure);
-  } else {
-    remoteAppCleanup.then(finishTimeoutFailure);
-  }
+  // Keep the native service alive until the best-effort remote /cancel has
+  // completed; only then may WMP be terminated.
+  quitRemoteAppAfterStartupFailure().then(function() {
+    return cleanupWmpAfterStartupFailure();
+  }).catch(function(cleanupError) {
+    console.error('[esplusplayer] Complete WMP cleanup after startup timeout failed:', cleanupError);
+    message += ' ' + t('WMP cleanup failed:') + ' ' +
+      (cleanupError && cleanupError.message ? cleanupError.message : String(cleanupError));
+  }).then(finishTimeoutFailure);
 }
 
-// Non-timeout host launch failures follow the same transition -> UI -> error-dialog
-// sequence, while retaining the host API status code and its original message.
-function streamStartupApiFailure(host, message, errorCode, apiMessage) {
+// Non-timeout local-service and host API failures share the same transition -> UI
+// -> error-dialog sequence while retaining the originating error details.
+function streamStartupApiFailure(host, message, errorCode, apiMessage, dialogTitle) {
   if (!_directSmartHubLaunch) normalStreamStartupInProgress = false;
   if (streamStartupFailureHandled) return;
   // Direct Smart Hub failures must not enter the normal Apps/Hosts recovery UI.
@@ -532,7 +534,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
   window._streamStartupFailureHandled = true;
   clearStreamStartupWatchdog();
 
-  shutdownAmbilightForStreamIfEnabled('host launch failure');
+  shutdownAmbilightForStreamIfEnabled('stream startup failure');
 
   var numericErrorCode = errorCode == null || errorCode === ''
     ? null : Number(errorCode);
@@ -540,6 +542,8 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
     numericErrorCode = null;
   }
   var rawApiMessage = typeof apiMessage === 'string' ? apiMessage : '';
+  var loadingTitle = dialogTitle || t('Connection Error');
+  var errorDialogTitle = dialogTitle || t('Error');
 
   var finishApiFailure = function() {
     if (_directSmartHubLaunch) {
@@ -547,13 +551,13 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage) {
       return;
     }
 
-    $('#loadingSpinnerTitle').text(t('Connection Error'));
+    $('#loadingSpinnerTitle').text(loadingTitle);
     $('#loadingSpinnerMessage').text(message);
     setInGameState(false);
 
     var showErrorDialog = function() {
       hideStreamTransitionBackground(function() {
-        warningDialog(t('Error'), message, null, true, 'OK', {
+        warningDialog(errorDialogTitle, message, null, true, 'OK', {
           code: numericErrorCode,
           apiMessage: rawApiMessage
         });
@@ -1000,6 +1004,7 @@ document.addEventListener('keydown', preventNativeMetaKeyDefault, true);
 document.addEventListener('keyup', preventNativeMetaKeyDefault, true);
 
 var isDialogOpen = false; // Flag indicating whether the dialog is open, initial value is false
+var streamMenuDialogOpening = false;
 var isPairingInProgress = false; // Flag indicating whether a pairing process is in progress, initial value is false
 var wasPairingCanceled = false; // Flag indicating whether the current pairing process was canceled by the user, initial value is false
 var isGamepadActive = false; // Flag indicating whether the gamepad input is active, initial value is false
@@ -1305,6 +1310,7 @@ function attachListeners() {
   $('#rumbleFeedbackSwitch').on('click', saveRumbleFeedback);
   $('#mouseEmulationSwitch').on('click', saveMouseEmulation);
   $('.mouseEmulationStickMenu li').on('click', saveMouseEmulationStick);
+  $('#leftStickDeadzoneSlider, #rightStickDeadzoneSlider').on('input', saveGamepadDeadzone);
   $('#selectHoldStreamMenuSwitch').on('click', saveSelectHoldStreamMenu);
   $('#flipABfaceButtonsSwitch').on('click', saveFlipABfaceButtons);
   $('#flipXYfaceButtonsSwitch').on('click', saveFlipXYfaceButtons);
@@ -1324,6 +1330,7 @@ function attachListeners() {
   $('#optimizeBitrateSwitch').on('click', saveOptimizeBitrate);
   $('#disableWarningsSwitch').on('click', saveDisableWarnings);
   $('#performanceStatsSwitch').on('click', savePerformanceStats);
+  $('#hostUsageStatsSwitch').on('click', saveHostUsageStats);
   $('#navigationGuideBtn').on('click', navigationGuideDialog);
   $('#checkUpdatesBtn').on('click', checkForAppUpdates);
   $('#automaticUpdateChecksSwitch').on('click', saveAutomaticUpdateChecks);
@@ -1364,6 +1371,8 @@ function attachListeners() {
   registerMenu('selectMouseEmulationStick', Views.SelectMouseEmulationStickMenu);
   registerMenu('selectDolbyChannelLayout', Views.SelectDolbyChannelLayoutMenu);
   registerMenu('selectAudioJitter', Views.SelectAudioJitterMenu);
+  registerMenu('selectLeftStickDeadzone', Views.SelectLeftStickDeadzoneMenu);
+  registerMenu('selectRightStickDeadzone', Views.SelectRightStickDeadzoneMenu);
   registerMenu('selectCodec', Views.SelectCodecMenu);
   registerMenu('selectPerformanceStatsPosition', Views.SelectPerformanceStatsPositionMenu);
   registerMenu('selectPerformanceStatsOpacity', Views.SelectPerformanceStatsOpacityMenu, true);
@@ -2247,9 +2256,6 @@ function refreshHosts() {
 
 // Handle layout elements when displaying the Hosts view
 function showHostsMode(deferAmbientBackgroundActivation) {
-  // The normal theme background is restored only after the stream transition has closed.
-  var backgroundLayer = document.getElementById('background-layer');
-  if (backgroundLayer) backgroundLayer.classList.remove('stream-background-black');
   stopDisabledSwitchAppearanceObserver();
   $('#background-layer').show();
   if (typeof setNavigationSoundEnabled === 'function') setNavigationSoundEnabled(navigationSoundPreferenceEnabled);
@@ -3772,12 +3778,19 @@ function updateGamepadTestStick(stickIndex, x, y) {
   if (!arrow) return;
   x = Number.isFinite(x) ? x : 0;
   y = Number.isFinite(y) ? y : 0;
+  var deadzoneSettings = window.GamepadDeadzone ? window.GamepadDeadzone.getSettings() : { left: 0, right: 0 };
+  var deadzone = stickIndex === 0 ? deadzoneSettings.left : deadzoneSettings.right;
+  if (window.GamepadDeadzone) {
+    var filteredVector = window.GamepadDeadzone.applyVector(x, y, deadzone);
+    x = filteredVector.x;
+    y = filteredVector.y;
+  }
   var magnitude = Math.sqrt(x * x + y * y);
-  if (magnitude < 0.16) {
+  if (magnitude <= 0.0001) {
     arrow.setAttribute('opacity', '0');
     return;
   }
-  var length = Math.min(1, magnitude) * 23;
+  var length = Math.min(1, magnitude) * 28;
   var controllerType = gamepadTestDialogState && gamepadTestDialogState.controllerType;
   var isPlayStation = controllerType === 'ps';
   var isNintendoSwitch = controllerType === 'switch';
@@ -3788,8 +3801,8 @@ function updateGamepadTestStick(stickIndex, x, y) {
   var endX = x / magnitude * length;
   var endY = y / magnitude * length;
   arrow.setAttribute('d', 'M ' + centerX + ' ' + centerY + ' L ' + (centerX + endX) + ' ' + (centerY + endY) +
-    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 6 - endY / length * 4) + ' ' + (-endY / length * 6 + endX / length * 4) +
-    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 6 + endY / length * 4) + ' ' + (-endY / length * 6 - endX / length * 4));
+    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 8 - endY / length * 5) + ' ' + (-endY / length * 8 + endX / length * 5) +
+    ' M ' + (centerX + endX) + ' ' + (centerY + endY) + ' l ' + (-endX / length * 8 + endY / length * 5) + ' ' + (-endY / length * 8 - endX / length * 5));
   arrow.setAttribute('opacity', '1');
 }
 
@@ -5814,7 +5827,11 @@ function showAppsMode(keepInteractionLocked, afterShown, deferPostTransitionActi
   updateGamepadTestButtonVisibility();
   $('#main-content').removeClass('fullscreen');
   $('#listener').removeClass('fullscreen');
-  $('body').css({ background: '', backgroundColor: '' });
+  // Do not restore the body while the closing transition still covers the UI;
+  // hideStreamTransitionBackground() owns that hand-off at the start of its fadeout.
+  if (!streamTransitionVisible && !streamTransitionHiding) {
+    $('body').css({ background: '', backgroundColor: '' });
+  }
 
   showUiLayer('main-ui-layer', afterShown);
   updateConfigSummaryBar();
@@ -5837,6 +5854,9 @@ function showAppsMode(keepInteractionLocked, afterShown, deferPostTransitionActi
 // Complete the non-visual Apps-mode work only after the stream transition has disappeared.
 function finishAppsModeAfterStreamTransition(skipNavigationAudioRestore) {
   // Stream termination is final even when startup never reached video-ready.
+  // Return subsequent UI requests to the regular WASM HTTP path.
+  var streamHost = window.api;
+  if (streamHost) streamHost._useNativeWmpStreamHttp = false;
   // Clear both lifecycle guards before another Smart Hub deeplink is evaluated.
   normalStreamStartupInProgress = false;
   setInGameState(false);
@@ -6171,10 +6191,11 @@ function showApps(host, options) {
               isClickPrevented = true;
               // A click on the currently running app offers Resume or Stop instead of
               // immediately reconnecting to the existing stream.
-              if (host.currentGame == app.id) {
-                showRunningAppDialog(host, app.id, app.title);
+              var cardStartupContext = { currentGame: host.currentGame };
+              if (cardStartupContext.currentGame == app.id) {
+                showRunningAppDialog(host, app.id, app.title, app, cardStartupContext);
               } else {
-                startGame(host, app.id);
+                startGame(host, app.id, app, cardStartupContext);
               }
               // Reset the click flag after 2 second delay
               setTimeout(() => isClickPrevented = false, 2000);
@@ -6600,7 +6621,7 @@ function reconcileVisibleAppGrid(host, freshAppList, keepInteractionLockedOnComp
 window.reconcileVisibleAppGrid = reconcileVisibleAppGrid;
 
 // Offer a direct choice when the selected app is already running on this host.
-function showRunningAppDialog(host, appId, appTitle) {
+function showRunningAppDialog(host, appId, appTitle, appDetails, startupContext) {
   if (window._streamTerminationRecoveryInProgress || isDialogOpen) return;
 
   var overlay = document.getElementById('runningAppDialogOverlay');
@@ -6632,15 +6653,15 @@ function showRunningAppDialog(host, appId, appTitle) {
 
   $('#resumeRunningApp').off('click').on('click', function() {
     closeDialog(false);
-    startGame(host, appId);
+    startGame(host, appId, appDetails, startupContext);
   });
 
   $('#stopRemoteApp').off('click').on('click', function() {
     closeDialog(false);
     // Match the existing Quit Running App action, without asking for confirmation twice.
-    stopGame(api, function() {
+    stopGame(host, function() {
       setTimeout(function() { Navigation.switch(); }, 3000);
-    });
+    }, appDetails);
   });
 }
 
@@ -6934,6 +6955,7 @@ var ambientWebGL2SupportChecked = true;
 var ambientWebGL2Supported = window._ambientWebGL2Supported === true;
 var ambientWebGL2SupportUiInitialized = false;
 var streamTransitionHiding = false;
+var streamTransitionRestoreBodyBackgroundOnHide = false;
 var streamTransitionAfterHiddenCallbacks = [];
 var streamTransitionFirstFrameCallback = null;
 var streamTransitionRevealTimeout = null;
@@ -7217,8 +7239,6 @@ function scheduleStreamTransitionHideAfterVideoReady() {
         // It is the single success boundary used to decide whether startup failures
         // may terminate the remote application later in this session.
         window._streamTransitionHiddenForSession = true;
-        if (typeof renderPendingStartupSyncWarning === 'function')
-          renderPendingStartupSyncWarning();
         var nativeEngineState = typeof window.getStreamingEngineState === 'function'
           ? window.getStreamingEngineState() : null;
         if (nativeEngineState && nativeEngineState.active === 'ESPLUSPLAYER' &&
@@ -7227,54 +7247,6 @@ function scheduleStreamTransitionHideAfterVideoReady() {
           // clock has advanced and the animated transition is now display:none.
           if (typeof markStreamingEngineVideoReady === 'function') markStreamingEngineVideoReady();
 
-          var wmpSessionId = Number(window._wmpActiveSessionId) || 0;
-          var wmpTransport = window.ESPlusPlayerTransport;
-          clearStreamStartupWatchdog();
-          if (!wmpSessionId) return;
-          if (!wmpTransport || typeof wmpTransport.request !== 'function') {
-            streamStartupTimeoutFailure('video',
-              t('Moonlight could not activate the streaming session after the startup transition.'));
-            return;
-          }
-
-          var acknowledgeTransitionHidden = function(attempt) {
-            if (Number(window._wmpActiveSessionId) !== wmpSessionId) return;
-            var acknowledgement;
-            try {
-              acknowledgement = wmpTransport.request('transition_hidden', {sessionId: wmpSessionId});
-            } catch (error) {
-              acknowledgement = Promise.reject(error);
-            }
-            withOperationTimeout(
-              acknowledgement,
-              6000,
-              'WMP transition-hidden acknowledgement'
-            ).then(function(response) {
-              if (Number(window._wmpActiveSessionId) !== wmpSessionId) return;
-              if (response && response.status === 'ok' &&
-                  response.payload && response.payload.activated === true) {
-                if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE && console.debug)
-                  console.debug('[wmp] native session policies enabled after transition hide', {
-                    sessionId: wmpSessionId
-                  });
-              } else {
-                throw new Error('native service rejected transition-hidden acknowledgement');
-              }
-            }).catch(function(error) {
-              if (attempt < 2 && Number(window._wmpActiveSessionId) === wmpSessionId) {
-                window.setTimeout(function() {
-                  acknowledgeTransitionHidden(attempt + 1);
-                }, 250);
-                return;
-              }
-              if (Number(window._wmpActiveSessionId) === wmpSessionId) {
-                console.error('[wmp] Could not activate native session policies after transition hide', error);
-                streamStartupTimeoutFailure('video',
-                  t('Moonlight could not activate the streaming session after the startup transition.'));
-              }
-            });
-          };
-          acknowledgeTransitionHidden(0);
         }
         if (typeof onPerformanceStatsStreamTransitionHidden === 'function') {
           onPerformanceStatsStreamTransitionHidden();
@@ -7436,7 +7408,8 @@ function startStreamEncryptionStatusPolling() {
   pollStreamEncryptionStatus();
 }
 
-function showStreamTransitionBackground(onVisible, showStatusImmediately) {
+function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide) {
+  streamTransitionRestoreBodyBackgroundOnHide = restoreBodyBackgroundOnHide === true && !window._directSmartHubLaunch;
   // A new transition supersedes any delayed hide requested by the previous stream's
   // video-ready callback. In particular, termination must retain the closing layer.
   cancelStreamVideoReadyTransitionHide();
@@ -7454,6 +7427,12 @@ function showStreamTransitionBackground(onVisible, showStatusImmediately) {
   var revealTransitionContent = function() {
     streamTransitionRevealTimeout = null;
     if (!streamTransitionVisible || streamTransitionHiding) return;
+
+    // A normal stream keeps the themed body until its startup transition begins
+    // to appear. Cold Smart Hub launches are transparent from the first paint.
+    if (!showStatusImmediately && !window._directSmartHubLaunch) {
+      $('body').css({ background: 'transparent', backgroundColor: 'transparent' });
+    }
 
     // Promote the transition canvas and its animated status only for this
     // visible interval. The class is removed after the layer is display:none.
@@ -7593,6 +7572,12 @@ function hideStreamTransitionBackground(afterHidden) {
       window.ThemeBackgroundWebGL.init();
     }
 
+    // Restore the document's theme background exactly when the closing transition starts fading out.
+    if (streamTransitionRestoreBodyBackgroundOnHide) {
+      $('body').css({ background: '', backgroundColor: '' });
+      streamTransitionRestoreBodyBackgroundOnHide = false;
+    }
+
     hideUiLayer('stream-transition-layer', function() {
       var hiddenTransitionLayer = document.getElementById('stream-transition-layer');
       if (hiddenTransitionLayer) hiddenTransitionLayer.classList.remove('stream-transition-compositing');
@@ -7638,7 +7623,7 @@ function handleNormalStreamVideoReady() {
   normalStreamStartupInProgress = false;
   if (window._activeStreamingEngine !== 'ESPLUSPLAYER') clearStreamStartupWatchdog();
   window._normalStreamVideoReady = true;
-  $('body, .mdl-layout__container, .mdl-layout, .mdl-layout__content, main, #main-content, #listener').css({
+  $('.mdl-layout__container, .mdl-layout, .mdl-layout__content, main, #main-content, #listener').css({
     background: 'transparent',
     backgroundColor: 'transparent'
   });
@@ -7663,8 +7648,6 @@ function handleDirectSmartHubVideoReady() {
   if (window._activeStreamingEngine !== 'ESPLUSPLAYER') clearStreamStartupWatchdog();
   window._directSmartHubVideoReady = true;
 
-  var body = document.body;
-  if (body) body.style.backgroundColor = 'transparent';
   var video = document.getElementById('wasm_module');
   if (video && !window.isNativeStreamingEngineActive()) {
     video.style.display = '';
@@ -7687,9 +7670,6 @@ function logStreamModeClosing() {
 
 function showStreamMode(streamWidth, streamHeight, startupGeneration) {
   console.log('%c[index.js, showStreamMode]', 'color: green;', 'Entering "Show Stream" mode.');
-  // Keep the interface background black from transition startup through stream teardown.
-  var backgroundLayer = document.getElementById('background-layer');
-  if (backgroundLayer) backgroundLayer.classList.add('stream-background-black');
   // Ambient background teardown is handled by showStreamTransitionBackground()
   // after the transition layer has fully covered the main UI.
   return new Promise(function(resolve, reject) {
@@ -7813,7 +7793,7 @@ function handleOnScreenOverlays() {
 }
 
 // Start the given appID. If another app is running, offer to quit it. Otherwise, if the given app is already running, just resume it.
-function startGame(host, appID) {
+function startGame(host, appID, appDetails, startupContext) {
   // A new launch must not inherit the previous attempt's settings snapshot.
   window._streamStartupSettingsSnapshot = null;
   streamStartupGeneration++;
@@ -7826,8 +7806,16 @@ function startGame(host, appID) {
     if (_directSmartHubLaunch) directSmartHubLaunchFailure(t('The selected host is no longer available on Moonlight.'));
     return;
   }
-  // Cover the complete normal startup lifecycle, including host refresh and the
-  // visible transition before isInGame becomes true.
+  // Keep the Apps-grid running-state snapshot stable while the transition begins.
+  // Background polling is stopped as the stream UI takes ownership.
+  var startupCurrentGame = startupContext && Object.prototype.hasOwnProperty.call(startupContext, 'currentGame')
+    ? startupContext.currentGame
+    : host.currentGame;
+  var useCachedAppStartup = false;
+  var currentGameForStartup = function() {
+    return useCachedAppStartup ? startupCurrentGame : host.currentGame;
+  };
+  // Cover the complete normal startup lifecycle, including the visible transition before isInGame becomes true.
   if (!_directSmartHubLaunch) normalStreamStartupInProgress = true;
   localStorage.setItem('lastOpenedApp_' + host.serverUid, appID);
 
@@ -7852,27 +7840,112 @@ function startGame(host, appID) {
   // Start the audio scheduler of the Web Audio backend while we are still running inside the
   // handler of the key press that started the stream, because the audio context of a device
   // with an autoplay policy can only be created from a user gesture
-  // AudioContext creation must remain in the initiating user gesture. This is
-  // only an activation warm-up; the fresh IndexedDB snapshot below remains the
-  // sole authority for the backend and all stream parameters.
-  if (!_directSmartHubLaunch) {
+  // EMSS needs its Web Audio scheduler primed in the initiating user gesture.
+  // ESPlusPlayer owns its audio path natively and must not initialize the WASM
+  // stream scheduler, even transiently, during its startup lifecycle.
+  var selectedEngineForAudioWarmup = typeof getSelectedStreamingEngine === 'function'
+    ? getSelectedStreamingEngine()
+    : 'EMSS';
+  if (!_directSmartHubLaunch && selectedEngineForAudioWarmup !== 'ESPLUSPLAYER') {
     startAudioScheduler();
   }
 
-  // Refresh the server info, because the user might have quit the game. Defer
-  // invocation so a synchronous host-adapter exception follows the same failure path.
-  withOperationTimeout(
-    Promise.resolve().then(function() { return host.refreshServerInfo(); }),
-    STREAM_OPERATION_TIMEOUTS.hostRefresh,
-    'Host information refresh'
-  ).then(function(ret) {
+  // Resolve the session engine before the first host request. ESPlusPlayer must
+  // have its native service and authenticated HTTP client ready before NvHTTP
+  // performs server-info or application-list requests.
+  var streamSettings = _directSmartHubLaunch ? _directSmartHubStreamSettings : null;
+  var nativeServicePrepared = false;
+  var nativeServicePreparationStarted = false;
+  var abortPreparedNativeService = function() {
+    host._useNativeWmpStreamHttp = false;
+    if (!nativeServicePrepared || !window.ESPlusPlayerTransport ||
+        typeof window.ESPlusPlayerTransport.abortPreparedStartup !== 'function') {
+      return Promise.resolve();
+    }
+    nativeServicePrepared = false;
+    return window.ESPlusPlayerTransport.abortPreparedStartup().catch(function(cleanupError) {
+      console.error('[esplusplayer] Could not clean up WMP after host negotiation failure:', cleanupError);
+    });
+  };
+
+  var startupPreparation = _directSmartHubLaunch
+    ? Promise.resolve(streamSettings)
+    : readStreamingSettingsSnapshot();
+
+  startupPreparation = startupPreparation.then(async function(settings) {
+    if (!settings) throw new Error('Saved streaming settings are unavailable.');
+    streamSettings = settings;
+    window._streamStartupSettingsSnapshot = streamSettings;
+    // Every Apps-card launch uses the host state and app metadata maintained by background polling.
+    // This decision is independent of the streaming engine; only engine preparation differs later.
+    useCachedAppStartup = !!appDetails;
+
+    if (!_directSmartHubLaunch && !useCachedAppStartup && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+      nativeServicePreparationStarted = true;
+      $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
+      var transport = window.ESPlusPlayerTransport;
+      if (!transport || typeof transport.prepare !== 'function') {
+        throw new Error('ESPlusPlayer native service preparation is unavailable.');
+      }
+      await withOperationTimeout(
+        transport.prepare(),
+        STREAM_OPERATION_TIMEOUTS.streamConnection,
+        'Native service preparation'
+      );
+      nativeServicePrepared = true;
+      await withOperationTimeout(
+        initializeESPlusNativeHttp(),
+        STREAM_OPERATION_TIMEOUTS.streamConnection,
+        'Native HTTP credential initialization'
+      );
+      if (!isStreamStartupCurrent(startupGeneration)) {
+        await abortPreparedNativeService();
+        return null;
+      }
+      host._useNativeWmpStreamHttp = true;
+    } else {
+      host._useNativeWmpStreamHttp = false;
+    }
+    return streamSettings;
+  });
+  startupPreparation = startupPreparation.catch(async function(nativePreparationError) {
+    if (!nativeServicePreparationStarted) throw nativePreparationError;
+    if (!isStreamStartupCurrent(startupGeneration)) {
+      await abortPreparedNativeService();
+      return null;
+    }
+    console.error('%c[index.js, startGame]', 'color: red;', 'Could not initialize the native WMP service before host negotiation:', nativePreparationError);
+    var nativeServiceErrorDetail = nativePreparationError && nativePreparationError.message
+      ? nativePreparationError.message : String(nativePreparationError);
+    streamStartupApiFailure(
+      host,
+      t('Could not initialize the native playback service.'),
+      nativePreparationError && nativePreparationError.code,
+      nativeServiceErrorDetail,
+      t('Startup Error')
+    );
+    return null;
+  });
+
+  // App-card launches use the host state already maintained by background polling.
+  // Other entry points retain their existing explicit refresh behavior.
+  startupPreparation.then(function() {
+    if (!isStreamStartupCurrent(startupGeneration) || useCachedAppStartup) return Promise.resolve();
+    return withOperationTimeout(
+      Promise.resolve().then(function() { return host.refreshServerInfo(); }),
+      STREAM_OPERATION_TIMEOUTS.hostRefresh,
+      'Host information refresh'
+    );
+  }).then(function(ret) {
     if (!isStreamStartupCurrent(startupGeneration)) return;
     if (_directSmartHubLaunch) host.online = true;
     // Smart Hub shortcuts are trusted launch requests: do not enumerate the host's
     // app list or perform an app lookup. Supply the title from the tile payload.
-    var requestedAppLookup = _directSmartHubLaunch
-      ? Promise.resolve({ id: appID, title: _directSmartHubLaunch.appName || String(appID) })
-      : host.getAppById(appID);
+    var requestedAppLookup = useCachedAppStartup
+      ? Promise.resolve(appDetails)
+      : (_directSmartHubLaunch
+        ? Promise.resolve({ id: appID, title: _directSmartHubLaunch.appName || String(appID) })
+        : host.getAppById(appID));
     withOperationTimeout(requestedAppLookup, STREAM_OPERATION_TIMEOUTS.appLookup, 'Application lookup').then(async function(appToStart) {
       if (!isStreamStartupCurrent(startupGeneration)) return;
       if (!appToStart) {
@@ -7884,8 +7957,14 @@ function startGame(host, appID) {
         streamStartupTimeoutFailure('connection', t('The host did not return the requested application.'));
         return;
       }
-      if (!_directSmartHubLaunch && host.currentGame != 0 && host.currentGame != appID) {
-        withOperationTimeout(host.getAppById(host.currentGame), STREAM_OPERATION_TIMEOUTS.appLookup, 'Currently running application lookup').then(function(currentApp) {
+      if (!_directSmartHubLaunch && currentGameForStartup() != 0 && currentGameForStartup() != appID) {
+        var cachedCurrentApp = useCachedAppStartup && Array.isArray(host._memCachedApplist)
+          ? host._memCachedApplist.find(function(app) { return Number(app.id) === Number(currentGameForStartup()); })
+          : null;
+        var currentAppLookup = useCachedAppStartup
+          ? Promise.resolve(cachedCurrentApp || { title: String(currentGameForStartup()) })
+          : withOperationTimeout(host.getAppById(currentGameForStartup()), STREAM_OPERATION_TIMEOUTS.appLookup, 'Currently running application lookup');
+        currentAppLookup.then(function(currentApp) {
           if (!isStreamStartupCurrent(startupGeneration)) return;
           // Find the existing overlay and dialog elements
           var quitAppOverlay = document.querySelector('#quitAppDialogOverlay');
@@ -7908,6 +7987,7 @@ function startGame(host, appID) {
             closeUiDialog(quitAppDialog);
             isDialogOpen = false;
             normalStreamStartupInProgress = false;
+            abortPreparedNativeService();
             Navigation.pop();
           });
 
@@ -7923,8 +8003,8 @@ function startGame(host, appID) {
                 Navigation.change(Views.Apps);
               }, 1500);
               // Please, don't infinite loop with recursion
-              setTimeout(() => startGame(host, appID), 3000);
-            });
+              setTimeout(() => startGame(host, appID, appDetails, startupContext), 3000);
+            }, currentApp);
             fadeOutUiElement(quitAppOverlay);
             closeUiDialog(quitAppDialog);
             isDialogOpen = false;
@@ -7941,31 +8021,8 @@ function startGame(host, appID) {
         return;
       }
 
-      // Both launch paths consume one fresh, normalized IndexedDB snapshot.
-      // The controls are presentation only and are never consulted for session configuration.
-      var streamSettings;
-      try {
-        streamSettings = _directSmartHubLaunch
-          ? _directSmartHubStreamSettings
-          : await readStreamingSettingsSnapshot();
-      } catch (settingsError) {
-        console.error('%c[index.js, startGame]', 'color: red;', 'Could not read persisted streaming settings:', settingsError);
-        if (_directSmartHubLaunch) {
-          directSmartHubLaunchFailure('Moonlight could not load its saved streaming settings.');
-        } else {
-          streamStartupTimeoutFailure('connection', t('Could not load the saved streaming settings.'));
-        }
-        return;
-      }
-      if (!streamSettings) {
-        if (_directSmartHubLaunch) directSmartHubLaunchFailure('Moonlight could not load its saved streaming settings.');
-        else streamStartupTimeoutFailure('connection', t('Could not load the saved streaming settings.'));
-        return;
-      }
-
-      // Publish the exact snapshot used to construct this session. No-argument
-      // engine checks in startup/cleanup helpers resolve against this snapshot.
-      window._streamStartupSettingsSnapshot = streamSettings;
+      // The exact settings snapshot was resolved before the first host request.
+      // Engine checks and cleanup helpers use this same startup choice.
 
       var persistedPreferences = streamSettings.preferences || {};
       var requiredPreferenceWrites = [];
@@ -8011,7 +8068,7 @@ function startGame(host, appID) {
       var frameRate = streamSettings.frameRate;
       var bitrate = streamSettings.bitrate;
       var rikey, rikeyid, gamepadMask;
-      var framePacing = streamSettings.framePacing;
+      var framePacing = streamSettings.streamingEngine === 'EMSS' ? streamSettings.framePacing : 0;
       var optimizeGames = streamSettings.optimizeGames;
       var rumbleFeedback = streamSettings.rumbleFeedback;
       var mouseEmulation = streamSettings.mouseEmulation;
@@ -8034,6 +8091,7 @@ function startGame(host, appID) {
       var gameMode = streamSettings.gameMode;
       var disableWarnings = streamSettings.disableWarnings;
       var performanceStats = streamSettings.performanceStats;
+      var hostUsageStats = streamSettings.hostUsageStats;
       var dolbyChannelLayout = streamSettings.dolbyChannelLayout;
 
       rikey = generateRemoteInputKey();
@@ -8084,7 +8142,7 @@ function startGame(host, appID) {
 
       // Show the transition first. Only after it is fully visible may the local UI
       // audio engine be closed; host launch/resume requests must wait for that shutdown.
-      var streamTitleMessage = host.currentGame == appID ? 'Resuming %1$s...' : 'Starting %1$s...';
+      var streamTitleMessage = currentGameForStartup() == appID ? 'Resuming %1$s...' : 'Starting %1$s...';
       $('#loadingSpinnerTitle').text(t(streamTitleMessage, appToStart.title));
       $('#loadingSpinnerMessage').text(t('Switching to streaming mode...'));
       try {
@@ -8130,59 +8188,52 @@ function startGame(host, appID) {
       window._ambilightColorProfile = null;
       if (!isStreamStartupCurrent(startupGeneration)) return;
 
-      // Direct Smart Hub + WMP already prepared the native service before
-      // recovering the saved identity and host. Normal app launches still
-      // perform their own native-service preparation here.
-      var nativeServicePrepared = false;
-      var abortPreparedNativeService = function() {
-        if (!nativeServicePrepared || !window.ESPlusPlayerTransport ||
-            typeof window.ESPlusPlayerTransport.abortPreparedStartup !== 'function') {
-          return Promise.resolve();
-        }
-        nativeServicePrepared = false;
-        return window.ESPlusPlayerTransport.abortPreparedStartup().catch(function(cleanupError) {
-          console.error('[esplusplayer] Could not clean up WMP after host negotiation failure:', cleanupError);
-        });
-      };
-      if (!_directSmartHubLaunch && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
+      // For an app selected from the Apps grid, defer all native WMP work until
+      // showStreamMode() has completed and the transition is actually visible.
+      if (!_directSmartHubLaunch && useCachedAppStartup && streamSettings.streamingEngine === 'ESPLUSPLAYER') {
         $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
+        var nativeTransport = window.ESPlusPlayerTransport;
         try {
-          if (!window.ESPlusPlayerTransport ||
-              typeof window.ESPlusPlayerTransport.prepare !== 'function') {
+          if (!nativeTransport || typeof nativeTransport.prepare !== 'function') {
             throw new Error('ESPlusPlayer native service preparation is unavailable.');
           }
           await withOperationTimeout(
-            window.ESPlusPlayerTransport.prepare(),
+            nativeTransport.prepare(),
             STREAM_OPERATION_TIMEOUTS.streamConnection,
             'Native service preparation'
           );
           nativeServicePrepared = true;
+          await withOperationTimeout(
+            initializeESPlusNativeHttp(),
+            STREAM_OPERATION_TIMEOUTS.streamConnection,
+            'Native HTTP credential initialization'
+          );
           if (!isStreamStartupCurrent(startupGeneration)) {
             await abortPreparedNativeService();
             return;
           }
+          host._useNativeWmpStreamHttp = true;
         } catch (nativePreparationError) {
-          if (window.ESPlusPlayerTransport &&
-              typeof window.ESPlusPlayerTransport.abortPreparedStartup === 'function') {
-            try { await window.ESPlusPlayerTransport.abortPreparedStartup(); }
-            catch (cleanupError) {
-              console.error('[esplusplayer] Cleanup after preparation failure was unsuccessful:', cleanupError);
-            }
+          if (!isStreamStartupCurrent(startupGeneration)) {
+            await abortPreparedNativeService();
+            return;
           }
-          console.error('%c[index.js, startGame]', 'color: red;', 'Could not prepare the native playback service before host negotiation:', nativePreparationError);
-          if (_directSmartHubLaunch) {
-            directSmartHubLaunchFailure(t('The local device could not prepare the native video playback service.'));
-          } else {
-            pendingStreamApiMessage = nativePreparationError && nativePreparationError.message
-              ? nativePreparationError.message : String(nativePreparationError);
-            streamStartupTimeoutFailure('connection', t('The local device could not prepare the native video playback service.'));
-          }
+          console.error('%c[index.js, startGame]', 'color: red;', 'Could not prepare the native WMP service after showing the stream transition:', nativePreparationError);
+          var nativeServiceErrorDetail = nativePreparationError && nativePreparationError.message
+            ? nativePreparationError.message : String(nativePreparationError);
+          streamStartupApiFailure(
+            host,
+            t('Could not initialize the native playback service.'),
+            nativePreparationError && nativePreparationError.code,
+            nativeServiceErrorDetail,
+            t('Startup Error')
+          );
           return;
         }
       }
 
       // Check if user wants to resume the already-running app
-      if (host.currentGame == appID) {
+      if (currentGameForStartup() == appID) {
         // If the app is already running, we can just resume it
         $('#loadingSpinnerMessage').text(t('Requesting stream from host...'));
         return withOperationTimeout(host.resumeApp(
@@ -8234,6 +8285,8 @@ function startGame(host, appID) {
             mouseEmulationStick,
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
+            hostUsageStats,
+            streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8315,6 +8368,8 @@ function startGame(host, appID) {
           mouseEmulationStick,
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
+          hostUsageStats,
+          streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -8360,7 +8415,7 @@ function startGame(host, appID) {
 }
 
 // Stop the running app title, report the result, and then refresh the Apps grid.
-function stopGame(host, callbackFunction) {
+function stopGame(host, callbackFunction, cachedRunningApp) {
   // Prevent a manual quit operation from racing the post-stream recovery sequence.
   if (window._streamTerminationRecoveryInProgress) return;
 
@@ -8390,6 +8445,8 @@ function stopGame(host, callbackFunction) {
     }).catch(function(failedRefreshInfo) {
       console.error('%c[index.js, stopGame]', 'color: green;', 'Error: Failed to refresh server info after closing the app:', failedRefreshInfo);
     }).then(function() {
+      // The host-control stream lifecycle has ended; the Apps UI remains on WASM.
+      host._useNativeWmpStreamHttp = false;
       var appListOperation = { cancelled: false };
       return withOperationTimeout(showApps(host, {
         forceRefreshAppList: true,
@@ -8408,9 +8465,12 @@ function stopGame(host, callbackFunction) {
     });
   }
 
-  withOperationTimeout(host.refreshServerInfo(), 15000, 'Host refresh before app shutdown').then(function() {
-    return withOperationTimeout(host.getAppById(host.currentGame), 10000, 'Running application lookup');
-  }).then(function(runningApp) {
+  var runningAppLookup = cachedRunningApp
+    ? Promise.resolve(cachedRunningApp)
+    : withOperationTimeout(host.refreshServerInfo(), 15000, 'Host refresh before app shutdown').then(function() {
+      return withOperationTimeout(host.getAppById(host.currentGame), 10000, 'Running application lookup');
+    });
+  runningAppLookup.then(function(runningApp) {
     if (!runningApp) {
       finishQuitOperation('No app is currently running.');
       return;
@@ -8478,8 +8538,47 @@ function sendKeysMenuOption(id, keysLabel, keyCodes) {
   };
 }
 
-// Define the options of the Stream Menu in display order, add, remove or reorder entries here to change the menu
-function getStreamMenuOptions() {
+// The native processor resets FAILED at each new WMP session. Mirror that
+// boundary so a later session can offer the control again.
+function resetSurroundUpmixFailureState() {
+  surroundUpmixFailed = false;
+  surroundUpmixFailureReason = null;
+  surroundUpmixFailureDiagnostic = null;
+}
+
+// A FAILED upmix is terminal for the current native session. Keep it locally as
+// well as in the native status bit so a stale menu snapshot cannot re-enable it.
+function handleSurroundUpmixFailure(reason, stage, avError) {
+  if (surroundUpmixFailed && surroundUpmixFailureReason !== null) return;
+  surroundUpmixFailed = true;
+  surroundUpmixFailureReason = Number.isFinite(Number(reason)) ? Number(reason) : 0;
+  var stageValue = Number(stage);
+  var avErrorValue = Number(avError);
+  surroundUpmixFailureDiagnostic = surroundUpmixFailureReason !== 0 &&
+    Number.isInteger(stageValue) && stageValue > 0 &&
+    Number.isInteger(avErrorValue)
+      ? String(surroundUpmixFailureReason) + ':' + String(stageValue) + ':' + String(avErrorValue)
+      : String(surroundUpmixFailureReason);
+
+  var button = $('#streamMenuToggleSurroundUpmix');
+  if (button.length) {
+    button.prop('disabled', true).attr('aria-disabled', 'true');
+    button.find('.stream-menu-option__label').text(t('Surround upmix unavailable'));
+  }
+  var failureMessage = t('Surround upmix failed');
+  if (surroundUpmixFailureReason !== 0) {
+    failureMessage += ' (' + surroundUpmixFailureDiagnostic + ')';
+  }
+  snackbarLog(failureMessage);
+}
+
+function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
+  if (surroundUpmixFailed) surroundStatus |= 16;
+  var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
+  var requestedMultichannelAudio = requestedAudioConfig === '51Surround' ||
+    requestedAudioConfig === '71Surround';
+  var showSurroundUpmix = isWmpEngine && requestedMultichannelAudio &&
+    !!(surroundStatus & 1);
   return [
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendWin', 'WIN', [0x5B]) },
     { group: 'keys', icon: 'keyboard', option: sendKeysMenuOption('streamMenuSendAltTab', 'ALT + TAB', [0xA4, 0x09]) },
@@ -8501,6 +8600,29 @@ function getStreamMenuOptions() {
         }
       }
     },
+    showSurroundUpmix ? {
+      group: 'upmix',
+      icon: 'spatial_tracking',
+      option: {
+        id: 'streamMenuToggleSurroundUpmix',
+        text: t((surroundStatus & 16) ? 'Surround upmix unavailable' :
+          ((surroundStatus & 4) ? 'Disable surround upmix' : 'Enable surround upmix')),
+        disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
+        action: function() {
+          var enable = !(surroundStatus & 4);
+          var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
+          setSurroundUpmixEnabled(enable).then(function() {
+            snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
+          }).catch(function() {
+            // WMP reports terminal processing failures through its native failure event.
+            // EMSS has no equivalent event, so report its rejected request here.
+            if (!isWmpEngine) {
+              snackbarLog(t('Surround upmix failed'));
+            }
+          });
+        }
+      }
+    } : null,
     {
       group: 'disconnect',
       icon: 'power_settings_new',
@@ -8512,7 +8634,63 @@ function getStreamMenuOptions() {
         }
       }
     },
-  ];
+  ].filter(function(option) { return option !== null; });
+}
+
+function getSurroundUpmixStatus() {
+  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (!window.ESPlusPlayerTransport ||
+        typeof window.ESPlusPlayerTransport.getSurroundUpmixStatus !== 'function') {
+      return Promise.reject(new Error('Native surround upmix status is unavailable.'));
+    }
+    return window.ESPlusPlayerTransport.getSurroundUpmixStatus().then(function(response) {
+      var payload = response && response.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (error) { payload = null; }
+      }
+      if (!response || response.status !== 'ok' || !payload || !Number.isFinite(Number(payload.status))) {
+        throw new Error('Native surround upmix status request failed.');
+      }
+      var status = Number(payload.status);
+      if (status & 16) surroundUpmixFailed = true;
+      return status | (surroundUpmixFailed ? 16 : 0);
+    });
+  }
+  // The manual surround-upmix control is native-engine-only. EMSS uses
+  // FFmpeg's standard channel-layout conversion and must not expose this menu item.
+  return Promise.resolve(0);
+}
+
+function setSurroundUpmixEnabled(enabled) {
+  if (surroundUpmixFailed) {
+    return Promise.reject(new Error('Surround upmix has failed for this session.'));
+  }
+  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (!window.ESPlusPlayerTransport ||
+        typeof window.ESPlusPlayerTransport.setSurroundUpmixEnabled !== 'function') {
+      return Promise.reject(new Error('Native surround upmix control is unavailable.'));
+    }
+    return window.ESPlusPlayerTransport.setSurroundUpmixEnabled(enabled).then(function(response) {
+      var payload = response && response.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (error) { payload = null; }
+      }
+      if (!response || response.status !== 'ok' || !payload || !Number.isFinite(Number(payload.status))) {
+        throw new Error('Native surround upmix request failed.');
+      }
+      var status = Number(payload.status);
+      if (!(status & 2) || !!(status & 4) !== !!enabled || (status & 8)) {
+        throw new Error('Native audio processing did not confirm the requested upmix state.');
+      }
+      return status;
+    });
+  }
+  if (typeof sendMessage !== 'function') {
+    return Promise.reject(new Error('Surround upmix request channel is unavailable.'));
+  }
+  return sendMessage('setSurroundUpmixEnabled', [enabled]).then(function() {
+    return true;
+  });
 }
 
 function requestManualStreamStop() {
@@ -8549,7 +8727,7 @@ function preloadStreamMenuFonts() {
   // Smart Hub launches load these fonts during the visible transition, before
   // the stream starts. The normal UI loads them through its regular startup path.
   return Promise.all([
-    document.fonts.load('25px "Material Symbols Outlined"', 'sports_esports'),
+    document.fonts.load('25px "Material Symbols Outlined"', 'sports_esports spatial_tracking'),
     document.fonts.load('16px Roboto', 'Stream retransmisión')
   ]).catch(function(error) {
     console.warn('%c[index.js, preloadStreamMenuFonts]', 'color: gray;', 'Could not preload Stream Menu fonts:', error);
@@ -8557,11 +8735,20 @@ function preloadStreamMenuFonts() {
 }
 
 function streamMenuDialog() {
-  if (isDialogOpen) return;
-  createStreamMenuDialog();
+  if (isDialogOpen || streamMenuDialogOpening) return;
+  streamMenuDialogOpening = true;
+  getSurroundUpmixStatus().then(function(status) {
+    streamMenuDialogOpening = false;
+    var requestedAudioConfig = configSummarySnapshot && configSummarySnapshot.audioConfig;
+    if (isInGame && !isDialogOpen) createStreamMenuDialog(status, requestedAudioConfig);
+  }).catch(function(error) {
+    streamMenuDialogOpening = false;
+    console.error('[index.js] Could not query surround upmix capability:', error);
+    if (isInGame && !isDialogOpen) createStreamMenuDialog(0);
+  });
 }
 
-function createStreamMenuDialog() {
+function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
   var streamMenuDialogOverlay = $('<div>', {
     id: 'streamMenuDialogOverlay',
     class: 'dialog-overlay'
@@ -8581,7 +8768,7 @@ function createStreamMenuDialog() {
   }).appendTo(streamMenuDialog);
 
   var streamMenuGroups = {};
-  getStreamMenuOptions().forEach(function(groupedOption) {
+  getStreamMenuOptions(surroundStatus || 0, requestedAudioConfig).forEach(function(groupedOption) {
     var group = streamMenuGroups[groupedOption.group];
     if (!group) {
       group = $('<div>', {
@@ -8602,6 +8789,7 @@ function createStreamMenuDialog() {
       id: menuOption.id,
       class: 'mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect stream-menu-option stream-menu-option--' + groupedOption.group
     });
+    if (menuOption.disabled) streamMenuDialogOption.prop('disabled', true);
     $('<span>', {
       class: 'stream-menu-option__icon',
       'aria-hidden': 'true',
@@ -9153,6 +9341,14 @@ function cacheHostAppList(host, appList) {
   savePreviewApps();
 }
 
+function updateFramePacingSettingAvailability(engine) {
+  var selectedEngine = engine;
+  if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
+    selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
+  }
+  $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS');
+}
+
 function saveStreamingEngine() {
   var chosenEngine = $(this).data('value');
   if (chosenEngine !== 'EMSS' && chosenEngine !== 'ESPLUSPLAYER') return;
@@ -9165,6 +9361,7 @@ function saveStreamingEngine() {
     return storeData('streamingEngine', chosenEngine, null).then(function() {
       snapshot.streamingEngine = chosenEngine;
       if (snapshot.preferences) snapshot.preferences.streamingEngine = chosenEngine;
+      updateFramePacingSettingAvailability(chosenEngine);
       updateAudioPlaybackModeMenuAvailability();
       updateAudioBackendSettings();
     });
@@ -10429,6 +10626,13 @@ function saveMouseEmulationStick() {
   setMouseEmulationStick($(this).data('value'), true);
 }
 
+var gamepadDeadzoneValues={left:0,right:0};
+function normalizeGamepadDeadzone(v){var n=parseInt(v,10);if(!isFinite(n))n=0;return Math.max(0,Math.min(50,n));}
+function getGamepadDeadzoneSettings(){return{left:gamepadDeadzoneValues.left,right:gamepadDeadzoneValues.right};}
+window.getGamepadDeadzoneSettings=getGamepadDeadzoneSettings;
+function setGamepadDeadzoneSetting(side,v,persist){var left=side==='left',n=normalizeGamepadDeadzone(v);gamepadDeadzoneValues[left?'left':'right']=n;var slider=document.getElementById(left?'leftStickDeadzoneSlider':'rightStickDeadzoneSlider'),button=document.getElementById(left?'selectLeftStickDeadzone':'selectRightStickDeadzone');if(slider&&String(slider.value)!==String(n)){if(slider.MaterialSlider&&typeof slider.MaterialSlider.change==='function')slider.MaterialSlider.change(String(n));else slider.value=String(n);}if(button)button.textContent=n+'%';if(persist)storeData(left?'leftStickDeadzone':'rightStickDeadzone',n,null);}
+function saveGamepadDeadzone(){setGamepadDeadzoneSetting(this.id==='leftStickDeadzoneSlider'?'left':'right',this.value,true);}
+
 function updateMouseEmulationStickVisibility(enabled) {
   const option = document.getElementById('mouseEmulationStickOption');
   if (!option) return;
@@ -10482,6 +10686,8 @@ function saveAudioPlaybackMode() {
       if (configSummarySnapshot.preferences) {
         configSummarySnapshot.preferences.audioPlaybackMode = mode;
         configSummarySnapshot.preferences.audioBackend = backend;
+        configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(
+          configSummarySnapshot.preferences, mode);
       }
     }
     updateAudioBackendSettings();
@@ -10521,36 +10727,72 @@ function setAudioSliderEnabled(selector, enabled) {
   if (slider) slider.setAttribute('aria-disabled', enabled ? 'false' : 'true');
 }
 
+function getEffectiveAudioConfiguration(preferences, mode) {
+  if (mode === 'WMP_PULSEAUDIO') return 'Stereo';
+  return preferences && preferences.audioConfig || 'Stereo';
+}
+
+function updateAudioConfigMenuAvailability() {
+  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
+  if (!preferences) return;
+
+  var mode = configSummarySnapshot.audioPlaybackMode ||
+    preferences.audioPlaybackMode || '';
+  var pulseAudioSelected = mode === 'WMP_PULSEAUDIO';
+  var dolbyEnabled = preferences.ac3AudioMode === true ||
+    preferences.ac3AudioMode === 'true' || preferences.ac3AudioMode === 1;
+  var sevenOneUnavailable = pulseAudioSelected || dolbyEnabled;
+
+  $('.audioConfigMenu li[data-value="51Surround"]')
+    .toggle(!pulseAudioSelected)
+    .attr('aria-hidden', pulseAudioSelected ? 'true' : 'false');
+  $('.audioConfigMenu li[data-value="71Surround"]')
+    .toggle(!sevenOneUnavailable)
+    .attr('aria-hidden', sevenOneUnavailable ? 'true' : 'false');
+
+  // Dolby AC-3/E-AC-3 negotiation supports Stereo and 5.1, but not 7.1.
+  // If the saved request is 7.1 when Dolby is enabled, move it to 5.1 so
+  // the host request is valid immediately; Stereo remains selectable.
+  if (dolbyEnabled && preferences.audioConfig === '71Surround') {
+    preferences.audioConfig = '51Surround';
+    storeData('audioConfig', '51Surround', null).catch(function(error) {
+      console.error('[audio] Could not replace the unsupported 7.1 request while Dolby is enabled:', error);
+    });
+  }
+
+  var effectiveAudioConfig = getEffectiveAudioConfiguration(preferences, mode);
+  configSummarySnapshot.audioConfig = effectiveAudioConfig;
+  setAudioSelectorValue('#selectAudio', '.audioConfigMenu', effectiveAudioConfig);
+  setAudioButtonEnabled('#selectAudio', !pulseAudioSelected && !isAudioOutputDisabled());
+}
+
 function updateAudioBackendSettings() {
   var audioEnabled = !isAudioOutputDisabled();
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   var backend = String(configSummarySnapshot && configSummarySnapshot.audioBackend ||
     (preferences && preferences.audioBackend) || 'EMSS');
 
+  updateAudioConfigMenuAvailability();
   $('#audioConfigOption').show();
   $('#decryptHostAudioOption').show();
 
-  if (backend === 'WebAudio') {
+  if (backend === 'EMSS') {
+    $('#audioJitterOption').hide();
+    $('#audioSyncOption').show();
+    $('#audioSyncNativeNote').hide();
+  } else {
     $('#audioSyncOption').hide();
     $('#audioSyncNativeNote').hide();
-    $('#audioJitterOption').show();
-  } else if (backend === 'ESPLUSPLAYER') {
-    // WMP uses the same saved switch for an observe-only EMSS-style estimate.
-    // It must not be hidden or disabled: native audio packets are never dropped.
-    $('#audioSyncOption').show();
-    $('#audioSyncNativeNote').show();
-    $('#audioJitterOption').hide();
-  } else {
-    $('#audioJitterOption').hide();
-    $('#audioSyncOption').show();
-    $('#audioSyncNativeNote').hide();
+    $('#audioJitterOption').toggle(backend === 'WebAudio');
   }
 
-  // Audio on the host is independent of the TV audio route and stays usable.
-  setAudioButtonEnabled('#selectAudio', audioEnabled);
+  // Host channel negotiation is independent of Dolby and speaker-layout preferences.
+  var pulseAudioSelected = configSummarySnapshot &&
+    configSummarySnapshot.audioPlaybackMode === 'WMP_PULSEAUDIO';
+  setAudioButtonEnabled('#selectAudio', audioEnabled && !pulseAudioSelected);
   setAudioSwitchEnabled('#ac3AudioModeBtn', '#ac3AudioModeSwitch', audioEnabled);
   setAudioSwitchEnabled('#audioSyncBtn', '#audioSyncSwitch',
-    audioEnabled && (backend === 'EMSS' || backend === 'ESPLUSPLAYER'));
+    audioEnabled && backend === 'EMSS');
   setAudioSliderEnabled('#jitterSlider', audioEnabled && backend === 'WebAudio');
   setAudioButtonEnabled('#selectAudioJitter', audioEnabled && backend === 'WebAudio');
   setAudioSwitchEnabled('#decryptHostAudioBtn', '#decryptHostAudioSwitch', audioEnabled);
@@ -10570,19 +10812,18 @@ function isAudioOutputDisabled() {
 }
 
 function saveAudioConfiguration() {
+  if (configSummarySnapshot &&
+      configSummarySnapshot.audioPlaybackMode === 'WMP_PULSEAUDIO') return;
   var chosenAudioConfig = $(this).data('value');
-  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  var dolbyValue = preferences && preferences.ac3AudioMode;
-  var dolbyEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  if (dolbyEnabled && chosenAudioConfig === '71Surround') {
-    chosenAudioConfig = '51Surround';
-  }
   setAudioSelectorValue('#selectAudio', '.audioConfigMenu', chosenAudioConfig);
   console.log('%c[index.js, saveAudioConfiguration]', 'color: green;', 'Saving audioConfig value: ' + chosenAudioConfig);
   storeData('audioConfig', chosenAudioConfig, null).then(function() {
     if (configSummarySnapshot && configSummarySnapshot.preferences) {
       configSummarySnapshot.preferences.audioConfig = chosenAudioConfig;
+      configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(
+        configSummarySnapshot.preferences, configSummarySnapshot.audioPlaybackMode);
     }
+    updateAudioConfigMenuAvailability();
     updateDolbyAudioAdvancedSettings();
     updateAudioPlaybackModeMenuAvailability();
   }).catch(function(error) {
@@ -10614,29 +10855,50 @@ function updateDolbyAudioAdvancedSettings() {
   const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   const engineValue = preferences && preferences.streamingEngine;
   const engine = engineValue === 'WMP' ? 'ESPLUSPLAYER' : (engineValue || 'EMSS');
-  const dolbyValue = preferences && preferences.ac3AudioMode;
-  const dolbyPreferenceEnabled = dolbyValue === true || dolbyValue === 'true' || dolbyValue === 1;
-  const dolbyEnabled = audioEnabled && dolbyPreferenceEnabled;
-  // These controls configure the EMSS Dolby track. ESPlusPlayer does not
-  // currently consume either setting, so never expose them for that engine.
-  const emssDolbyEnabled = engine === 'EMSS' && dolbyEnabled;
-  const is51Selected = preferences && preferences.audioConfig === '51Surround';
-  const layoutVisible = emssDolbyEnabled && is51Selected;
-  // Speaker placement has no effect in Stereo, so hide the entire option instead
-  // of leaving a disabled control visible.
+  // ChannelLayout is EMSS track metadata, independent of host channel negotiation.
+  const emssLayoutAvailable = engine === 'EMSS' && audioEnabled &&
+    (!configSummarySnapshot ||
+      (configSummarySnapshot.audioBackend === 'EMSS' &&
+       configSummarySnapshot.audioPlaybackMode !== 'WMP_PULSEAUDIO'));
+  // The selector is available for every EMSS source layout. Preserve the user's
+  // selected speaker layout even when the current source cannot use it.
+  const layoutVisible = emssLayoutAvailable;
+  const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'];
+  const savedLayout = preferences && (
+    preferences.dolbyChannelLayout51 ||
+    (availableLayouts.indexOf(preferences.dolbyChannelLayout) !== -1
+      ? preferences.dolbyChannelLayout : 'Discrete')
+  );
+  const effectiveLayout = layoutVisible && availableLayouts.indexOf(savedLayout) !== -1
+    ? savedLayout : 'Discrete';
+  $('.dolbyChannelLayoutMenu li[data-value="7_1"]')
+    .show()
+    .attr('aria-hidden', 'false');
+  if (preferences) preferences.dolbyChannelLayout = effectiveLayout;
+  if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = effectiveLayout;
+  setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', effectiveLayout);
   $('#dolbyChannelLayoutOption').toggle(layoutVisible);
   $('#selectDolbyChannelLayout')
     .prop('disabled', !layoutVisible)
     .toggleClass('mdl-button--disabled', !layoutVisible)
     .attr('aria-disabled', layoutVisible ? 'false' : 'true')
     .attr('tabindex', layoutVisible ? '0' : '-1');
-
 }
 
 function saveDolbyChannelLayout() {
-  const value = String($(this).data('value') || 'Back');
+  const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
+  const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'];
+  const value = String($(this).data('value') || 'Discrete');
+  if (availableLayouts.indexOf(value) === -1 ||
+      !$('#dolbyChannelLayoutOption').is(':visible')) return;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
-  storeData('dolbyChannelLayout', value, null);
+  const preferenceKey = 'dolbyChannelLayout51';
+  if (preferences) {
+    preferences[preferenceKey] = value;
+    preferences.dolbyChannelLayout = value;
+  }
+  if (configSummarySnapshot) configSummarySnapshot.dolbyChannelLayout = value;
+  storeData(preferenceKey, value, null);
   updateDolbyAudioAdvancedSettings();
 }
 
@@ -10669,10 +10931,10 @@ function updateAudioPlaybackModeMenuAvailability() {
   var allowed = ['DISABLED'];
 
   if (engine === 'ESPLUSPLAYER') {
-    allowed.push('WMP_DIRECT', 'WMP_MOONLIGHT_PCM');
+    allowed.push('WMP_DIRECT', 'WMP_MOONLIGHT_PCM', 'WMP_PULSEAUDIO');
   } else if (audioPlaybackCapabilities.hasEmss) {
     if (dolby) {
-      allowed.push('EMSS_DOLBY_HARDWARE', 'EMSS_DOLBY_SOFTWARE');
+      allowed.push('EMSS_DOLBY_HARDWARE');
       if (audioPlaybackCapabilities.hasDecodingMode) {
         allowed.push('EMSS_DOLBY_HARDWARE_FALLBACK', 'EMSS_DOLBY_TV');
       }
@@ -10701,7 +10963,7 @@ function updateAudioPlaybackModeMenuAvailability() {
       : (engine === 'ESPLUSPLAYER'
         ? 'WMP_DIRECT'
         : (audioPlaybackCapabilities.hasEmss
-          ? (dolby ? 'EMSS_DOLBY_HARDWARE' : 'EMSS_OPUS_HARDWARE')
+          ? (dolby ? 'EMSS_DOLBY_HARDWARE' : 'EMSS_OPUS_SOFTWARE')
           : 'DISABLED'));
     if (configSummarySnapshot) {
       configSummarySnapshot.audioPlaybackMode = currentMode;
@@ -10743,18 +11005,9 @@ function completeAudioPlaybackSettingsLoad() {
 }
 
 function updateAc3AudioModeUI(enabled) {
-  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  var audioConfig = preferences ? preferences.audioConfig : null;
-  if (enabled) {
-    $('.audioConfigMenu li[data-optical-incompatible="true"]').hide();
-    if (audioConfig === '71Surround') {
-      setAudioSelectorValue('#selectAudio', '.audioConfigMenu', '51Surround');
-      storeData('audioConfig', '51Surround', null);
-    }
-  } else {
-    $('.audioConfigMenu li[data-optical-incompatible="true"]').show();
-  }
-
+  // The saved host-channel preference is preserved; EMSS Dolby mode exposes
+  // an effective, locked 5.1 request while the Dolby switch is enabled.
+  updateAudioConfigMenuAvailability();
   updateAudioPlaybackModeMenuAvailability();
 }
 
@@ -11121,6 +11374,20 @@ function updatePerformanceStatsPositionAvailability(enabled) {
     opacitySlider.disabled = !enabled;
     opacitySlider.setAttribute('aria-disabled', enabled ? 'false' : 'true');
   }
+  var hostUsageStatsSwitch = document.getElementById('hostUsageStatsSwitch');
+  if (hostUsageStatsSwitch) {
+    hostUsageStatsSwitch.disabled = !enabled;
+    hostUsageStatsSwitch.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+  }
+}
+
+function saveHostUsageStats() {
+  setTimeout(function() {
+    var enabled = $('#hostUsageStatsSwitch').prop('checked');
+    storeData('hostUsageStats', enabled, null).catch(function(error) {
+      console.error('%c[index.js, saveHostUsageStats]', 'color: red;', 'Could not save host usage stats preference:', error);
+    });
+  }, 100);
 }
 
 function savePerformanceStats() {
@@ -11128,7 +11395,7 @@ function savePerformanceStats() {
     const chosenPerformanceStats = $('#performanceStatsSwitch').prop('checked');
     console.log('%c[index.js, savePerformanceStats]', 'color: green;', 'Saving performance stats state: ' + chosenPerformanceStats);
 
-    // The two child settings follow the switch immediately; do not wait for
+    // The child settings follow the switch immediately; do not wait for
     // a potentially stale preferences snapshot after persistence.
     updatePerformanceStatsPositionAvailability(chosenPerformanceStats);
 
@@ -11322,6 +11589,10 @@ function restoreDefaultsSettingsValues() {
   document.querySelector('#performanceStatsBtn').MaterialSwitch.off();
   storeData('performanceStats', defaultPerformanceStats, null);
   updatePerformanceStatsPositionAvailability(false);
+
+  const defaultHostUsageStats = false;
+  document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
+  storeData('hostUsageStats', defaultHostUsageStats, null);
 
   setPerformanceStatsPosition('top-left', true);
   setPerformanceStatsOverlayOpacity(70, true);
@@ -11906,8 +12177,8 @@ var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldStreamMenu', 'flipABfaceButtons',
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
   'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
-  'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats',
-  'dolbyChannelLayout', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
+  'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
+  'dolbyChannelLayout', 'dolbyChannelLayoutStereo', 'dolbyChannelLayout51', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
 ];
 
 function applyPersistedPreferenceToSnapshot(key, value) {
@@ -11924,8 +12195,12 @@ function applyPersistedPreferenceToSnapshot(key, value) {
     (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
       (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
   configSummarySnapshot.streamingEngine = engine;
-  configSummarySnapshot.audioConfig = ac3Enabled && preferences.audioConfig === '71Surround'
-    ? '51Surround' : (preferences.audioConfig || 'Stereo');
+  configSummarySnapshot.audioConfig = getEffectiveAudioConfiguration(preferences, mode);
+  var activeLayout = configSummarySnapshot.audioConfig === 'Stereo'
+    ? preferences.dolbyChannelLayoutStereo : preferences.dolbyChannelLayout51;
+  preferences.dolbyChannelLayout = activeLayout ||
+    (configSummarySnapshot.audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
+  configSummarySnapshot.dolbyChannelLayout = preferences.dolbyChannelLayout;
 }
 
 // Re-evaluate the settings dependency matrix only from the committed snapshot.
@@ -11940,6 +12215,9 @@ function refreshPersistedSettingDependencies() {
   }
   if (typeof updateAudioBackendSettings === 'function') {
     updateAudioBackendSettings();
+  }
+  if (typeof updateDolbyAudioAdvancedSettings === 'function') {
+    updateDolbyAudioAdvancedSettings();
   }
   if (typeof updateHdrControlState === 'function') {
     updateHdrControlState();
@@ -11960,18 +12238,27 @@ function readStreamingSettingsSnapshot() {
     var defaults = {
       resolution: '1280:720', frameRate: '60', bitrate: 10,
       framePacing: true, optimizeGames: true, rumbleFeedback: true,
-      mouseEmulation: false, mouseEmulationStick: 'right', selectHoldStreamMenu: true, flipABfaceButtons: false,
+      mouseEmulation: false, mouseEmulationStick: 'right',
+      leftStickDeadzone: 0, rightStickDeadzone: 0,
+      selectHoldStreamMenu: true, flipABfaceButtons: false,
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault,
-      disableWarnings: false, performanceStats: false,
-      dolbyChannelLayout: 'Back',
+      disableWarnings: false, performanceStats: false, hostUsageStats: false,
+      dolbyChannelLayout: 'Discrete',
+      dolbyChannelLayoutStereo: 'Stereo',
+      dolbyChannelLayout51: 'Discrete',
       streamingEngine: 'EMSS', optimizeBitrate: true,
       performanceStatsPosition: 'top-left', streamTransitionBackground: true,
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
       ambilightEnabled: false, ambilightWledIp: null, ambilightCaptureBackend: 'video_plane'
     };
+    if (stored.dolbyChannelLayout51 == null && stored.dolbyChannelLayout != null) {
+      var legacyLayout = String(stored.dolbyChannelLayout);
+      defaults.dolbyChannelLayout51 =
+        ['Normal', 'Back', 'Discrete'].indexOf(legacyLayout) !== -1 ? legacyLayout : 'Discrete';
+    }
     var missingKeys = Object.keys(defaults).filter(function(key) {
       return stored[key] == null;
     });
@@ -11992,6 +12279,8 @@ function readStreamingSettingsSnapshot() {
     }) : Promise.resolve();
     return persistDefaults.then(function() {
     var values = Object.assign({}, defaults, stored);
+    values.leftStickDeadzone=normalizeGamepadDeadzone(values.leftStickDeadzone);values.rightStickDeadzone=normalizeGamepadDeadzone(values.rightStickDeadzone);
+    setGamepadDeadzoneSetting('left',values.leftStickDeadzone,false);setGamepadDeadzoneSetting('right',values.rightStickDeadzone,false);
     ambilightPreferences.ambilightEnabled = values.ambilightEnabled === true ||
       values.ambilightEnabled === 'true' || values.ambilightEnabled === 1;
     ambilightPreferences.ambilightWledIp =
@@ -12029,8 +12318,11 @@ function readStreamingSettingsSnapshot() {
       (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
         (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));
     setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', mode);
-    var audioConfig = values.audioConfig || 'Stereo';
-    if (ac3Enabled && audioConfig === '71Surround') audioConfig = '51Surround';
+    var audioConfig = getEffectiveAudioConfiguration(values, mode);
+    var activeDolbyChannelLayout = audioConfig === 'Stereo'
+      ? values.dolbyChannelLayoutStereo : values.dolbyChannelLayout51;
+    values.dolbyChannelLayout = activeDolbyChannelLayout ||
+      (audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
     var snapshot = {
       preferences: values,
       resolution: resolution,
@@ -12038,11 +12330,13 @@ function readStreamingSettingsSnapshot() {
       streamHeight: resolutionParts[1],
       frameRate: String(values.frameRate || defaults.frameRate),
       bitrate: parseFloat(values.bitrate != null ? values.bitrate : defaults.bitrate) * 1000,
-      framePacing: boolValue(values.framePacing, true) ? 1 : 0,
+      framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0,
       optimizeGames: boolValue(values.optimizeGames, false) ? 1 : 0,
       rumbleFeedback: boolValue(values.rumbleFeedback, true) ? 1 : 0,
       mouseEmulation: boolValue(values.mouseEmulation, false) ? 1 : 0,
       mouseEmulationStick: values.mouseEmulationStick === 'left' ? 'left' : 'right',
+      leftStickDeadzone: values.leftStickDeadzone,
+      rightStickDeadzone: values.rightStickDeadzone,
       selectHoldStreamMenu: boolValue(values.selectHoldStreamMenu, true) ? 1 : 0,
       flipABfaceButtons: boolValue(values.flipABfaceButtons, false) ? 1 : 0,
       flipXYfaceButtons: boolValue(values.flipXYfaceButtons, false) ? 1 : 0,
@@ -12060,7 +12354,8 @@ function readStreamingSettingsSnapshot() {
       gameMode: boolValue(values.gameMode, gameModeDefault) ? 1 : 0,
       disableWarnings: boolValue(values.disableWarnings, false) ? 1 : 0,
       performanceStats: boolValue(values.performanceStats, false) ? 1 : 0,
-      dolbyChannelLayout: values.dolbyChannelLayout || 'Back',
+      hostUsageStats: boolValue(values.hostUsageStats, false) ? 1 : 0,
+      dolbyChannelLayout: values.dolbyChannelLayout,
       streamingEngine: engine,
       optimizeBitrate: boolValue(values.optimizeBitrate, false)
     };
@@ -12089,8 +12384,6 @@ function loadDirectSmartHubStreamSettings() {
     _directSmartHubNativeLaunch = directEngine === 'ESPLUSPLAYER' || directEngine === 'WMP';
     if (_directSmartHubNativeLaunch) {
       document.documentElement.classList.add('native-stream-launch');
-      document.documentElement.style.backgroundColor = 'transparent';
-      document.body.style.backgroundColor = 'transparent';
     }
     applyUiViewportPreference(normalizeUiViewport(stored.uiViewport));
     streamTransitionBackgroundEnabled = stored.streamTransitionBackground == null ||
@@ -12144,6 +12437,7 @@ function loadUserDataCb() {
       $('#selectStreamingEngine').text(option.text())
         .attr('data-value', engine).data('value', engine);
     }
+    updateFramePacingSettingAvailability(engine);
     audioPlaybackSettingsLoadState.streamingEngine = true;
     completeAudioPlaybackSettingsLoad();
   });
@@ -12361,6 +12655,8 @@ function loadUserDataCb() {
   getData('mouseEmulationStick', function(previousValue) {
     setMouseEmulationStick(previousValue.mouseEmulationStick, false);
   });
+  getData('leftStickDeadzone',function(v){setGamepadDeadzoneSetting('left',v.leftStickDeadzone,false);});
+  getData('rightStickDeadzone',function(v){setGamepadDeadzoneSetting('right',v.rightStickDeadzone,false);});
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored Select hold stream menu preferences.');
   getData('selectHoldStreamMenu', function(previousValue) {
@@ -12411,9 +12707,12 @@ function loadUserDataCb() {
       });
     }
     updateDolbyAudioAdvancedSettings();
+    updateAudioBackendSettings();
   });
-  getData('dolbyChannelLayout', function(previousValue) {
-    if (previousValue.dolbyChannelLayout != null) setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', previousValue.dolbyChannelLayout);
+  getData('dolbyChannelLayoutStereo', function() {
+    updateDolbyAudioAdvancedSettings();
+  });
+  getData('dolbyChannelLayout51', function() {
     updateDolbyAudioAdvancedSettings();
   });
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored AC-3 audio mode preference.');
@@ -12560,6 +12859,19 @@ function loadUserDataCb() {
     setPerformanceStatsOverlayOpacity(savedOpacity == null ? 70 : savedOpacity, false);
   });
 
+  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored host usage stats preferences.');
+  getData('hostUsageStats', function(previousValue) {
+    var value = previousValue.hostUsageStats;
+    if (value == null) {
+      document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
+      storeData('hostUsageStats', false, null);
+    } else if (value === false || value === 'false' || value === 0) {
+      document.querySelector('#hostUsageStatsBtn').MaterialSwitch.off();
+    } else {
+      document.querySelector('#hostUsageStatsBtn').MaterialSwitch.on();
+    }
+  });
+
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored performanceStats preferences.');
   getData('performanceStats', function(previousValue) {
     if (previousValue.performanceStats == null) {
@@ -12632,6 +12944,49 @@ function runInitialHostDiscovery(hasConfiguredHosts) {
     });
   });
 }
+function initializeESPlusNativeHttp() {
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.makeCert !== 'function' ||
+      typeof transport.httpInit !== 'function') {
+    return Promise.reject(new Error('ESPlusPlayer native HTTP transport is unavailable.'));
+  }
+
+  var cert = pairingCert;
+  var certificateIsValid = cert && typeof cert.cert === 'string' && cert.cert &&
+    typeof cert.privateKey === 'string' && cert.privateKey;
+
+  var certificatePromise = certificateIsValid
+    ? Promise.resolve(cert)
+    : transport.makeCert().then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.certPem !== 'string' || !payload.certPem ||
+          typeof payload.keyPem !== 'string' || !payload.keyPem) {
+        throw new Error('Native WMP certificate generation returned an invalid response.');
+      }
+      return {
+        cert: payload.certPem,
+        privateKey: payload.keyPem
+      };
+    });
+
+  return certificatePromise.then(function(nativeCert) {
+    return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid).then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.code !== 'number' || payload.code !== 0) {
+        throw new Error('Native WMP HTTP initialization failed.');
+      }
+
+      if (nativeCert === cert) return nativeCert;
+      return storeData('cert', nativeCert, null).then(function() {
+        pairingCert = nativeCert;
+        return nativeCert;
+      });
+    });
+  });
+}
+
 function loadHTTPCerts() {
   console.log('%c[index.js, loadHTTPCerts]', 'color: green;', 'Loading stored HTTP certificates...');
   openIndexDB(loadHTTPCertsCb);
@@ -13894,11 +14249,34 @@ function updateConfigSummaryBar(snapshot) {
   var codec = storedText('videoCodec', 'H264').replace(/^H\.264$/i, 'H264');
   var audioDisabled = snapshot.audioBackend === 'Disabled';
   var audioValue = snapshot.audioConfig || 'Stereo';
+  var playbackEngine = String(snapshot.streamingEngine || 'EMSS');
+  var isNativeEngine = playbackEngine === 'ESPLUSPLAYER';
+  var audioLayout = snapshot.dolbyChannelLayout;
+  if (!audioDisabled && !isNativeEngine && snapshot.audioBackend === 'EMSS' && audioLayout) {
+    switch (audioLayout) {
+      case 'Stereo':
+        audioValue = 'Stereo';
+        break;
+      case 'Surround':
+        audioValue = '3.0';
+        break;
+      case '3_1':
+        audioValue = '3.1';
+        break;
+      case 'Normal':
+      case 'Back':
+        audioValue = '5.1';
+        break;
+      case '7_1':
+        audioValue = '7.1';
+        break;
+      // Discrete preserves the channel count negotiated with the host.
+    }
+  }
   var audio = audioDisabled ? 'off' :
     (audioValue === '51Surround' ? '5.1' :
       (audioValue === '71Surround' ? '7.1' :
         (/stereo/i.test(audioValue) ? 'Stereo' : audioValue)));
-  var playbackEngine = String(snapshot.streamingEngine || 'EMSS');
   playbackEngine = playbackEngine === 'ESPLUSPLAYER' ? t('Native') : 'EMSS';
 
   function setSummaryText(selector, value) {

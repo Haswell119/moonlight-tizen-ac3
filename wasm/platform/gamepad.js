@@ -1,6 +1,13 @@
 const Controller = (function() {
   let pollingInterval = null;
   const gamepads = {};
+  // Gate-only radial filtering: preserve the original axis response outside the configured radius.
+  const gamepadDeadzone = {
+    getSettings:function(){return typeof window.getGamepadDeadzoneSettings==='function'?window.getGamepadDeadzoneSettings():{left:0,right:0};},
+    isOutside:function(x,y,p){var d=Math.max(0,Math.min(50,Number(p)||0))/100;return Math.sqrt(x*x+y*y)>d;},
+    applyVector:function(x,y,p){x=Number(x)||0;y=Number(y)||0;var d=Math.max(0,Math.min(50,Number(p)||0))/100;if(d>0&&Math.sqrt(x*x+y*y)<=d)return{x:0,y:0};return{x:x,y:y};}
+  };
+  window.GamepadDeadzone=gamepadDeadzone;
   let gamepadConnectedListener = null;
   let gamepadDisconnectedListener = null;
 
@@ -49,7 +56,7 @@ const Controller = (function() {
 
       if (!changes) return false;
       window.dispatchEvent(new CustomEvent('gamepadinputchanged', {
-        detail: { gamepadIndex: this.index, changes },
+        detail: { gamepadIndex: this.index, changes, axes: this.axes.slice() },
       }));
       return true;
     }

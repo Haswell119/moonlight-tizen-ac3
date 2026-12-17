@@ -61,7 +61,7 @@ ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
 BASE="--sysroot=$DEPS/sysroot $ARCH -O2 -fPIC"
 
 echo "== moonlight-common-c (core + OpenSSL PlatformCrypto) =="
-# LC_LOG: Limelog goes to the logMessage callback (the engine counts it in the ML-ERROR line),
+# LC_LOG: Limelog goes to the process-wide LiSetLoggingCallback handler (the engine counts it in ML-ERROR),
 # not only to the host's stderr. Use the private OpenSSL 1.1.1 backend; do not
 # enable mbedTLS/PSA, whose multipart AEAD API is not implemented by this source.
 CFLAGS="$BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG -DLC_LOG"
@@ -75,10 +75,25 @@ for f in "$C"/src/*.c "$C"/enet/*.c \
 done
 
 echo "== libgamestream =="
-GINC="-I$MLT/libgamestream -I$C/src -I$CRYPTO_PREFIX/include"
-for f in "$MLT"/libgamestream/http.c "$MLT"/libgamestream/pairing.c "$MLT"/libgamestream/mkcert.c; do
-  "$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -c "$f" -o "$OUT/gs/$(basename "$f" .c).o"
-done
+GINC="-I$MLT/libgamestream -I$MLT/compat -I$MLT/compat/pairing -I$C/src -I$CRYPTO_PREFIX/include"
+# Compile the upstream HTTP transport unchanged. client.c/xml.c remain
+# deferred until the Expat security baseline is resolved.
+"$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -c \
+  "$MLT/libgamestream/http.c" -o "$OUT/gs/http.o"
+
+# Project-owned compatibility implementation for upstream libgamestream's
+# libuuid calls. Keep it outside the upstream libgamestream directory.
+"$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -c \
+  "$MLT/compat/uuid/uuid.c" -o "$OUT/gs/uuid_compat.o"
+
+# Application HTTP compatibility stays outside upstream libgamestream. It
+# preserves independent CURL handles and request cancellation for WMP UI calls.
+"$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -I"$MLT/compat/http" -c \
+  "$MLT/compat/http/http_compat.c" -o "$OUT/gs/http_compat.o"
+
+# Preserve the existing pairing protocol outside the untouched upstream tree.
+"$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -I"$MLT/compat/http" -c \
+  "$MLT/compat/pairing/pairing.c" -o "$OUT/gs/pairing.o"
 
 echo "== link test against private static crypto/network libraries =="
 cat > "$OUT/linktest.c" <<'EOF'
@@ -86,13 +101,21 @@ cat > "$OUT/linktest.c" <<'EOF'
 #include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <http.h>
+#include <http/http_compat.h>
+#include <pairing.h>
+#include <uuid/uuid.h>
 X509 *g_Cert; EVP_PKEY *g_PrivateKey; char *g_UniqueId; char *g_CertHex;
 extern int LiStartConnection(void*,void*,void*,void*,void*,void*,int,void*,int);
-extern int gs_pair(void*,char*);
 int main(void){ curl_global_init(CURL_GLOBAL_DEFAULT); SSL_library_init();
-  return (EVP_sha256()!=0)&&((void*)LiStartConnection!=0)&&((void*)gs_pair!=0); }
+  return (EVP_sha256()!=0)&&((void*)LiStartConnection!=0)&&
+    ((void*)http_request_ex!=0)&&((void*)http_init!=0)&&
+    ((void*)ml_http_request!=0)&&((void*)ml_http_request_with_context!=0)&&
+    ((void*)ml_http_request_context_create!=0)&&
+    ((void*)gs_pair_ex!=0)&&((void*)gs_pair_cancel!=0)&&
+    ((void*)uuid_generate_random!=0)&&((void*)uuid_unparse!=0); }
 EOF
-"$GCC" $BASE -I"$CRYPTO_PREFIX/include" -c "$OUT/linktest.c" -o "$OUT/linktest.o"
+"$GCC" $BASE $GINC -I"$CRYPTO_PREFIX/include" -c "$OUT/linktest.c" -o "$OUT/linktest.o"
 "$GCC" $BASE -o "$OUT/linktest" "$OUT/linktest.o" "$OUT"/obj/*.o "$OUT"/gs/*.o \
   -L"$CRYPTO_PREFIX/lib" -Wl,--exclude-libs,ALL \
   -lcurl -lssl -lcrypto -ldl -lpthread

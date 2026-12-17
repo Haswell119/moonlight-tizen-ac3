@@ -3,6 +3,26 @@
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
 
+## v1.3.6
+
+### Added
+- **Virtual Surround Sound:** This feature can be enabled or disabled during a broadcast session when available. This allows games that originally only have a stereo audio output to simulate surround sound through all speakers when the output is set to 6 or more channels.
+- **Streaming statistics overlay:** New information about the host computer's status—such as CPU, GPU, and VRAM usage—has been added for servers that provide it, such as Vibeshine. This information can also be shown or hidden in Moonlight's advanced settings.
+- **Ambilight:** Support for this feature is now enabled in the settings starting with Tizen 6.0 or later, rather than 6.5 as before. Additionally, a different method for capturing images has been added for Tizen 8.0 to address compatibility issues that had arisen.
+- **Gamepad:** Two sliders have been added to the input settings section that allow you to adjust the dead zone for each gamepad stick, if desired. By default, the dead zone is set to zero for both sticks.
+
+### Changed
+- **Sound Settings:** The layout of the controls and the options available in some drop-down lists has been changed to make the settings clearer and easier to understand. There is now an explicit distinction between the audio channels requested from the host and the output configuration you want to use for playback. This allows you to experiment with different combinations that are best suited to your external audio equipment or the output you plan to use, as well as the features of each TV model.
+- **Updated dependencies:** The libgamestream and Moonlight Common C libraries have been updated with the latest security fixes and improvements to audio channel management and error recovery.
+
+### Fixed
+- **Native WMP frame pacing:** Fixed an issue with wrong PTS being used before the nudge tries to relocate the video stream.
+- **Fixed visibility status of the app background:** Toward the end of a broadcast, an annoying flickering might occur because the background of the app's interface would revert to its normal color prematurely.
+- **Game Mode:** Fixed an issue with enabling Game Mode using the native engine. Ultra-low-latency mode now activates correctly for this engine, and the previous video drift control mechanisms are reserved exclusively for when Game Mode is not enabled.
+- **Statistics Overlay:** Fixed an issue that caused the host-client latency graph to be displayed when data was unavailable because the host did not provide it.
+- **Start of streams:** The startup process has been optimized and accelerated by eliminating redundant background network queries and, in the case of the native engine, delegating responsibility for credentials to the appropriate location.
+- **Black screen with the EMSS Engine:** Fixed an issue that could cause an aborted stream to continue playing in the player due to an incorrect format, resulting in a completely black screen. This abnormal situation is now detected, and the player correctly returns to the interface, displaying an error dialog.
+
 ## v1.3.5
 
 ### Added

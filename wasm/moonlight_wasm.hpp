@@ -1,4 +1,5 @@
 #include <atomic>
+#include "audio_timing_stats.hpp"
 #include <chrono>
 #include <memory>
 #include <queue>
@@ -101,7 +102,7 @@ struct PerformanceStatsSnapshot {
 };
 
 enum class LoadResult {
-  Success, CertErr, PrivateKeyErr
+  Success, CertErr, PrivateKeyErr, OutOfMemory
 };
 
 // Audio backend used to render the decoded Opus stream
@@ -133,15 +134,47 @@ class MoonlightInstance {
     bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
     std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
     std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
+    bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId,
+   std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
+   bool hostUsageStatsEnabled, int leftStickDeadzonePercent, int rightStickDeadzonePercent);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
+  int GetAudioConfiguration() const { return m_AudioConfig; }
+  bool IsDolbySoftwareDecodeEnabled() const {
+    return m_DolbySoftwareDecode.load(std::memory_order_acquire);
+  }
+  bool IsOpusSoftwareDecodeEnabled() const {
+    return m_OpusSoftwareDecode.load(std::memory_order_acquire);
+  }
+  bool IsOpusToDolbyTranscodeEnabled() const {
+    return m_OpusToDolbyTranscode.load(std::memory_order_acquire);
+  }
+  bool IsSurroundUpmixEnabled() const {
+    return m_SurroundUpmixEnabled.load(std::memory_order_acquire);
+  }
+  void SetSurroundUpmixEnabled(bool enabled) {
+    m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
+  }
+  bool ShouldMeasureEmssAudioTiming() const {
+    return m_AudioBackend == AudioBackend::Emss &&
+      m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
+      m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
+  }
+  void RecordEmssAudioCallbackDuration(uint64_t durationNs) {
+    m_EmssAudioCallbackTiming.Record(durationNs);
+  }
+  void RecordEmssAppendPacketDuration(uint64_t durationNs, bool accepted) {
+    m_EmssAppendPacketTiming.Record(durationNs);
+    if (!accepted) {
+      m_EmssAppendPacketFailures.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
   MessageResult StopStream();
 
   MessageResult CancelRequest();
 
   void STUN(int callbackId);
-  void Pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
+  void Pair(int callbackId, std::string serverMajorVersion, std::string appVersion, std::string gfeVersion, int serverFamily, int httpsPort, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan(int callbackId, std::string macAddress);
 
   virtual ~MoonlightInstance();
@@ -157,17 +190,18 @@ class MoonlightInstance {
 
   void ReportMouseMovement();
 
-  void HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStick, bool selectHoldStreamMenu, bool flipABfaceButtons, bool flipXYfaceButtons);
+  void HandleGamepadInputState(bool rumbleFeedback, bool mouseEmulation, bool mouseEmulationUseLeftStick, bool selectHoldStreamMenu, bool flipABfaceButtons, bool flipXYfaceButtons, int leftDeadzonePercent, int rightDeadzonePercent);
   void PollGamepads();
 
   void MouseLockLost();
   void DidLockMouse(int32_t result);
 
-  void OnConnectionStopped(uint32_t unused);
+  void OnConnectionStopped(uint32_t error, uint64_t generation);
   void OnConnectionStarted(uint32_t error);
-  void StopConnection();
+  void StopConnection(uint64_t generation = 0);
   void CancelPendingSetup();
   void CloseMediaSource();
+  void ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted);
 
   static uint32_t ProfilerGetPackedMillis();
   static uint64_t ProfilerGetMillis();
@@ -185,7 +219,8 @@ class MoonlightInstance {
   static void ClStageStarting(int stage);
   static void ClStageFailed(int stage, int errorCode);
   static void ClConnectionStarted(void);
-  static void ClConnectionTerminated(int errorCode);
+  static void ClConnectionGenerationStarted(uint64_t generation);
+  static void ClConnectionTerminatedEx(int errorCode, uint64_t generation);
   static void ClDisplayMessage(const char* message);
   static void ClDisplayTransientMessage(const char* message);
   static void ClLogMessage(const char* format, ...);
@@ -214,6 +249,10 @@ class MoonlightInstance {
   bool StartPerformanceStatsThread();
   void StopPerformanceStatsThread();
   static void* PerformanceStatsThreadFunc(void* context);
+  bool StartHardwareMetricsThread();
+  void StopHardwareMetricsThread();
+  void SetHardwareMetricsPollingEnabled(bool enabled);
+  static void* HardwareMetricsThreadFunc(void* context);
   bool IsAudioBackendEnabled() const { return m_AudioBackend != AudioBackend::Disabled; }
 
   static int AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int arFlags);
@@ -276,7 +315,7 @@ class MoonlightInstance {
 
   void OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse);
   void STUN_private(int callbackId);
-  void Pair_private(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
+  void Pair_private(int callbackId, std::string serverMajorVersion, std::string appVersion, std::string gfeVersion, int serverFamily, int httpsPort, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan_private(int callbackId, std::string macAddress);
 
   void LockMouse();
@@ -306,6 +345,9 @@ class MoonlightInstance {
   std::string m_DolbyChannelLayout {"Back"};
   std::atomic<uint64_t> m_AudioBytesReceived {0};
   std::atomic<uint64_t> m_AudioBytesOutput {0};
+  AudioTimingHistogram m_EmssAudioCallbackTiming;
+  AudioTimingHistogram m_EmssAppendPacketTiming;
+  std::atomic<uint64_t> m_EmssAppendPacketFailures{0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;
@@ -315,6 +357,17 @@ class MoonlightInstance {
   bool m_GameModeEnabled;
   bool m_DisableWarningsEnabled;
   std::atomic<bool> m_PerformanceStatsEnabled {false};
+  std::string m_HardwareMetricsUrl;
+  std::string m_HardwareMetricsPpk;
+  bool m_HostUsageStatsEnabled{false};
+  bool m_HardwareMetricsSupported{false};
+  pthread_t m_HardwareMetricsThread{0};
+  bool m_HardwareMetricsThreadStarted{false};
+  std::mutex m_HardwareMetricsMutex;
+  std::condition_variable m_HardwareMetricsChanged;
+  bool m_HardwareMetricsStop{false};
+  bool m_HardwareMetricsPollingEnabled{false};
+  void* m_HardwareMetricsRequestContext{nullptr};
   // High bit enables callback-side collection; low bits count callbacks that
   // have entered the statistics section and must drain before hide completes.
   std::atomic<uint32_t> m_PerformanceStatsCallbackState{0};
@@ -341,6 +394,9 @@ class MoonlightInstance {
 
   STREAM_CONFIGURATION m_StreamConfig;
   bool m_Running;
+  std::atomic<bool> m_ConnectionEstablished{false};
+  std::atomic<bool> m_ConnectionStartInProgress{false};
+  std::atomic<uint64_t> m_ConnectionGeneration{0};
 
   // A startup failure can request teardown before the connection worker exists.
   pthread_t m_ConnectionThread{0};
@@ -379,6 +435,8 @@ class MoonlightInstance {
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
+  std::atomic<bool> m_OpusSoftwareDecode{false};
+  std::atomic<bool> m_SurroundUpmixEnabled{false};
   std::atomic<int> m_AudioTrackCodec{0};
   std::atomic<int> m_AudioTrackChannels{0};
   // 0=unknown, 1=hardware, 2=software; populated from the active EMSS track.
@@ -390,6 +448,7 @@ class MoonlightInstance {
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
   pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_ConnectionCancelled;
+  std::atomic<bool> m_TeardownStarted{false};
   pthread_t m_StopThread;
   int m_TerminationError{0};
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
@@ -406,6 +465,8 @@ class MoonlightInstance {
   std::atomic<bool> m_SourceCloseCallbackCompleted{false};
   std::condition_variable m_SourceClosedCV;
   std::atomic<bool> m_SourceAttached;
+  std::atomic<bool> m_SourceCloseRequested{false};
+  std::atomic<bool> m_UnexpectedSourceCloseReported{false};
 };
 
 extern MoonlightInstance* g_Instance;
@@ -413,6 +474,7 @@ extern MoonlightInstance* g_Instance;
 void PostToJs(std::string msg);
 void PostToJsAsync(std::string msg);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::string& response);
+void PostPromiseMessageAsync(int callbackId, const char* type, const char* response);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::vector<uint8_t>& response);
 
 MessageResult makeCert();
@@ -420,19 +482,20 @@ MessageResult makeCert();
 MessageResult httpInit(std::string cert, std::string privateKey, std::string myUniqueId);
 void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse);
 
-MessageResult startStream(std::string host, int httpPort, std::string width, std::string height, std::string fps, std::string bitrate,
-  std::string rikey, std::string rikeyid, std::string appversion, std::string gfeversion, std::string rtspurl, int serverCodecModeSupport,
-  bool framePacing, bool optimizeGames, bool rumbleFeedback, bool mouseEmulation, bool flipABfaceButtons, bool flipXYfaceButtons,
-  std::string audioBackend, std::string audioConfig, bool opticalOutputEnabled, bool audioSync, int audioJitterMs, bool playHostAudio, bool decryptHostAudio,
-  std::string videoCodec, bool hdrMode, bool fullRange, bool gameMode, bool disableWarnings, bool performanceStats,
-  bool selectHoldStreamMenu, std::string mouseEmulationStick, std::string audioPlaybackMode, uint32_t statsSessionId);
+MessageResult startStream(emscripten::val args);
 MessageResult stopStream();
 
 MessageResult cancelRequest();
 
 void toggleStats();
+void AudDecSetSurroundUpmixEnabled(bool enabled);
+void AudDecCompleteSurroundUpmixRequest(bool success);
+void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
+int AudDecCaptureSurroundUpmixRequest();
 void stun(int callbackId);
-void pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber, std::string uniqueId);
+void pair(int callbackId, std::string serverMajorVersion, std::string appVersion,
+          std::string gfeVersion, int serverFamily, int httpsPort, std::string address,
+          int httpPort, std::string randomNumber, std::string uniqueId);
 void wakeOnLan(int callbackId, std::string macAddress);
 
 EM_BOOL handleKeyDown(int eventType, const EmscriptenKeyboardEvent* keyEvent, void* userData);

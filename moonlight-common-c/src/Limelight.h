@@ -35,6 +35,13 @@ extern "C" {
 #define ENCFLG_VIDEO 0x00000002
 #define ENCFLG_ALL   0xFFFFFFFF
 
+// vprintf-style callback for internal library logging. Calls may be concurrent.
+typedef void(*LiLogMessage)(const char* format, ...);
+
+// Set the global logging callback. A null callback restores stdout logging.
+// Must not be called concurrently with other library functions.
+void LiSetLoggingCallback(LiLogMessage logCallback);
+
 // This function returns a string that you SHOULD append to the /launch and /resume
 // query parameter string. This is used to enable certain extended functionality
 // with Sunshine hosts. The returned string is owned by moonlight-common-c and
@@ -112,6 +119,9 @@ void LiInitializeStreamConfiguration(PSTREAM_CONFIGURATION streamConfig);
 #define BUFFER_TYPE_SPS      0x01
 #define BUFFER_TYPE_PPS      0x02
 #define BUFFER_TYPE_VPS      0x03
+// Reserved for PyroWave (see "PyroWave reservations" below). Not produced yet.
+#define BUFFER_TYPE_LOST         0x04
+#define BUFFER_TYPE_RECORD_START 0x05
 
 typedef struct _LENTRY {
     // Pointer to the next entry or NULL if this is the last entry
@@ -245,6 +255,28 @@ typedef struct _DECODE_UNIT {
 #define VIDEO_FORMAT_MASK_AV1    0xF000
 #define VIDEO_FORMAT_MASK_10BIT  0xAA00
 #define VIDEO_FORMAT_MASK_YUV444 0xCC04
+
+// PyroWave reservations (Sunshine protocol extension used by Vibepollo and
+// PyroWave-capable clients). These values are reserved so they aren't reused;
+// this library does not negotiate PyroWave yet.
+//
+// Also reserved on the wire:
+//   x-nv-vqos[0].bitStreamFormat value 100
+//   RTSP DESCRIBE "a=rtpmap:99 PYROWAVE/90000" and "a=x-ss-pyrowave.bitstream:"
+//   RTSP ANNOUNCE "x-ss-video[0].pyrowave*" attributes
+//
+// PyroWave previously used VIDEO_FORMAT 0x010000-0x080000, SCM
+// 0x00800000-0x04000000 and bitStreamFormat 3, which upstream has since assigned
+// to MPEG-2/H.263+.
+#define VIDEO_FORMAT_PYROWAVE           0x01000000 // 8-bit 4:2:0
+#define VIDEO_FORMAT_PYROWAVE_444       0x02000000 // 8-bit 4:4:4
+#define VIDEO_FORMAT_PYROWAVE_HDR10     0x04000000 // 10-bit 4:2:0
+#define VIDEO_FORMAT_PYROWAVE_HDR10_444 0x08000000 // 10-bit 4:4:4
+#define VIDEO_FORMAT_MASK_PYROWAVE      0x0F000000
+
+// x-ss-video[0].pyrowaveFeatures bits (0x2 was used previously and is not reused)
+#define PYROWAVE_FEATURE_RECORD_FRAMING 0x1
+#define PYROWAVE_FEATURE_COMPRESSION    0x8
 
 // If set in the renderer capabilities field, this flag will cause audio/video data to
 // be submitted directly from the receive thread. This should only be specified if the
@@ -446,6 +478,14 @@ typedef void(*ConnListenerConnectionStarted)(void);
 // to LiStopConnection() or LiInterruptConnection().
 typedef void(*ConnListenerConnectionTerminated)(int errorCode);
 
+// Optional generation-aware termination callback. When present, it replaces
+// the legacy termination callback for this connection.
+typedef void(*ConnListenerConnectionTerminatedEx)(int errorCode, uint64_t generation);
+
+// Called once when this attempt's generation is published, before platform
+// initialization can report an asynchronous termination.
+typedef void(*ConnListenerConnectionGenerationStarted)(uint64_t generation);
+
 // This error code is passed to ConnListenerConnectionTerminated() when the stream
 // is being gracefully terminated by the host. It usually means the app on the host
 // PC has exited.
@@ -479,9 +519,6 @@ typedef void(*ConnListenerConnectionTerminated)(int errorCode);
 #define ML_ERROR_FRAME_CONVERSION -104
 // The local video renderer rejected a frame and cannot continue playback.
 #define ML_ERROR_VIDEO_RENDERER -300
-
-// This callback is invoked to log debug message
-typedef void(*ConnListenerLogMessage)(const char* format, ...);
 
 // This callback is invoked to rumble a gamepad. The rumble effect values
 // set in this callback are expected to persist until a future call sets a
@@ -530,7 +567,6 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerStageFailed stageFailed;
     ConnListenerConnectionStarted connectionStarted;
     ConnListenerConnectionTerminated connectionTerminated;
-    ConnListenerLogMessage logMessage;
     ConnListenerRumble rumble;
     ConnListenerConnectionStatusUpdate connectionStatusUpdate;
     ConnListenerSetHdrMode setHdrMode;
@@ -538,6 +574,9 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerSetMotionEventState setMotionEventState;
     ConnListenerSetControllerLED setControllerLED;
     ConnListenerSetAdaptiveTriggers setAdaptiveTriggers;
+    // Optional generation-aware callbacks appended to preserve existing offsets.
+    ConnListenerConnectionTerminatedEx connectionTerminatedEx;
+    ConnListenerConnectionGenerationStarted connectionGenerationStarted;
 } CONNECTION_LISTENER_CALLBACKS, *PCONNECTION_LISTENER_CALLBACKS;
 
 // Use this function to zero the connection callbacks when allocated on the stack or heap
@@ -554,11 +593,18 @@ void LiInitializeConnectionCallbacks(PCONNECTION_LISTENER_CALLBACKS clCallbacks)
 #define SCM_HEVC_REXT10_444 0x00100000 // Sunshine extension
 #define SCM_AV1_HIGH8_444   0x00200000 // Sunshine extension
 #define SCM_AV1_HIGH10_444  0x00400000 // Sunshine extension
+// Reserved for PyroWave (bits 27-30). Bit 31 is left unused because clients
+// parse ServerCodecModeSupport into a signed int.
+#define SCM_PYROWAVE           0x08000000
+#define SCM_PYROWAVE_444       0x10000000
+#define SCM_PYROWAVE_HDR10     0x20000000
+#define SCM_PYROWAVE_HDR10_444 0x40000000
 
 // SCM masks to identify various codec capabilities
 #define SCM_MASK_H264   (SCM_H264 | SCM_H264_HIGH8_444)
 #define SCM_MASK_HEVC   (SCM_HEVC | SCM_HEVC_MAIN10 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444)
 #define SCM_MASK_AV1    (SCM_AV1_MAIN8 | SCM_AV1_MAIN10 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
+#define SCM_MASK_PYROWAVE (SCM_PYROWAVE | SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444)
 #define SCM_MASK_10BIT  (SCM_HEVC_MAIN10 | SCM_HEVC_REXT10_444 | SCM_AV1_MAIN10 | SCM_AV1_HIGH10_444)
 #define SCM_MASK_YUV444 (SCM_H264_HIGH8_444 | SCM_HEVC_REXT8_444 | SCM_HEVC_REXT10_444 | SCM_AV1_HIGH8_444 | SCM_AV1_HIGH10_444)
 
@@ -963,6 +1009,7 @@ typedef struct _RTP_AUDIO_STATS {
     uint32_t packetCountOOS;           // out-of-sequence packets
     uint32_t packetCountInvalid;       // corrupted packets, etc
     uint32_t packetCountFecInvalid;    // invalid FEC packet
+    uint32_t byteCountReceived;        // total bytes received (audio and FEC, with RTP headers); wraps around
 } RTP_AUDIO_STATS, *PRTP_AUDIO_STATS;
 
 void LiGetRTPAudioStats(PRTP_AUDIO_STATS stats);
@@ -988,6 +1035,7 @@ typedef struct _RTP_VIDEO_STATS {
     uint32_t packetCountOOS;           // out-of-sequence packets
     uint32_t packetCountInvalid;       // corrupted packets, etc
     uint32_t packetCountFecInvalid;    // invalid FEC packet
+    uint32_t byteCountReceived;        // total bytes received (video and FEC, with RTP headers); wraps around
 } RTP_VIDEO_STATS, *PRTP_VIDEO_STATS;
 
 void LiGetRTPVideoStats(PRTP_VIDEO_STATS stats);
@@ -1134,6 +1182,27 @@ void LiRequestIdrFrame(void);
 #define LI_FF_PEN_TOUCH_EVENTS        0x01 // LiSendTouchEvent()/LiSendPenEvent() supported
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
+
+typedef struct _CLIENT_KEYPAIR {
+    const char* clientCertPem;
+    const char* clientKeyPem;
+} CLIENT_KEYPAIR, *PCLIENT_KEYPAIR;
+
+typedef struct _CLIENT_KEYPAIR_CONFIG {
+    // Optional; defaults to RSA. This selective port currently supports RSA only.
+    const char* algorithm;
+    // Optional RSA key size in bits; defaults to 4096.
+    const char* parameter;
+    // Optional UTF-8 certificate Common Name; defaults to NVIDIA GameStream Client.
+    const char* commonName;
+    // Optional validity period in days; defaults to 7300. notBefore is backdated by 2 days.
+    uint32_t validityDays;
+} CLIENT_KEYPAIR_CONFIG, *PCLIENT_KEYPAIR_CONFIG;
+
+// Generates an X.509v3 self-signed certificate and matching private-key PEM.
+// The returned keypair must be released with LiFreeClientKeyPair().
+PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG* config);
+void LiFreeClientKeyPair(PCLIENT_KEYPAIR keyPair);
 
 #ifdef __cplusplus
 }

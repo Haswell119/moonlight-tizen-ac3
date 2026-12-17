@@ -1,0 +1,125 @@
+name: Test surround upmix
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/ffmpeg-surround-filter
+      - diag/surround-create-log
+  pull_request:
+    branches:
+      - feature/ffmpeg-surround-filter
+
+permissions:
+  contents: read
+
+concurrency:
+  group: surround-upmix-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-host-failure-coordinator:
+    name: Test host surround upmix failure coordinator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run host failure coordinator tests
+        run: dotnet run --project wmp/dotnet-host/tests/SurroundUpmixFailureTests.csproj --configuration Release
+
+  test-wmp-transport-and-locales:
+    name: Test WMP transport event and locale coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Test real WMP MessagePort transport
+        run: node tests/wmp_transport_test.js
+
+      - name: Require terminal upmix translations in every locale
+        run: node tests/surround_upmix_locales_test.js
+
+      - name: Test terminal upmix UI state
+        run: node tests/surround_upmix_ui_test.js
+
+  test-wmp-audio-passthrough:
+    name: Test WMP audio passthrough harness linkage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile and run the isolated audio passthrough test
+        run: |
+          set -euo pipefail
+          cc -std=c99 -Wall -Wextra -Werror -pthread -Imoonlight-common-c/src -Iwmp/engine/mlclient -Iwmp/service/src -Iopus/include wmp/tests/wmp_audio_passthrough_test.c -o /tmp/wmp-audio-passthrough-test
+          /tmp/wmp-audio-passthrough-test
+
+  characterize-surround-upmix:
+    name: Build FFmpeg and run surround upmix characterization
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential \
+            pkg-config \
+            libopus-dev
+
+      - name: Cache FFmpeg 9.0.2 host build
+        uses: actions/cache@v4
+        with:
+          path: .cache/surround-upmix-ffmpeg
+          key: ${{ runner.os }}-ffmpeg-9.0.2-host-${{ hashFiles('ffmpeg/**', 'scripts/test-surround-upmix.sh') }}
+
+      - name: Build FFmpeg 9.0.2 and run tests
+        env:
+          FFMPEG_TEST_PREFIX: ${{ github.workspace }}/.cache/surround-upmix-ffmpeg
+        run: |
+          chmod +x scripts/test-surround-upmix.sh
+          JOBS=2 scripts/test-surround-upmix.sh
+
+      - name: Build and run Dolby bypass equivalence under ASan/LSan
+        env:
+          FFMPEG_TEST_PREFIX: ${{ github.workspace }}/.cache/surround-upmix-ffmpeg
+        run: |
+          chmod +x scripts/test-dolby-bypass-asan.sh
+          scripts/test-dolby-bypass-asan.sh
+
+      - name: Upload test executable
+        if: always() && hashFiles('surround-upmix-test.*/surround_upmix_test') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: surround-upmix-test-${{ github.sha }}
+          path: surround-upmix-test.*/surround_upmix_test
+          if-no-files-found: ignore
+          retention-days: 7

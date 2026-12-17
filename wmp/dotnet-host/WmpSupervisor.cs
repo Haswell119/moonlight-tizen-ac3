@@ -2,7 +2,6 @@ using System;
 using System.Globalization;
 using System.Diagnostics;
 using System.Threading;
-using System.Runtime.InteropServices;
 using Tizen.Applications;
 using Tizen.Applications.Messages;
 
@@ -30,65 +29,12 @@ namespace MoonlightWmpHost
         private static int _startupTargetPid;
         private static int _startupTimeoutSeconds;
         private static long _startupWatchdogGeneration;
-        private static Thread _avocCleanupThread;
-
         private static void LogLifecycle(string phase, string detail)
         {
             Log.Info("WMP_SUPERVISOR phase=" + phase +
                 " utc=" + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) +
                 " pid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) +
                 " detail=" + (detail ?? String.Empty));
-        }
-
-        // Cloud Game Mode has one C argument: onoff (0=off, 1=on).
-        [DllImport("libavoc.so", EntryPoint = "avoc_set_cloud_game_mode",
-            CallingConvention = CallingConvention.Cdecl)]
-        private static extern int AvocSetCloudGameMode(int onoff);
-
-        private static int SetCloudGameModeOff(string reason)
-        {
-            int rc = -1;
-            try
-            {
-                for (int attempt = 0; attempt <= 3; attempt++)
-                {
-                    rc = AvocSetCloudGameMode(0);
-                    LogLifecycle("avoc_cloud_game_mode_off_attempt",
-                        "reason=" + reason +
-                        " attempt=" + (attempt + 1).ToString(CultureInfo.InvariantCulture) +
-                        "/4 rc=" + rc.ToString(CultureInfo.InvariantCulture));
-                    if (rc == 0 || rc != -2 || attempt == 3) break;
-                    Thread.Sleep(200);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("WMP_SUPERVISOR AVOC Cloud Game Mode off failed: " + ex);
-            }
-            return rc;
-        }
-
-        private static void ForceCloudGameModeOff(string reason)
-        {
-            // AVOC uses a synchronous firmware call. Keep it off the watchdog
-            // callback's critical path so a stalled AVOC service cannot prevent
-            // the supervisor from killing a hung WMP process.
-            Thread cleanupThread = new Thread(delegate()
-            {
-                int rc = SetCloudGameModeOff(reason);
-                LogLifecycle("avoc_cloud_game_mode_off_complete",
-                    "reason=" + reason +
-                    " rc=" + rc.ToString(CultureInfo.InvariantCulture));
-            });
-            cleanupThread.IsBackground = true;
-            _avocCleanupThread = cleanupThread;
-            cleanupThread.Start();
-
-            if (!cleanupThread.Join(2500))
-            {
-                LogLifecycle("avoc_cloud_game_mode_off_wait_timeout",
-                    "reason=" + reason + " wait_ms=2500; cleanup continues in background");
-            }
         }
 
         internal static void Start(ServiceApplication application)
@@ -279,10 +225,6 @@ namespace MoonlightWmpHost
                 Log.Error("WMP_SUPERVISOR startup_timeout_forward_failed " + ex);
             }
 
-            // The startup watchdog can kill WMP after Cloud Game Mode was enabled but
-            // before WMP reaches its own cleanup path. Disable that AVOC state here.
-            ForceCloudGameModeOff("WMP startup watchdog termination");
-
             // StartSessionV2 may be blocked in native code. Do not call ml_engine_stop
             // concurrently; terminate the isolated WMP process so the OS releases
             // its ESPlus handles, IPC endpoints, and native resources.
@@ -328,10 +270,6 @@ namespace MoonlightWmpHost
 
             if (!expected)
             {
-                // WMP may have died before ml_engine_stop could disable Cloud Game Mode.
-                // The supervisor is a separate process, so it can still issue
-                // the AVOC Cloud Game Mode off request after the player dies.
-                ForceCloudGameModeOff("unexpected WMP process termination");
                 try
                 {
                     var notification = new Bundle();
@@ -357,14 +295,6 @@ namespace MoonlightWmpHost
 
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
-                // Give an AVOC call that outlived the first bounded wait a
-                // further opportunity to finish before this supervisor exits.
-                Thread cleanup = _avocCleanupThread;
-                if (cleanup != null && !cleanup.Join(5000))
-                {
-                    LogLifecycle("avoc_cloud_game_mode_off_exit_timeout",
-                        "additional_wait_ms=5000; supervisor is exiting with cleanup unresolved");
-                }
                 Thread.Sleep(250);
                 try
                 {

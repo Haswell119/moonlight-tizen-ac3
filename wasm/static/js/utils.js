@@ -170,6 +170,7 @@ function NvHTTP(address, clientUid, userEnteredAddress = '', macAddress) {
   this.appVersion = '';
   this.gfeVersion = '';
   this.serverMajorVersion = 0;
+  this.hardwareMetricsVersion = 0;
   this.serverState = '';
   this.isNvidiaServerSoftware = false;
   this.gputype = '';
@@ -233,17 +234,18 @@ NvHTTP.prototype = {
     var fetchOptions = { mode: 'no-cors' };
     if (abortCtrl) fetchOptions.signal = abortCtrl.signal;
 
+    // Capture the transport decision while this still refers to the NvHTTP
+    // instance. The fetch callback below is not bound to that instance.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+      window.ESPlusPlayerTransport &&
+      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
-      // In the Smart Hub direct-launch + WMP path, perform the authenticated
-      // request through the already-running native WMP service. All other
-      // startup paths retain the original WASM message bridge unchanged.
-      var useNativeWmpHttp = window._directSmartHubLaunch &&
-        typeof window.getSelectedStreamingEngine === 'function' &&
-        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
-        window.ESPlusPlayerTransport &&
-        typeof window.ESPlusPlayerTransport.openUrl === 'function';
-
+      // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
         var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
         if (typeof onRequestDispatched === 'function') {
@@ -277,8 +279,8 @@ NvHTTP.prototype = {
         });
       }
 
-      // Normal startup, EMSS, and every non-deeplink request continue using
-      // the original authenticated WASM HTTP bridge.
+      // EMSS and ordinary UI requests use the original authenticated WASM
+      // HTTP bridge. Normal ESPlusPlayer stream requests were routed natively above.
       var wasmRequest = sendMessage('openUrl', [url, ppkstr, false, 5000]);
       if (typeof onRequestDispatched === 'function') {
         try {
@@ -536,10 +538,16 @@ NvHTTP.prototype = {
     // These are present in all supported GFE versions
     this.paired = $root.find('PairStatus').text().trim() == 1;
     this.appVersion = $root.find('appversion').text().trim();
-    this.serverMajorVersion = parseInt(this.appVersion.substring(0, 1), 10);
+    this.serverMajorVersion = parseInt(this.appVersion.split('.')[0], 10);
 
     // This wasn't present on old GFE versions
     this.serverCodecModeSupport = parseInt($root.find('ServerCodecModeSupport').text().trim(), 10);
+
+    // Optional paired-client hardware metrics extension (Vibeshine-compatible hosts).
+    // Missing or malformed values mean the host does not advertise the capability.
+    var hardwareMetricsVersion = parseInt($root.find('HardwareMetricsVersion').text().trim(), 10);
+    this.hardwareMetricsVersion = Number.isFinite(hardwareMetricsVersion) && hardwareMetricsVersion > 0
+      ? hardwareMetricsVersion : 0;
 
     try {
       // These aren't critical for functionality, and don't necessarily exist in older GFE versions
@@ -563,11 +571,11 @@ NvHTTP.prototype = {
     }
 
     var serverStatus = $root.find('state').text().trim();
-    if (serverStatus) {
-      this.serverState = serverStatus;
-      // Detect GFE by its historical "MJOLNIR" codename, which was never used by any third-party server
-      this.isNvidiaServerSoftware = serverStatus.includes('MJOLNIR');
-    }
+    // Refresh family metadata on every server-info response. A missing state
+    // must clear an earlier classification rather than reuse stale evidence.
+    this.serverState = serverStatus;
+    // Detect GFE by its historical "MJOLNIR" codename, which was never used by any third-party server.
+    this.isNvidiaServerSoftware = serverStatus.includes('MJOLNIR');
 
     // GFE 2.8 started keeping current game set to the last game played. As a result, it no longer
     // has the semantics that its name would indicate. To contain the effects of this change as much
@@ -811,9 +819,11 @@ NvHTTP.prototype = {
   },
 
   getAppListWithCacheFlush: function(skipMemoryCache) {
-    return sendMessage('openUrl', [
-      this._baseUrlHttps + '/applist?' + this._buildUidStr(), this.ppkstr, false, 10000
-    ]).catch(error => {
+    var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
+    var appListRequest = this._useNativeWmpStreamHttp === true
+      ? this._openUrlWithTimeout(appListUrl, this.ppkstr)
+      : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
+    return appListRequest.catch(error => {
       throw error;
     }).then(function(ret) {
       var $xml = this._parseXML(ret);
@@ -1304,12 +1314,12 @@ NvHTTP.prototype = {
       '&localAudioPlayMode=' + localAudio + '&surroundAudioInfo=' + surroundAudioInfo +
       '&remoteControllersBitmap=' + gamepadMask + '&gcmap=' + gamepadMask + (continuousAudio ? '&continuousAudio=1' : '');
 
-    // Direct Smart Hub launches using WMP must perform /launch through the
-    // native HTTP client, whose TLS identity was initialized by WMP httpInit().
-    // Keep the existing WASM bridge for every other launch path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    // An ESPlusPlayer stream uses the native HTTP client for /launch after its
+    // TLS identity has been initialized by WMP httpInit().
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
@@ -1324,12 +1334,12 @@ NvHTTP.prototype = {
       '&localAudioPlayMode=' + localAudio + '&surroundAudioInfo=' + surroundAudioInfo +
       '&remoteControllersBitmap=' + gamepadMask + '&gcmap=' + gamepadMask + (continuousAudio ? '&continuousAudio=1' : '');
 
-    // Direct Smart Hub launches using WMP must perform /resume through the
-    // native HTTP client, whose TLS identity was initialized by WMP httpInit().
-    // Keep the existing WASM bridge for every other launch path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
+    // use the authenticated native WMP HTTP client for /resume.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
@@ -1341,11 +1351,12 @@ NvHTTP.prototype = {
   quitApp: function(onRequestDispatched, skipServerInfoRefresh) {
     var cancelUrl = this._baseUrlHttps + '/cancel?' + this._buildUidStr();
 
-    // Direct Smart Hub launches using WMP must perform /cancel through the
-    // native HTTP client. WASM is not initialized in this startup path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
+    // use native WMP HTTP for /cancel before the session is released.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
@@ -1390,19 +1401,21 @@ NvHTTP.prototype = {
       if (this.paired && this.ppkstr) {
         return true;
       }
+
+      // Pass the actual server metadata; native code validates consistency and
+      // refuses modern pairing when family or HTTPS port information is unknown.
+      var serverFamily = !this.serverState ? 0 :
+        (this.isNvidiaServerSoftware ? 1 : 2);
+
       return sendMessage('pair', [
-        this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
+        this.serverMajorVersion.toString(), this.appVersion, this.gfeVersion || '',
+        serverFamily, this.httpsPort, this.address, this.httpPort,
+        randomNumber, this.getUid()
       ]).then(function(ppkstr) {
+        // Native pairing returns only after the HTTPS mutual-TLS confirmation.
         this.ppkstr = ppkstr;
-        return sendMessage('openUrl', [
-          this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', this.ppkstr, false, 5000
-        ]).catch(function(error) {
-          throw error;
-        }.bind(this)).then(function(ret) {
-          $xml = this._parseXML(ret);
-          this.paired = $xml.find('paired').html() == '1';
-          return this.paired;
-        }.bind(this));
+        this.paired = true;
+        return true;
       }.bind(this));
     }.bind(this));
   },

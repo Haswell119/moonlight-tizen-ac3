@@ -69,16 +69,20 @@ static bool ExtractHevcSpsCodecStringFromAnnexB(const uint8_t* p, size_t n, std:
       constraintBytes[i] = static_cast<uint8_t>((constraints >> (40 - 8*i)) & 0xFF);
     int constraintLen = 6;
     while (constraintLen && constraintBytes[constraintLen-1] == 0) --constraintLen;
-    char constraintText[13] = {};
-    for (int i = 0; i < constraintLen; ++i)
-      std::snprintf(constraintText + i*2, sizeof(constraintText) - i*2, "%02X", constraintBytes[i]);
+    std::string constraintText;
+    for (int i = 0; i < constraintLen; ++i) {
+      char byteText[3];
+      std::snprintf(byteText, sizeof(byteText), "%02X", constraintBytes[i]);
+      if (i != 0) constraintText += ".";
+      constraintText += byteText;
+    }
 
     char space = profileSpace ? static_cast<char>('A' + profileSpace - 1) : '\0';
     char out[96];
     std::snprintf(out, sizeof(out), "hev1.%s%llu.%s.%c%llu%s%s",
       space ? std::string(1, space).c_str() : "",
       static_cast<unsigned long long>(profile), compatText, tier ? 'H' : 'L',
-      static_cast<unsigned long long>(level), constraintLen ? "." : "", constraintText);
+      static_cast<unsigned long long>(level), constraintLen ? "." : "", constraintText.c_str());
     codec = out;
   return true;
 }

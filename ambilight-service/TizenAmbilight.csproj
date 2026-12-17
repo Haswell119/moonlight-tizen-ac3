@@ -12,4 +12,11 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
     <DebugType>None</DebugType>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Upstream ARM soft-float stub; preloaded only when the system library cannot be opened. -->
+    <TizenTpkFiles Include="res/libtzcapturec.so">
+      <TizenTpkSubDir>res/</TizenTpkSubDir>
+      <TizenTpkFileName>libtzcapturec.so</TizenTpkFileName>
+    </TizenTpkFiles>
+  </ItemGroup>
 </Project>

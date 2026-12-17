@@ -30,28 +30,27 @@ void MoonlightInstance::ClConnectionStarted(void) {
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, onConnectionStarted);
 }
 
-void onStopStreamRequested();
+void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh);
+void onStopStreamRequested(int generationLow, int generationHigh);
 
-void MoonlightInstance::ClConnectionTerminated(int errorCode) {
-  // A graceful host termination is the same user action as selecting Stop Stream
-  // or pressing the stop shortcut. Reuse that exact path so teardown ordering,
-  // media cleanup, and the UI notification are identical.
+void MoonlightInstance::ClConnectionGenerationStarted(uint64_t generation) {
+  if (g_Instance != nullptr) {
+    g_Instance->m_ConnectionGeneration.store(generation, std::memory_order_release);
+  }
+}
+
+void MoonlightInstance::ClConnectionTerminatedEx(int errorCode, uint64_t generation) {
+  // Carry both halves through the Emscripten main-thread trampoline. All state
+  // changes and stale-generation checks happen on the main runtime thread.
+  const int generationLow = static_cast<int32_t>(static_cast<uint32_t>(generation));
+  const int generationHigh = static_cast<int32_t>(static_cast<uint32_t>(generation >> 32));
   if (errorCode == ML_ERROR_GRACEFUL_TERMINATION) {
-    emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, onStopStreamRequested);
+    emscripten_sync_run_in_main_runtime_thread(
+      EM_FUNC_SIG_VII, onStopStreamRequested, generationLow, generationHigh);
     return;
   }
-
-  // A host can terminate during startup while the TV is still waiting for the media
-  // pipeline. Wake those waits so LiStartConnection returns before the stop thread joins it.
-  g_Instance->CancelPendingSetup();
-
-  // LiStopConnection must not run while LiStartConnection is active; the stop thread
-  // handles teardown after startup returns.
-  if (g_Instance->m_Running) {
-    LiStopConnection();
-  }
-
-  emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_VI, onConnectionStopped, errorCode);
+  emscripten_sync_run_in_main_runtime_thread(
+    EM_FUNC_SIG_VIII, onConnectionStoppedWithGeneration, errorCode, generationLow, generationHigh);
 }
 
 void MoonlightInstance::ClDisplayMessage(const char* message) {
@@ -69,12 +68,22 @@ void onConnectionStarted() {
   g_Instance->OnConnectionStarted(0);
 }
 
-void onConnectionStopped(int errorCode) {
-  g_Instance->OnConnectionStopped(errorCode);
+void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh) {
+  const uint64_t generation =
+    static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
+    (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);
+  if (g_Instance != nullptr) {
+    g_Instance->OnConnectionStopped(static_cast<uint32_t>(errorCode), generation);
+  }
 }
 
-void onStopStreamRequested() {
-  g_Instance->StopConnection();
+void onStopStreamRequested(int generationLow, int generationHigh) {
+  const uint64_t generation =
+    static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
+    (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);
+  if (g_Instance != nullptr) {
+    g_Instance->StopConnection(generation);
+  }
 }
 
 void MoonlightInstance::ClLogMessage(const char* format, ...) {
@@ -113,8 +122,8 @@ CONNECTION_LISTENER_CALLBACKS MoonlightInstance::s_ClCallbacks = {
   .stageStarting = MoonlightInstance::ClStageStarting,
   .stageFailed = MoonlightInstance::ClStageFailed,
   .connectionStarted = MoonlightInstance::ClConnectionStarted,
-  .connectionTerminated = MoonlightInstance::ClConnectionTerminated,
-  .logMessage = MoonlightInstance::ClLogMessage,
+  .connectionTerminatedEx = MoonlightInstance::ClConnectionTerminatedEx,
+  .connectionGenerationStarted = MoonlightInstance::ClConnectionGenerationStarted,
   .rumble = MoonlightInstance::ClControllerRumble,
   .connectionStatusUpdate = MoonlightInstance::ClConnectionStatusUpdate,
 };

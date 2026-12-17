@@ -99,9 +99,3 @@ Successful CI compilation does not replace the lifecycle checks listed in
 [dotnet-host/README.md](dotnet-host/README.md). In particular, Tizen process
 status callback behavior, abrupt native-crash detection, actual service
 process exit, and UI recovery remain verification items.
-
-## AVOC API reference
-
-[AVOC API inventory](AVOC-TIZEN60-INVESTIGATION.md) records discovered
-library functions, known parameter names, related proxy and managed symbols,
-and API details that remain undocumented or unverified.

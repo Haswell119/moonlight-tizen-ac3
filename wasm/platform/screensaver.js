@@ -105,8 +105,18 @@
       if (eligible()) show(); else syncScreensaverTimer();
     }, IDLE_TIMEOUT_MS);
   }
-  function handleActivity() {
+  function isGamepadActivity(event) {
+    var d=event&&event.detail;if(!d||!Array.isArray(d.changes))return true;var changed=false;
+    for(var i=0;i<d.changes.length;i++){if(d.changes[i].type==='button')return true;if(d.changes[i].type==='axis')changed=true;}
+    if(!changed)return false;if(!Array.isArray(d.axes))return true;
+    var a=d.axes,s=global.GamepadDeadzone&&global.GamepadDeadzone.getSettings?global.GamepadDeadzone.getSettings():{left:0,right:0};
+    var lx=Number(a[0])||0,ly=Number(a[1])||0,rx=Number(a[2])||0,ry=Number(a[3])||0;
+    if(global.GamepadDeadzone&&global.GamepadDeadzone.isOutside)return global.GamepadDeadzone.isOutside(lx,ly,s.left)||global.GamepadDeadzone.isOutside(rx,ry,s.right);
+    return Math.sqrt(lx*lx+ly*ly)>0||Math.sqrt(rx*rx+ry*ry)>0;
+  }
+  function handleActivity(event) {
     if (!screensaverInitialized) return;
+    if(event&&event.type==='gamepadinputchanged'&&!isGamepadActivity(event))return;
     hide(); clearIdleTimeout(); syncScreensaverTimer();
   }
   function setScreensaverEnabled(enabled) {

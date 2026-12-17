@@ -206,6 +206,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void setStreamMenuInputBlocked(int blocked) {
   streamMenuInputBlocked.store(newState, std::memory_order_release);
 }
 
+// Suppress vectors inside the radius without rescaling values outside it.
 static void ApplyRadialStickDeadzone(float& x,float& y,float d){if(d>0.0f&&std::sqrt(x*x+y*y)<=d){x=0.0f;y=0.0f;}}
 static bool IsGamepadNeutral(const EmscriptenGamepadEvent& gamepad) {
   for(int i=0;i<gamepad.numButtons;++i)if(gamepad.digitalButton[i]==EM_TRUE||std::abs(gamepad.analogButton[i])>0.05f)return false;

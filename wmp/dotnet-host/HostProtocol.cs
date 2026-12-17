@@ -1303,7 +1303,7 @@ namespace MoonlightWmpHost
                             string pin = pinArg;
                             if (!pairNumbersValid || serverMajor <= 0 ||
                                 serverFamily < 0 || serverFamily > 2 ||
-                                httpsPort < 0 || httpsPort > 65535 ||
+                                httpsPort <= 5 || httpsPort > 65535 ||
                                 (httpsPort == 0 || (serverMajor >= 7 && serverFamily == 0)) ||
                                 httpPort <= 0 || httpPort > 65535 ||
                                 String.IsNullOrEmpty(appVersionArg) || appVersionArg.Length > 64 ||

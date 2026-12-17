@@ -12,4 +12,11 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
     <DebugType>None</DebugType>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Base64 payload of upstream's ARM soft-float stub; decoded only if the system library is inaccessible. -->
+    <TizenTpkFiles Include="res/libtzcapturec.so.b64">
+      <TizenTpkSubDir>res/</TizenTpkSubDir>
+      <TizenTpkFileName>libtzcapturec.so.b64</TizenTpkFileName>
+    </TizenTpkFiles>
+  </ItemGroup>
 </Project>

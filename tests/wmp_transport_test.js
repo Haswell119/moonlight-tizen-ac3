@@ -120,7 +120,8 @@ assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || 
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
   hostProtocol.includes('(value.GameMode != 0) != (value.LowLatencyMode != 0)') &&
-  engineApi.includes('int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;') &&
+  engineApi.includes('int game_mode = config->game_mode != 0;') &&
+  !engineApi.includes('int game_mode = config->game_mode != 0 || requested_low_latency_mode != 0;') &&
   engineApi.includes('int low_latency_mode = game_mode ? 0x310 : 0;') &&
   engineApi.includes('game_mode, low_latency_mode);'),
   'Game Mode must cross the WMP boundary as a boolean and be converted to the ESPlus mask exactly once, with legacy-mask compatibility');
@@ -137,6 +138,10 @@ assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up 
 const framePacingWaitStart = videoEsplus.indexOf('static int video_transport_wait_for_presentation_locked(');
 const framePacingWaitEnd = videoEsplus.indexOf('void VidEsplus_SetFramePacingEnabled', framePacingWaitStart);
 const framePacingWait = videoEsplus.slice(framePacingWaitStart, framePacingWaitEnd);
+assert.ok(framePacingWait.includes('!esplus_frame_pacing_ready()') &&
+  esplusPlayer.includes('int esplus_frame_pacing_ready(void)') &&
+  esplusPlayer.includes('state == STARTUP_SYNCED || state == STARTUP_SYNC_DEGRADED'),
+  'normal-mode frame pacing must wait until startup sync is SYNCED or DEGRADED, while DisablePreroll bypasses that gate');
 const pauseBranchStart = transportConsumer.indexOf('if (s_video_transport_paused ||');
 const pauseBranchEnd = transportConsumer.indexOf('if (s_video_transport_transitioning || !video_transport_peek', pauseBranchStart);
 const pauseBranch = transportConsumer.slice(pauseBranchStart, pauseBranchEnd);
@@ -1450,11 +1455,14 @@ vm.runInNewContext(source, transportContext);
     'the direct-launch engine selection must pass through the same audio shutdown barrier before WMP starts');
 
   assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
-    !hostProtocol.includes('StartupSyncRecoveredMsg:') &&
-    !hostProtocol.includes('StartupSyncDegradedMsg:') &&
-    !hostProtocol.includes('case "transition_hidden":') &&
-    !hostProtocol.includes('VideoSyncStatus'),
-    'session termination remains correlated without the removed startup synchronization protocol');
+    hostProtocol.includes('StartupSyncIndicator: ') &&
+    hostProtocol.includes('_engine.VideoSyncStatus()') &&
+    engineApiCs.includes('ml_engine_video_sync_status') &&
+    engineApi.includes('int ml_engine_video_sync_status(void)') &&
+    messagesJs.includes("msg.indexOf('StartupSyncIndicator: ') === 0") &&
+    messagesJs.includes("toggleClass('startup-sync-active', startupSyncIndicatorActive)") &&
+    !hostProtocol.includes('case "transition_hidden":'),
+    'WMP startup convergence status must reach the top-right indicator and clear after recovery');
 
   const nativeHttpStart = utilsJs.indexOf('_openUrlWithTimeout: function(');
   const nativeHttpEnd = utilsJs.indexOf('// Refreshes the server info', nativeHttpStart);

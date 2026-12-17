@@ -384,6 +384,45 @@ fail:
     return -1;
 }
 
+static int run_transport_pacing_sync_gate(void)
+{
+    video_transport_entry_t entry;
+    int result;
+
+    CHECK(video_transport_start() == 0);
+    VidEsplus_SetFramePacingEnabled(1);
+    memset(&entry, 0, sizeof(entry));
+    entry.packet.pts_ns = 12000000000ull;
+    entry.generation = s_video_transport_generation;
+
+    /* Normal preroll must submit immediately while initial sync is pending. */
+    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
+    pthread_mutex_lock(&s_video_transport_mutex);
+    result = video_transport_wait_for_presentation_locked(&entry);
+    pthread_mutex_unlock(&s_video_transport_mutex);
+    CHECK(result == 1);
+    CHECK(s_video_frame_pacer_state.origin_set == 0);
+    CHECK(esplus_frame_pacing_ready() == 0);
+
+    /* Both terminal startup outcomes enable the independent frame pacer. */
+    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNCED, 0);
+    CHECK(esplus_frame_pacing_ready() == 1);
+    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 0);
+    CHECK(esplus_frame_pacing_ready() == 1);
+
+    /* Effective DisablePreroll bypasses startup sync, but not the user toggle. */
+    esplus_frame_pacing_test_set_state(1, ESPLUS_TEST_STARTUP_SYNC_IN_PROGRESS, 0);
+    CHECK(esplus_frame_pacing_ready() == 1);
+    VidEsplus_SetFramePacingEnabled(0);
+    esplus_frame_pacing_test_set_state(0, 0, 0);
+    video_transport_stop();
+    return 0;
+fail:
+    VidEsplus_SetFramePacingEnabled(0);
+    video_transport_stop();
+    return -1;
+}
+
 static int run_transport_pacing_clock_fallback(void)
 {
     video_transport_entry_t entry;
@@ -749,7 +788,7 @@ int main(int argc, char **argv)
 {
     int rc;
     if (argc != 2) {
-        fprintf(stderr, "usage: %s seek-accepted|seek-rejected|stop|stale-idr|preroll-gate|preroll-timeout|audio-registration-timeout|prepare-timeout|prepare-callbacks-complete|prepare-missing-video-ready|prepare-missing-done|watchdog-stale-player|watchdog-stale-transport|watchdog-close-submit|watchdog-prepare-inflight|transport-pacing-lifecycle|transport-pacing-clock-fallback|burst-pool-recovery\\n", argv[0]);
+        fprintf(stderr, "usage: %s seek-accepted|seek-rejected|stop|stale-idr|preroll-gate|preroll-timeout|audio-registration-timeout|prepare-timeout|prepare-callbacks-complete|prepare-missing-video-ready|prepare-missing-done|watchdog-stale-player|watchdog-stale-transport|watchdog-close-submit|watchdog-prepare-inflight|transport-pacing-lifecycle|transport-pacing-sync-gate|transport-pacing-clock-fallback|burst-pool-recovery\\n", argv[0]);
         return 2;
     }
     if (video_mock_init() != 0) return 2;
@@ -769,6 +808,7 @@ int main(int argc, char **argv)
     else if (strcmp(argv[1], "watchdog-close-submit") == 0) rc = run_watchdog_close_submit_race();
     else if (strcmp(argv[1], "watchdog-prepare-inflight") == 0) rc = run_watchdog_prepare_inflight();
     else if (strcmp(argv[1], "transport-pacing-lifecycle") == 0) rc = run_transport_pacing_lifecycle();
+    else if (strcmp(argv[1], "transport-pacing-sync-gate") == 0) rc = run_transport_pacing_sync_gate();
     else if (strcmp(argv[1], "transport-pacing-clock-fallback") == 0) rc = run_transport_pacing_clock_fallback();
     else if (strcmp(argv[1], "burst-pool-recovery") == 0) rc = run_burst_pool_recovery();
     else rc = -1;

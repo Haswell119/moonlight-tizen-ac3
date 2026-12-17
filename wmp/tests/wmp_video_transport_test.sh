@@ -50,6 +50,7 @@ build_and_run() {
   timeout 20s "$TMP/wmp-video-transport-test" watchdog-close-submit
   timeout 20s "$TMP/wmp-video-transport-test" watchdog-prepare-inflight
   timeout 20s "$TMP/wmp-video-transport-test" transport-pacing-lifecycle
+  timeout 20s "$TMP/wmp-video-transport-test" transport-pacing-sync-gate
   timeout 20s "$TMP/wmp-video-transport-test" transport-pacing-clock-fallback
   timeout 20s "$TMP/wmp-video-transport-test" burst-pool-recovery
 }

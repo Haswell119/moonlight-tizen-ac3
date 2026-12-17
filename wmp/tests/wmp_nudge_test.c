@@ -175,6 +175,8 @@ static void test_nudge_ramp_and_limits(void)
     s_tick_prev_ms = 1000;
     nudge_update(200, 1100);
     assert(s_corr_us == 2000);
+    /* Match esplus_sample_tick(): advance the previous-sample timestamp. */
+    s_tick_prev_ms = 1100;
     nudge_update(250, 1200);
     assert(s_corr_us == 4000);
 

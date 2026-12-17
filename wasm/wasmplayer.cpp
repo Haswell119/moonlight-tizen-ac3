@@ -14,7 +14,9 @@
 #include <mutex>
 
 #include <emscripten.h>
+extern "C" {
 #include <http.h>
+}
 #include <http/http_compat.h>
 #include <cstdlib>
 #include <cstring>

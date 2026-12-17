@@ -25,10 +25,11 @@ typedef struct {
  * plan.next only after the wait completes or is deliberately bypassed because
  * the transport has accumulated a backlog.
  *
- * A frame may be held only when its PTS is at most one frame duration ahead of
- * the current pacing epoch. Larger jumps are treated as discontinuities and
- * re-anchored at now, never as permission to accumulate hundreds of
- * milliseconds of latency. Late frames are always delivered immediately.
+ * A frame may be held only when its calculated deadline is at most one frame
+ * duration in the future. Adjacent PTS jumps beyond normal cadence tolerance
+ * are treated as discontinuities and re-anchored at now, never as permission
+ * to accumulate hundreds of milliseconds of latency. Late frames are always
+ * delivered immediately.
  *
  * Return: 1 when a wait is required, 0 for immediate delivery, -1 on invalid
  * input or arithmetic overflow.

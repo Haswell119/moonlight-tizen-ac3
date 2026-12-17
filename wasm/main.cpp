@@ -507,6 +507,13 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
    std::string hardwareMetricsUrl, std::string hardwareMetricsPpk, bool hardwareMetricsSupported,
    bool hostUsageStatsEnabled) {
   
+  // Do not overlap a new Common C start with a previous connection whose
+  // termination callback has not yet initiated teardown.
+  if (m_ConnectionThread != 0 &&
+      !m_TeardownStarted.load(std::memory_order_acquire)) {
+    return MessageResult::Reject();
+  }
+
   // Invalidate callbacks from the previous stream before waiting for its
   // teardown worker or preparing the next connection attempt.
   m_ConnectionGeneration.store(0, std::memory_order_release);

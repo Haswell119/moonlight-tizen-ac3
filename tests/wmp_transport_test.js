@@ -311,7 +311,7 @@ assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   engineApiCs.includes('public int ReservedLowLatencyMode;') &&
   engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
   !engineApi.includes('int low_latency_mode') &&
-  !engineApi.includes('requested_low_latency_mode')),
+  !engineApi.includes('requested_low_latency_mode'),
   'obsolete mask path removed while preserving the session-config ABI slot');
 
 assert.ok(esplusPlayer.includes('low_latency.status == WMP_ESPLUS_CALL_SUCCESS') &&

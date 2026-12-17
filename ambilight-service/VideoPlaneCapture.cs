@@ -79,7 +79,7 @@ namespace TizenAmbilight
     /// No file is written, no /dev node is opened here, and no lock is taken (lockGlobal was measured
     /// to be actively harmful: 0/15 successes at ~1016 ms per call).
     /// </summary>
-    public static class VideoPlaneCapture
+    public static partial class VideoPlaneCapture
     {
         public const string BackendName = "video_plane";
         public const string LibName = "libvideo-capture.so.0.1.0";
@@ -579,22 +579,29 @@ namespace TizenAmbilight
                 gd = yy - 0.164553 * cb - 0.571353 * cr;
                 bd = yy + 1.8814 * cb;
 
-                int r0 = Clamp255(rd);
-                int g0 = Clamp255(gd);
-                int b0 = Clamp255(bd);
-
-                // Tone-map one BT.2020 luma value and scale all channels by the same factor.
-                // Independent channel curves would alter chromaticity and oversaturate colours.
-                double luma = 0.2627 * r0 + 0.6780 * g0 + 0.0593 * b0;
-                byte[] table = PqToSdr();
-                int mapped = table[Clamp255(luma)];
-                double scale = luma > 0.5 ? mapped / luma : 0.0;
-                int r = luma > 0.5 ? Clamp255(r0 * scale) : mapped;
-                int g = luma > 0.5 ? Clamp255(g0 * scale) : mapped;
-                int b = luma > 0.5 ? Clamp255(b0 * scale) : mapped;
-
-                if (gamut709)
-                    ApplyGamut709(ref r, ref g, ref b);
+                int r, g, b;
+                if (LinearHdrDecode)
+                {
+                    // Upstream ST 2084 EOTF: decode each PQ channel to linear light,
+                    // convert BT.2020 to BT.709 there, then encode for the LED output.
+                    PqDecodeLinear(rd, gd, bd, gamut709, out r, out g, out b);
+                }
+                else
+                {
+                    // Previous luma-scaled PQ-domain mapping retained for A/B diagnostics.
+                    int r0 = Clamp255(rd);
+                    int g0 = Clamp255(gd);
+                    int b0 = Clamp255(bd);
+                    double luma = 0.2627 * r0 + 0.6780 * g0 + 0.0593 * b0;
+                    byte[] table = PqToSdr();
+                    int mapped = table[Clamp255(luma)];
+                    double scale = luma > 0.5 ? mapped / luma : 0.0;
+                    r = luma > 0.5 ? Clamp255(r0 * scale) : mapped;
+                    g = luma > 0.5 ? Clamp255(g0 * scale) : mapped;
+                    b = luma > 0.5 ? Clamp255(b0 * scale) : mapped;
+                    if (gamut709)
+                        ApplyGamut709(ref r, ref g, ref b);
+                }
 
                 rOut = ApplyGain(r, kr);
                 gOut = ApplyGain(g, kg);

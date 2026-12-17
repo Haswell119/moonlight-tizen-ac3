@@ -50,6 +50,7 @@ static void test_on_time_and_late_frames_are_immediate(void)
     state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
         origin + duration - WMP_FRAME_PACING_MARGIN_NS, &plan) == 0);
+    state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, duration * 2, duration,
         origin + duration * 2 + 2 * NS_PER_MS, &plan) == 0);
 }

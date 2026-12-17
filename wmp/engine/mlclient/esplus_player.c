@@ -3167,6 +3167,8 @@ static void esplus_close_internal(void)
     /* The sampler has its own lifetime: join it before stopping/destroying ESPlus. */
     MLT("ESPlus close phase=sampler_stop_begin");
     sampler_stop();
+    if (s_nudge_obs_transport_initialized)
+        nudge_obs_transport_set_enabled(&s_nudge_obs_transport, false);
     MLT("ESPlus close phase=sampler_stop_complete");
 
     if (s_pl) {

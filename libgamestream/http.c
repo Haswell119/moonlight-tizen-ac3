@@ -66,13 +66,18 @@ static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp
 static CURLcode sslctx_function(CURL * curl, void * sslctx, void * parm)
 {
     SSL_CTX* ctx = (SSL_CTX*)sslctx;
-    
-    if(!SSL_CTX_use_certificate(ctx, g_Cert))
-        printf("SSL_CTX_use_certificate problem\n");
-    
-    if(!SSL_CTX_use_PrivateKey(ctx, g_PrivateKey))
-        printf("Use Key failed\n");
-    
+
+    /* Ordinary HTTPS requests may run before client credentials are loaded.
+     * Pairing validates both objects before its mandatory mutual-TLS phase. */
+    if (g_Cert == NULL && g_PrivateKey == NULL)
+        return CURLE_OK;
+    if (g_Cert == NULL || g_PrivateKey == NULL)
+        return CURLE_SSL_CERTPROBLEM;
+    if (SSL_CTX_use_certificate(ctx, g_Cert) != 1 ||
+        SSL_CTX_use_PrivateKey(ctx, g_PrivateKey) != 1 ||
+        SSL_CTX_check_private_key(ctx) != 1)
+        return CURLE_SSL_CERTPROBLEM;
+
     return CURLE_OK;
 }
 

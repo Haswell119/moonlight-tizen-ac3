@@ -220,6 +220,9 @@ static int video_transport_wait_for_presentation_locked(
     wmp_frame_pacer_plan_t plan;
     int plan_result;
     uint64_t now_ns;
+    uint64_t pacing_wait_start_ns = 0;
+    uint64_t pacing_wait_requested_ns = 0;
+    unsigned pacing_wait_intervals = 0;
 
     if (!entry || !__atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE))
         return 1;
@@ -243,6 +246,12 @@ static int video_transport_wait_for_presentation_locked(
         memset(&s_video_frame_pacer_state, 0, sizeof(s_video_frame_pacer_state));
         MLT("frame pacing disabled: invalid deadline; submitting without pacing");
         return 1;
+    }
+
+    if (plan_result > 0) {
+        pacing_wait_start_ns = now_ns;
+        pacing_wait_requested_ns = plan.deadline_ns > now_ns
+            ? plan.deadline_ns - now_ns : 0;
     }
 
     while (plan_result > 0) {
@@ -287,6 +296,7 @@ static int video_transport_wait_for_presentation_locked(
 #ifdef WMP_ESPLUS_TRANSPORT_TEST
         __atomic_add_fetch(&s_video_frame_pacer_waiters, 1, __ATOMIC_ACQ_REL);
 #endif
+        ++pacing_wait_intervals;
         wait_rc = pthread_cond_timedwait(&s_video_transport_cond,
             &s_video_transport_mutex, &deadline);
 #ifdef WMP_ESPLUS_TRANSPORT_TEST
@@ -316,6 +326,14 @@ static int video_transport_wait_for_presentation_locked(
         }
         if (now_ns >= plan.deadline_ns) {
             s_video_frame_pacer_state = plan.next;
+            MLT("frame pacer delivered frame=%u pts_ns=%llu requested_wait_us=%llu actual_wait_us=%llu intervals=%u queue_depth=%u free_buffers=%u inflight=%u deadline_lateness_us=%lld",
+                entry->frame_number,
+                (unsigned long long)entry->packet.pts_ns,
+                (unsigned long long)(pacing_wait_requested_ns / 1000ull),
+                (unsigned long long)((now_ns - pacing_wait_start_ns) / 1000ull),
+                pacing_wait_intervals, video_transport_queue_depth(), s_video_free_count,
+                __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED),
+                (long long)((int64_t)now_ns - (int64_t)plan.deadline_ns) / 1000ll);
             return 1;
         }
     }
@@ -716,6 +734,7 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
                                    uint64_t *generation)
 {
     int wait_started = 0;
+    uint64_t pool_wait_start_ns = 0;
     uint32_t wait_timeout_ms = esplus_video_feed_enabled()
         ? VIDEO_TRANSPORT_BACKPRESSURE_TIMEOUT_MS : VIDEO_TRANSPORT_PREROLL_WAIT_TIMEOUT_MS;
     struct timespec deadline;
@@ -748,7 +767,12 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
                 deadline.tv_nsec -= 1000000000L;
             }
             wait_started = 1;
+            pool_wait_start_ns = video_monotonic_ns();
             __atomic_fetch_add(&esplus_stats.transport_pool_wait_count, 1, __ATOMIC_RELAXED);
+            MLT("video payload pool wait begin timeout_ms=%u queue_depth=%u free_buffers=%u inflight=%u pacing_enabled=%d",
+                wait_timeout_ms, video_transport_queue_depth(), s_video_free_count,
+                __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED),
+                __atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE));
         }
         wait_rc = pthread_cond_timedwait(&s_video_transport_cond,
                                          &s_video_transport_mutex, &deadline);
@@ -761,8 +785,12 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
             --s_video_transport_producers;
             pthread_cond_broadcast(&s_video_transport_cond);
             pthread_mutex_unlock(&s_video_transport_mutex);
-            MLT("video payload pool exhausted for %u ms; terminating without dropping a queued access unit",
-                wait_timeout_ms);
+            MLT("video payload pool exhausted timeout_ms=%u elapsed_ms=%llu queue_depth=%u free_buffers=%u inflight=%u pacing_enabled=%d; terminating without dropping a queued access unit",
+                wait_timeout_ms,
+                (unsigned long long)((video_monotonic_ns() - pool_wait_start_ns) / 1000000ull),
+                video_transport_queue_depth(), s_video_free_count,
+                __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED),
+                __atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE));
             return -1;
         }
         if (wait_rc != 0 && wait_rc != ETIMEDOUT) {
@@ -786,6 +814,15 @@ static int video_transport_acquire(uint32_t *index, video_payload_buffer_t **buf
 
     *index = s_video_free_stack[--s_video_free_count];
     *buffer = &s_video_payload_pool[*index];
+    if (wait_started) {
+        uint64_t pool_wait_end_ns = video_monotonic_ns();
+        MLT("video payload pool wait end elapsed_us=%llu queue_depth=%u free_buffers=%u inflight=%u pacing_enabled=%d",
+            (unsigned long long)(pool_wait_end_ns >= pool_wait_start_ns
+                ? (pool_wait_end_ns - pool_wait_start_ns) / 1000ull : 0),
+            video_transport_queue_depth(), s_video_free_count,
+            __atomic_load_n(&esplus_stats.transport_buffers_inflight, __ATOMIC_RELAXED),
+            __atomic_load_n(&s_video_frame_pacing_enabled, __ATOMIC_ACQUIRE));
+    }
     if (generation) *generation = s_video_transport_generation;
     __atomic_fetch_add(&esplus_stats.transport_buffers_inflight, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&s_video_transport_mutex);

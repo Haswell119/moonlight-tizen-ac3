@@ -514,6 +514,8 @@ static void *video_transport_consumer(void *unused)
                 (void)nanosleep(&delay, NULL);
             }
         }
+        (void)effective_pts_ns;
+        (void)accepted_submit_mono_ms;
         if (transition_aborted) {
             MLT_DIAG("retaining video AU interrupted by pause/transport transition generation=%llu status=%d",
                      (unsigned long long)entry.generation, (int)result.status);
@@ -1080,6 +1082,7 @@ void VidEsplus_EndSeek(int accepted)
     }
     generation = s_video_transport_generation;
     pthread_mutex_unlock(&s_video_transport_mutex);
+    (void)generation;
     MLT_DIAG("video transport seek barrier %s generation=%llu",
         accepted ? "committed" : "aborted",
         (unsigned long long)generation);

@@ -434,6 +434,47 @@ fail:
     return -1;
 }
 
+static void *seek_thread(void *arg)
+{
+    (void)arg;
+    (void)VidEsplus_BeginSeek();
+    return NULL;
+}
+
+static void *stop_thread(void *arg)
+{
+    (void)arg;
+    video_transport_stop();
+    return NULL;
+}
+
+static int enqueue_idr_pts(uint64_t pts_ns)
+{
+    uint32_t index;
+    video_payload_buffer_t *payload;
+    uint64_t generation;
+    video_transport_entry_t entry;
+
+    if (video_transport_acquire(&index, &payload, &generation) != 0)
+        return -1;
+    payload->data[0] = 0x65;
+    memset(&entry, 0, sizeof(entry));
+    entry.buffer_index = index;
+    entry.generation = generation;
+    entry.packet.type = WMP_ESPLUS_STREAM_VIDEO;
+    entry.packet.data = payload->data;
+    entry.packet.size = 1;
+    entry.packet.pts_ns = pts_ns;
+    entry.packet.duration_ns = 16666667;
+    entry.is_idr = 1;
+    return video_transport_enqueue(index, &entry) == 1 ? 0 : -1;
+}
+
+static int enqueue_idr(void)
+{
+    return enqueue_idr_pts(1000000ull);
+}
+
 static int run_seek(int accepted)
 {
     pthread_t thread;

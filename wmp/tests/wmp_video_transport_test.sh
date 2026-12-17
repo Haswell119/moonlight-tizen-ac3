@@ -9,6 +9,7 @@ COMMON=(
   -std=c11 -Wall -Wextra -Werror -pthread
   -D_POSIX_C_SOURCE=200809L
   -DWMP_ESPLUS_TRANSPORT_TEST
+  -DWMP_ESPLUS_TRANSPORT_TEST_HOOKS
   -ffunction-sections -fdata-sections
   -I"$ROOT/moonlight-common-c/src"
   -I"$ROOT/wmp/engine/mlclient"

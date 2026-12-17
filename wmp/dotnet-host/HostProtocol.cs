@@ -1304,7 +1304,7 @@ namespace MoonlightWmpHost
                             if (!pairNumbersValid || serverMajor <= 0 ||
                                 serverFamily < 0 || serverFamily > 2 ||
                                 httpsPort < 0 || httpsPort > 65535 ||
-                                (serverMajor >= 7 && (httpsPort == 0 || serverFamily == 0)) ||
+                                (httpsPort == 0 || (serverMajor >= 7 && serverFamily == 0)) ||
                                 httpPort <= 0 || httpPort > 65535 ||
                                 String.IsNullOrEmpty(appVersionArg) || appVersionArg.Length > 64 ||
                                 (gfeVersionArg != null && gfeVersionArg.Length > 64) ||

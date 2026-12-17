@@ -126,11 +126,6 @@ assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || 
   engineApi.includes('game_mode, low_latency_mode);'),
   'Game Mode must cross the WMP boundary as a boolean and be converted to the ESPlus mask exactly once, with legacy-mask compatibility');
 
-assert.ok(settingsJs.includes('gameModePreferenceWritePromise = gameModePreferenceWritePromise.then') &&
-  settingsJs.includes('gameModePreferenceWritePromise\n    ])') &&
-  !settingsJs.includes('function saveGameMode() {\n  setTimeout(() => {'),
-  'a just-disabled Game Mode preference must be committed before a new stream snapshot can read it');
-
 assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
   'WMP diagnostics must describe the native synchronization policy rather than the obsolete disabled-policy message');

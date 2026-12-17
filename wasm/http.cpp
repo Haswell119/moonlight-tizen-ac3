@@ -17,7 +17,10 @@ char* g_CertHex;
 
 MessageResult MoonlightInstance::MakeCert() {
   CERT_KEY_PAIR certKeyPair = mkcert_generate();
-  if (certKeyPair.x509 == NULL || certKeyPair.pkey == NULL || certKeyPair.p12 == NULL) {
+  if (certKeyPair.x509 == NULL || certKeyPair.pkey == NULL ||
+      EVP_PKEY_base_id(certKeyPair.pkey) != EVP_PKEY_RSA ||
+      EVP_PKEY_bits(certKeyPair.pkey) != 2048 ||
+      X509_check_private_key(certKeyPair.x509, certKeyPair.pkey) != 1) {
     mkcert_free(certKeyPair);
     return MessageResult::Reject(emscripten::val(std::string("Error generating client certificate")));
   }

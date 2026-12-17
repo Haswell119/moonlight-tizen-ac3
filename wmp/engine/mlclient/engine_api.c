@@ -846,7 +846,7 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               int game_mode, int low_latency_mode) {
   /* Register before the first Common C API call; the callback is process-global. */
   pthread_once(&g_common_c_logging_once, configure_common_c_logging);
-  if (low_latency_mode != 0 && low_latency_mode != 0x310)
+  if (low_latency_mode != 0 && low_latency_mode != ML_ENGINE_LEGACY_LOW_LATENCY_MASK)
     return invalid_settings(width, height, fps, bitrate_kbps, "unsupported low-latency mask");
   MLT("ml_engine_start_session game_mode=%d low_latency_mode=0x%x",
       game_mode != 0, low_latency_mode);
@@ -955,8 +955,8 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
    * never let a stale optional mask re-enable low latency against the user's
    * explicit disabled preference. */
   int game_mode = config->game_mode != 0;
-  int low_latency_mode = game_mode ? 0x310 : 0;
-  if (requested_low_latency_mode != 0 && requested_low_latency_mode != 0x310)
+  int low_latency_mode = game_mode ? ML_ENGINE_LEGACY_LOW_LATENCY_MASK : 0;
+  if (requested_low_latency_mode != 0 && requested_low_latency_mode != ML_ENGINE_LEGACY_LOW_LATENCY_MASK)
     return GS_INVALID;
   MLT("WMP session config requested_game_mode=%d legacy_low_latency_mask=0x%x effective_game_mode=%d effective_mask=0x%x",
       config->game_mode != 0, requested_low_latency_mode, game_mode,

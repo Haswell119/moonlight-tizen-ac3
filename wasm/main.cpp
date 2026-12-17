@@ -481,6 +481,7 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
       me->CloseMediaSource();
       PostToJs(std::string(MSG_STREAM_TERMINATED) + std::to_string(err));
     }
+    me->m_ConnectionStartInProgress.store(false, std::memory_order_release);
     return NULL;
   }
 
@@ -488,6 +489,7 @@ void* MoonlightInstance::ConnectionThreadFunc(void* context) {
   me->m_Running = true;
 
   pthread_create(&me->m_InputThread, NULL, MoonlightInstance::InputThreadFunc, me);
+  me->m_ConnectionStartInProgress.store(false, std::memory_order_release);
 
   return NULL;
 }
@@ -509,9 +511,17 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   
   // Do not overlap a new Common C start with a previous connection whose
   // termination callback has not yet initiated teardown.
+  if (m_ConnectionStartInProgress.load(std::memory_order_acquire) ||
+      (m_Running && !m_TeardownStarted.load(std::memory_order_acquire))) {
+    return MessageResult::Reject();
+  }
+
+  // A failed startup has no teardown worker to join. Reap its completed
+  // connection thread before reusing the handle for another attempt.
   if (m_ConnectionThread != 0 &&
       !m_TeardownStarted.load(std::memory_order_acquire)) {
-    return MessageResult::Reject();
+    pthread_join(m_ConnectionThread, NULL);
+    m_ConnectionThread = 0;
   }
 
   // Invalidate callbacks from the previous stream before waiting for its
@@ -779,9 +789,11 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   PostToJs(std::string("StatsStateMsg: ") + (performanceStats ? "1" : "0"));
 
   // MediaElement requires no WebGL surface initialization. Start the connection now.
+  m_ConnectionStartInProgress.store(true, std::memory_order_release);
   const int connectionThreadResult = pthread_create(
     &m_ConnectionThread, NULL, MoonlightInstance::ConnectionThreadFunc, this);
   if (connectionThreadResult != 0) {
+    m_ConnectionStartInProgress.store(false, std::memory_order_release);
     SetHardwareMetricsPollingEnabled(false);
     StopHardwareMetricsThread();
     ClLogMessage("Unable to start the connection worker (pthread_create=%d)\n",

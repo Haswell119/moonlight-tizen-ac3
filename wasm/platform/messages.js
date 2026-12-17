@@ -1396,6 +1396,8 @@ function ensurePerformanceStatsOverlayElements() {
     engineLabelText:engineLabelText,engineValueText:engineValueText,
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
   };
+  if (window._wmpNudgeDiagnostic)
+    renderPerformanceStatsNudgeDiagnostic();
   if (typeof currentStreamEncryptionStatus === 'number' && currentStreamEncryptionStatus >= 0 &&
       typeof renderStreamEncryptionStatus === 'function') {
     renderStreamEncryptionStatus(currentStreamEncryptionStatus, ['performanceStatsEncryptionStatus']);

@@ -336,7 +336,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/moonlight-home/.cache/ccache"
+          CCACHE_DIR="$RUNNER_TEMP/moonlight-home/.cache/ccache"
+          if [[ -d "$CCACHE_DIR" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "$CCACHE_DIR"
+          else
+            echo "Skipping ccache ownership restore because the cache directory was not created."
+          fi
 
       - name: Restore FFmpeg WebAssembly build cache
         id: restore-ffmpeg-cache

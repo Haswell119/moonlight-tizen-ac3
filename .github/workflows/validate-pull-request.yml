@@ -46,12 +46,6 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror wmp/tests/wmp_video_pts_test.c -o /tmp/wmp-video-pts-test
           /tmp/wmp-video-pts-test
 
-      - name: Check WMP frame-pacing timing
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash wmp/tests/wmp_frame_pacer_test.sh
-
       - name: Lint PR validation workflow
         uses: raven-actions/actionlint@v2
         with:

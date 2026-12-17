@@ -1,12 +1,22 @@
+/* clock_gettime() is part of the POSIX.1-2008 interface. Define the
+ * feature-test level before any system header can include <features.h>. */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "wmp_esplus_adapter.h"
 
 #include <dlfcn.h>
 #include <limits.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 #include "../../engine/mlclient/mltrace.h"
 
 #define ABI_LOG(...) MLT("[esplus-abi] " __VA_ARGS__)
+#define ABI_FAIL(...) MLT_DIAG("[wmp_esplusplayer][esplus-abi][FAIL] " __VA_ARGS__)
 
 /* SET (public 0.0.3): timestamps in milliseconds; extended HDR packet. */
 typedef struct {
@@ -114,6 +124,8 @@ typedef char assert_add_audio_arm32[(sizeof(void *) != 4 || sizeof(add_audio_inf
 typedef char assert_add_video_arm32[(sizeof(void *) != 4 || sizeof(add_video_info_t) == 36) ? 1 : -1];
 
 static wmp_esplus_adapter_t *s_add_adapter;
+
+typedef int (*set_low_latency_fn)(void *, int);
 
 static wmp_esplus_stream_e neutral_stream_type(uint32_t stream)
 {
@@ -828,6 +840,39 @@ wmp_esplus_submit_result_t wmp_esplus_adapter_submit(
     result.status = WMP_ESPLUS_SUBMIT_INVALID_PACKET;
     return result;
 }
+
+
+wmp_esplus_call_result_t wmp_esplus_adapter_set_low_latency_mode(
+    wmp_esplus_adapter_t *adapter, int mode, int *raw_status)
+{
+    set_low_latency_fn fn;
+    int raw;
+    wmp_esplus_call_result_t result;
+    if (raw_status) *raw_status = INT_MIN;
+    if (!adapter || !adapter->api || !adapter->player) {
+        ABI_FAIL("SET low-latency request rejected: invalid adapter/player");
+        return stream_local_error(WMP_ESPLUS_CALL_INVALID_ARGUMENT);
+    }
+    if (adapter->api->selected_family != WMP_ESPLUS_FAMILY_SET) {
+        ABI_LOG("low-latency mode NOT_SUPPORTED abi=%d (SET required)",
+                (int)adapter->api->selected_family);
+        return stream_local_error(WMP_ESPLUS_CALL_NOT_SUPPORTED);
+    }
+    fn = (set_low_latency_fn)adapter->api->set_low_latency_mode;
+    if (!fn) {
+        ABI_LOG("SET low-latency mode NOT_SUPPORTED: native symbol missing");
+        return stream_local_error(WMP_ESPLUS_CALL_MISSING_FUNCTION);
+    }
+    ABI_LOG("SET low_latency_mode ENTER mode=0x%x player=%p abi=SET",
+            (unsigned)mode, adapter->player);
+    raw = fn(adapter->player, mode);
+    if (raw_status) *raw_status = raw;
+    result = wmp_esplus_normalize_lifecycle_result(WMP_ESPLUS_FAMILY_SET, raw);
+    ABI_LOG("SET low_latency_mode RETURN mode=0x%x call_status=%d raw=%d",
+            (unsigned)mode, (int)result.status, raw);
+    return result;
+}
+
 
 /* Call only after the native player has been closed and can no longer callback. */
 void wmp_esplus_adapter_unbind(wmp_esplus_adapter_t *adapter)

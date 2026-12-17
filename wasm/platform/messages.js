@@ -79,8 +79,6 @@ function startESPlusPlayerSession(args, sessionId) {
     gfeVer: args[9],
     rtspUrl: args[10],
     codecMode: args[11],
-    // args[12] comes from streamSettings.framePacing in the persisted snapshot.
-    framePacing: args[12] === true || args[12] === 1 || args[12] === 'true',
     debugMode: typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE === true,
     audioEnabled: (args[18] === 'ESPLUSPLAYER' || args[18] === 'WMP') && args[35] !== 'DISABLED',
     mouseEmulation: args[15] === true || args[15] === 1 || args[15] === 'true',
@@ -89,11 +87,12 @@ function startESPlusPlayerSession(args, sessionId) {
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
     audioPlaybackMode: args[35] || 'WMP_DIRECT',
-    audioSyncEnabled: args[21] === true || args[21] === 1 || args[21] === 'true',
     videoCodec: args[25],
     hdr: args[26],
     fullRange: args[27],
-    gameMode: !!args[28],
+    // Send the persisted preference as a boolean. The native host owns the
+    // conversion to ESPlus's SET mask and logs the preference at its boundary.
+    gameMode: args[28] === true || args[28] === 1 || args[28] === 'true',
     disableWarnings: args[29] === true || args[29] === 1 || args[29] === 'true',
     performanceStats: Number(args[30]) !== 0,
     hardwareMetricsUrl: hardwareMetricsSupported
@@ -159,7 +158,7 @@ const SyncFunctions = {
   // cert, privateKey, myUniqueid
   'httpInit': (...args) => Module.httpInit(...args),
   /* host, httpPort, width, height, fps, bitrate, rikey, rikeyid, appversion, gfeversion, rtspurl, serverCodecModeSupport,
-  framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
+  EMSS framePacing, optimizeGames, rumbleFeedback, mouseEmulation, flipABfaceButtons, flipXYfaceButtons, audioBackend,
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
   fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
   selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, hostUsageStats */
@@ -182,7 +181,6 @@ const SyncFunctions = {
     window._confirmedGameMode = false;
     resetStreamingEngineState(activeStreamingEngine);
     performanceStatsSlowOpusStatusReady = activeStreamingEngine === 'ESPLUSPLAYER';
-    window._wmpNudgeDiagnostic = null;
     window._negotiatedAudioInfo = null;
     window._esplusActiveAudioCodec = null;
     window._esplusActiveAudioInputCodec = null;
@@ -256,6 +254,8 @@ const AsyncFunctions = {
   'pair': (...args) => Module.pair(...args),
   // macAddress
   'wakeOnLan': (...args) => Module.wakeOnLan(...args),
+  // Resolve only when the active audio processing route confirms the change.
+  'setSurroundUpmixEnabled': (id, enabled) => Module.setSurroundUpmixEnabled(enabled ? 1 : 0, id),
 };
 
 var callbacks = {}
@@ -335,9 +335,14 @@ function replaceKnownStatsLabels(text) {
     })
     .replace(/Codec:/g, t('Codec:'))
     .replace(/Frame rates:/g, t('Frame rates:'))
-    .replace(/\\bRecv\\b/g, t('Recv'))
-    .replace(/\\bDec\\b/g, t('Dec'))
-    .replace(/\\bAccepted\\b/g, t('Accepted'))
+    .replace(/\bRecv\b/g, t('Recv'))
+    .replace(/\bDec\b/g, t('Dec'))
+    .replace(/\bAccepted\b/g, t('Accepted'))
+    .replace(/(\d+)\s+channels?\b/gi, function(match, count) {
+      var number = Number(count);
+      var key = number === 1 ? 'channel' : (number % 10 >= 2 && number % 10 <= 4 && (number % 100 < 12 || number % 100 > 14) ? 'channels (few)' : 'channels');
+      return count + ' ' + t(key);
+    })
     .replace(/Incoming bitrate from network:/g, t('Incoming bitrate from network:'))
     .replace(/Frames missing from stream:/g, t('Frames missing from stream:'))
     .replace(/Average network latency:/g, t('Average network latency:'))
@@ -351,34 +356,28 @@ function replaceKnownStatsLabels(text) {
 }
 
 
-// Startup synchronization and connection-quality warnings share one existing overlay.
-var startupSyncWarningMessage = null;
 var connectionWarningMessage = null;
-window._startupSyncDegradedWarningPendingMessage = null;
+var startupSyncWarningMessage = null;
+
 function renderConnectionWarnings() {
-  var message = connectionWarningMessage || startupSyncWarningMessage;
-  var showingStartupSync = !connectionWarningMessage && !!startupSyncWarningMessage;
-  $('#connection-warnings').toggleClass('startup-sync-warning', showingStartupSync);
+  var indicator = $('#connection-warnings');
+  var showingStartupSync = !connectionWarningMessage &&
+    !!startupSyncWarningMessage &&
+    window._streamTransitionHiddenForSession === true;
+  var message = connectionWarningMessage ||
+    (showingStartupSync ? startupSyncWarningMessage : null);
+  indicator.toggleClass('startup-sync-warning', showingStartupSync);
   if (message) {
-    $('#connection-warnings').css('background', 'rgba(0, 0, 0, 0.5)');
-    $('#connection-warnings').text(translateBackendMessage(message));
+    indicator.css('background', 'rgba(0, 0, 0, 0.5)');
+    indicator.text(translateBackendMessage(message));
     fadeInUiElement('connection-warnings', showingStartupSync ? 'inline-flex' : 'inline-block');
   } else {
     fadeOutUiElement('connection-warnings', function() {
-      $('#connection-warnings').css('background', 'transparent');
-      $('#connection-warnings').text('');
-      $('#connection-warnings').removeClass('startup-sync-warning');
+      indicator.css('background', 'transparent');
+      indicator.text('');
+      indicator.removeClass('startup-sync-warning');
     });
   }
-}
-
-function renderPendingStartupSyncWarning() {
-  if (window._streamTransitionHiddenForSession !== true) return;
-  var pending = window._startupSyncDegradedWarningPendingMessage;
-  if (!pending) return;
-  startupSyncWarningMessage = pending;
-  window._startupSyncDegradedWarningPendingMessage = null;
-  renderConnectionWarnings();
 }
 
 // Ignore queued statistics messages after a stream has terminated.
@@ -410,6 +409,7 @@ function getESPlusPlayerDiagnosticStage(message) {
 }
 
 function isESPlusPlayerStartupDiagnostic(message) {
+  if (typeof message === 'string' && /\bpulse_op=/.test(message)) return false;
   var stage = getESPlusPlayerDiagnosticStage(message);
   // Keep this list aligned with Connection.c's STAGE_NONE .. STAGE_INPUT_STREAM_START.
   // Runtime callback labels such as "stream runtime" are deliberately excluded.
@@ -432,6 +432,14 @@ function isESPlusPlayerStartupDiagnostic(message) {
 
 function formatESPlusPlayerStartupDiagnostic(message) {
   if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return message;
+
+  var pulseMatch = message.match(/\bpulse_op=([^\s]+)\s+pulse_rc=(-?\d+)(?:\s+pulse_channels=(\d+)\s+pulse_rate=(\d+))?/);
+  if (pulseMatch) {
+    var pulseDetails = pulseMatch[3]
+      ? ', ' + pulseMatch[3] + ' channels at ' + pulseMatch[4] + ' Hz'
+      : '';
+    return 'PulseAudio::' + pulseMatch[1] + ' (code ' + pulseMatch[2] + pulseDetails + ')';
+  }
 
   // ML-ERROR is a debug record containing internal state. Expose only its
   // stage in the dialog, prefixed with its originating engine.
@@ -572,7 +580,8 @@ function hidePerformanceStatsForStreamTermination() {
   } else if (typeof hideStreamDiagnosticsLayer === 'function') {
     hideStreamDiagnosticsLayer();
   }
-  $('#connection-warnings').css('display', 'none').text('');
+  startupSyncWarningMessage = null;
+  $('#connection-warnings').removeClass('startup-sync-warning startup-sync-active').css('display', 'none').text('');
   $('#performance-stats').css('display', 'none').text('');
   resetPerformanceStatsOverlayElementsCache();
   resetPerformanceStatsGraph();
@@ -733,6 +742,8 @@ function togglePerformanceStatsOverlay() {
 
 // Called only after the startup transition has completely disappeared.
 function onPerformanceStatsStreamTransitionHidden() {
+  // A DEGRADED startup warning is held until the animated transition is fully hidden.
+  renderConnectionWarnings();
   if (performanceStatsInitialPreference === true) {
     window.setTimeout(function() {
       requestPerformanceStatsOverlay();
@@ -748,8 +759,8 @@ function preparePerformanceStatsFirstReveal() {
   if (!performanceStatsFirstRevealRequestReady) return;
 
   // Resolve session indicators in parallel with the first statistics window.
-  // For EMSS, Game Mode is confirmed by the effective latency mode reported by
-  // the native stream startup path, never inferred from the user's preference.
+  // Game Mode is confirmed by the effective latency mode reported by the native
+  // stream startup path, never inferred from the user's preference.
   // Apply immutable indicator states only when the overlay is requested.
   setPerformanceStatsPill('game', window._confirmedGameMode);
   setPerformanceStatsPill('emss', window._activeStreamingEngine === 'EMSS');
@@ -1223,10 +1234,12 @@ function ensurePerformanceStatsOverlayElements() {
     textRows.push(slot);
     textRowsById[rowId] = slot;
   });
+
   var nudgeRow = null;
-  if (performanceStatsLayoutContract && performanceStatsLayoutContract.engine === 'WMP') {
-    // NUDGE belongs at the end of the text statistics block. It is deliberately
-    // independent of the optional captureTiming row and is never constructed for EMSS.
+  if (performanceStatsLayoutContract &&
+      performanceStatsLayoutContract.engine === 'WMP' &&
+      performanceStatsLayoutContract.nudgeActive === true) {
+    // Keep the NUDGE diagnostics row separate from the optional capture-timing row.
     nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
     nudgeRow.hasLabel = true;
     nudgeRow.valueStart = 0;
@@ -1259,7 +1272,6 @@ function ensurePerformanceStatsOverlayElements() {
     nudgeRow.value.appendChild(nudgeCatchupSeparator);
     nudgeRow.value.appendChild(nudgeCatchupIcon);
     nudgeRow.statusGroup = nudgeStatusGroup;
-    nudgeRow.statusIcon = nudgeStatusIcon;
     nudgeRow.statusIconText = nudgeStatusIconText;
     nudgeRow.statusText = nudgeStatusTextNode;
     nudgeRow.detailsText = nudgeDetailsText;
@@ -1395,7 +1407,8 @@ function ensurePerformanceStatsOverlayElements() {
     engineLabelText:engineLabelText,engineValueText:engineValueText,
     slowOpusIndicator:slowOpusIndicator,pillsRow:pillsRow
   };
-  renderPerformanceStatsNudgeDiagnostic();
+  if (window._wmpNudgeDiagnostic)
+    renderPerformanceStatsNudgeDiagnostic();
   if (typeof currentStreamEncryptionStatus === 'number' && currentStreamEncryptionStatus >= 0 &&
       typeof renderStreamEncryptionStatus === 'function') {
     renderStreamEncryptionStatus(currentStreamEncryptionStatus, ['performanceStatsEncryptionStatus']);
@@ -1566,7 +1579,7 @@ function renderPerformanceStatsNudgeDiagnostic() {
   var diagnostic = window._wmpNudgeDiagnostic;
   var stateKeys = [
     'Unavailable', 'Settling', 'Optimal', 'Adjusting',
-    'Unaligned', 'Unstable', 'Degraded', 'Saturated'
+    'Persistent', 'Unstable', 'Degraded', 'Saturated'
   ];
   var severityPresentation = [
     {name:'none',icon:'help_outline'},
@@ -1873,18 +1886,11 @@ function drawCaptureTimingLatencyGraph(elements, width) {
       performanceStatsCaptureTimingPresentationState === 'unsupported') return;
   if (performanceStatsCaptureTimingSupported === null) return;
   if (performanceStatsCaptureTimingSupported !== true) {
-    setPerformanceStatsElementDisplay(canvas, 'block');
+    // The session contract excludes this graph when the host does not support
+    // Capture Timing. Hide both elements instead of rendering an unavailable
+    // placeholder or reserving space in the statistics overlay.
+    setPerformanceStatsElementDisplay(canvas, 'none');
     setPerformanceStatsElementDisplay(waiting, 'none');
-    width = Number.isFinite(width) ? width : getPerformanceStatsOverlayCanvasWidth(elements);
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT) canvas.height = PERFORMANCE_STATS_CAPTURE_GRAPH_HEIGHT;
-    var unsupportedContext = canvas.getContext('2d');
-    if (unsupportedContext) {
-      unsupportedContext.clearRect(0, 0, canvas.width, canvas.height);
-      unsupportedContext.fillStyle = 'rgba(255,255,255,0.75)';
-      unsupportedContext.font = '12px sans-serif';
-      unsupportedContext.fillText(t('Host-client latency unavailable'), 4, 12);
-    }
     performanceStatsCaptureTimingPresentationState = 'unsupported';
     return;
   }
@@ -2291,6 +2297,8 @@ function beginPerformanceStatsStream() {
   performanceStatsCollectionRequested = false;
   window._slowOpusDecoderActive = false;
   window._confirmedGameMode = false;
+  startupSyncWarningMessage = null;
+  $('#connection-warnings').removeClass('startup-sync-warning startup-sync-active');
   performanceStatsPresentationInitialized = false;
   performanceStatsFirstRevealCompleted = false;
   performanceStatsOverlayVisible = false;
@@ -2360,8 +2368,8 @@ var sendMessage = function(method, params) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
       window._streamTransitionHiddenForSession = false;
-      window._startupSyncDegradedWarningPendingMessage = null;
       startupSyncWarningMessage = null;
+      window._wmpNudgeDiagnostic = null;
       connectionWarningMessage = null;
       renderConnectionWarnings();
       streamTerminationTransitionActive = false;
@@ -2505,21 +2513,18 @@ function handleMessage(msg) {
       msg.indexOf('GraphMsg: ') !== 0 &&
       msg.indexOf('HostLatencyMsg: ') !== 0 &&
       msg.indexOf('ProgressMsg: ') !== 0 &&
-      msg.indexOf('StatsSnapshotMsg: ') !== 0 &&
-      msg.indexOf('WmpNudgeDiagnostic: v1|') !== 0) {
+      msg.indexOf('StatsSnapshotMsg: ') !== 0) {
     console.log('%c[messages.js, handleMessage]', 'color: gray;', 'Message data: ', msg);
   }
   // Native callbacks may already be queued when the stream stops. They must not
   // overwrite the new closing title/status once termination has begun.
   if (streamTerminationTransitionActive &&
-      /^(?:ProgressMsg: |TransientMsg: |DialogMsg: |MediaPipelineErrorMsg: |VideoTrackCloseErrorMsg: |H264TrackRejectedMsg: |VideoTrackNotSupportedMsg: |VideoTrackConfigInvalidMsg: |AudioTrackNotSupportedMsg: |AudioTrackAddFailedMsg: |VideoTrackAddFailedMsg: )/.test(String(msg))) {
+      /^(?:ProgressMsg: |TransientMsg: |DialogMsg: |MediaPipelineErrorMsg: |VideoTrackCloseErrorMsg: |H264TrackRejectedMsg: |VideoTrackNotSupportedMsg: |VideoTrackConfigInvalidMsg: |AudioTrackNotSupportedMsg: |AudioTrackAddFailedMsg: |VideoTrackAddFailedMsg: |EmssUnexpectedSourceClosedMsg: )/.test(String(msg))) {
     return;
   }
 
   // If it's a recognized event, notify the appropriate function
   if (msg.indexOf('streamTerminated: ') === 0) {
-    window._wmpNudgeDiagnostic = null;
-    renderPerformanceStatsNudgeDiagnostic();
     // Prevent a delayed WMP profile callback from restarting Ambilight after
     // this stream has already entered teardown.
     window._streamConnectionEstablished = false;
@@ -2528,13 +2533,19 @@ function handleMessage(msg) {
     // Lock and reset the transition immediately, before teardown work or any
     // callback can expose stale startup text from the previous session.
     streamTerminationTransitionActive = true;
-    var errorCode = parseInt(msg.replace('streamTerminated: ', ''));
+    var terminationPayload = msg.replace('streamTerminated: ', '').split('|');
+    var errorCode = parseInt(terminationPayload[0]);
+    // The native terminal event is authoritative if it raced ahead of the
+    // separate unexpected-source-close notification.
+    if (terminationPayload[1] === 'emss-source-closed' && !pendingMediaPipelineErrorMessage) {
+      pendingMediaPipelineErrorMessage = t('The TV media player closed unexpectedly.');
+      pendingMediaPipelineApiMessage = 'EMSS source closed unexpectedly (reason=source-closed, value=0).';
+    }
     var streamRemoteAppLaunchRequestedAtTermination = window._remoteStreamAppLaunchRequested === true;
     // Preserve the phase-1/phase-2 boundary before resetting per-session state.
     var streamTransitionWasHiddenAtTermination = window._streamTransitionHiddenForSession === true;
     var manualStreamStopAtTermination = window._manualStreamStopRequested === true;
     window._streamTransitionHiddenForSession = false;
-    window._startupSyncDegradedWarningPendingMessage = null;
     window._remoteStreamAppLaunchRequested = false;
     var initialClosingAppName = window._activeStreamAppName || t('Apps');
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', initialClosingAppName));
@@ -2580,9 +2591,18 @@ function handleMessage(msg) {
     var streamVideoTrackCloseErrorMessage = pendingVideoTrackCloseErrorMessage;
     var streamVideoTrackCloseApiMessage = pendingVideoTrackCloseApiMessage;
     var hasESPlusPlayerStartupDiagnostic = isESPlusPlayerStartupDiagnostic(streamApiMessage);
-    var esPlusTerminationClassification = hasESPlusPlayerStartupDiagnostic
-      ? 'startup_failure'
-      : (streamConnectionWasConfirmedAtTermination ? 'stream_runtime' : 'unclassified');
+    // Any ESPlusPlayer API/transport failure before the connection success
+    // boundary is a local startup failure, even when the service exits before
+    // it can emit an ML-ERROR stage record. Preserve the special pulse_op
+    // handling above and never reclassify failures after connection confirmation.
+    var hasESPlusPlayerLocalStartupFailure = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+      !streamConnectionWasConfirmedAtTermination &&
+      typeof streamApiMessage === 'string' && streamApiMessage.trim() !== '' &&
+      !/\bpulse_op=/.test(streamApiMessage);
+    var esPlusTerminationClassification =
+      (hasESPlusPlayerStartupDiagnostic || hasESPlusPlayerLocalStartupFailure)
+        ? 'startup_failure'
+        : (streamConnectionWasConfirmedAtTermination ? 'stream_runtime' : 'unclassified');
     h264TrackRejectionClosingMessage = null;
     videoTrackNotSupportedClosingMessage = null;
     audioTrackNotSupportedClosingMessage = null;
@@ -2664,23 +2684,26 @@ function handleMessage(msg) {
           directClosingMessage = t('The TV media player reported an error.');
           break;
         default:
-          directClosingMessage = t('Connection to %1$s lost.', directHostName);
+          directClosingMessage = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+            esPlusTerminationClassification === 'startup_failure'
+              ? t('Unable to launch the selected app.')
+              : t('Connection to %1$s lost.', directHostName);
           break;
       }
       var closingTitle = document.getElementById('loadingSpinnerTitle');
       var closingMessage = document.getElementById('loadingSpinnerMessage');
       if (closingTitle) closingTitle.textContent = t('Closing %1$s...', directAppName);
       if (closingMessage) closingMessage.textContent = directClosingMessage;
-      var directStreamHasError = errorCode !== 0 || !!streamMediaPipelineErrorMessage ||
-        !!streamDialogMessage || !!streamH264TrackRejectionMessage ||
-        !!streamVideoTrackNotSupportedMessage || !!streamAudioTrackNotSupportedMessage ||
-        !!streamVideoTrackCloseErrorMessage;
+      var directStreamHasError = errorCode !== 0 || !!streamApiMessage ||
+        !!streamMediaPipelineErrorMessage || !!streamDialogMessage ||
+        !!streamH264TrackRejectionMessage || !!streamVideoTrackNotSupportedMessage ||
+        !!streamAudioTrackNotSupportedMessage || !!streamVideoTrackCloseErrorMessage;
       console.info('[stream]', 'Stream ended. Error code: ' + errorCode +
         (directStreamHasError ? ' — ' + directClosingMessage : ''));
       if (directStreamHasError) {
         // Smart Hub has no diagnostic dialog: keep every failure status concise.
         directClosingMessage = streamMediaPipelineErrorMessage
-          ? t('The TV media player reported an error.')
+          ? streamMediaPipelineErrorMessage
           : (streamVideoTrackNotSupportedMessage || streamAudioTrackNotSupportedMessage || (streamH264TrackRejectionMessage
             ? t('The TV rejected the H.264 video configuration.')
             : ((streamDialogMessage || streamVideoTrackCloseErrorMessage)
@@ -2873,7 +2896,7 @@ function handleMessage(msg) {
 
     if (hasStreamError && errorCode === 0) {
       transitionStatusMessage = streamMediaPipelineErrorMessage
-        ? t('The TV media player reported an error.')
+        ? streamMediaPipelineErrorMessage
         : (streamVideoTrackNotSupportedMessage || streamAudioTrackNotSupportedMessage ||
           streamDialogMessage || streamH264TrackRejectionMessage || streamVideoTrackCloseErrorMessage ||
           t('Connection to %1$s lost.', activeStreamHostName));
@@ -3145,16 +3168,11 @@ function handleMessage(msg) {
     var runClosingSequence = function() {
       var sequence = Promise.resolve();
 
-      // streamTerminated is the stream's terminal event. For ESPlusPlayer, wait
-      // separately for the native WMP ServiceApplication process to disappear.
-      if (window._activeStreamingEngine === 'ESPLUSPLAYER' && window.ESPlusPlayerTransport &&
-          typeof window.ESPlusPlayerTransport.waitForTermination === 'function') {
-        sequence = sequence.then(function() {
-          return runClosingStep('WMP service shutdown', t('Stopping WMP service...'), function() {
-            return window.ESPlusPlayerTransport.waitForTermination(5000);
-          }, 5000);
-        });
-      }
+      // WMP stays alive after stream termination until the web client has sent
+      // any required host /cancel request and explicitly released the session.
+      // Its release barrier drains the session worker and all native HTTP work.
+      var isWmpStream = window._activeStreamingEngine === 'ESPLUSPLAYER' &&
+        window.ESPlusPlayerTransport;
 
       if (window.moonlightAmbilight && typeof window.moonlightAmbilight.shutdown === 'function') {
         sequence = sequence.then(function() {
@@ -3170,16 +3188,6 @@ function handleMessage(msg) {
         });
       }
 
-      if (!window._directSmartHubLaunch) {
-        sequence = sequence.then(function() {
-          return runClosingStep('Local audio restoration', t('Restoring local audio engine...'), function() {
-            return typeof setNavigationSoundEnabled === 'function'
-              ? setNavigationSoundEnabled(navigationSoundPreferenceEnabled)
-              : Promise.resolve();
-          }, 10000);
-        });
-      }
-
       if (shouldQuitHostAppDuringTransition) {
         sequence = sequence.then(function() {
           $('#loadingSpinnerMessage').text(
@@ -3188,9 +3196,8 @@ function handleMessage(msg) {
             appName: activeStreamAppName
           });
 
-          // Dispatch /cancel without holding the closing transition open. Skip
-          // quitApp()'s automatic server-info refresh; recovery performs that refresh
-          // once, after this request has settled and the transition has completed.
+          // Send /cancel while WMP and its authenticated native HTTP client are
+          // still alive. The Apps recovery refresh remains a separate UI operation.
           try {
             hostAppShutdownPromise = withOperationTimeout(
               api.quitApp(null, true),
@@ -3204,13 +3211,43 @@ function handleMessage(msg) {
               });
               return null;
             });
+            return runClosingStep('Host app shutdown request', t('Requesting to close application %1$s...', activeStreamAppName), function() {
+              return hostAppShutdownPromise;
+            }, 15000);
           } catch (error) {
             console.warn('%c[messages.js, handleMessage]', 'color: gray;',
               'Could not send host app shutdown request during stream termination:', error);
             if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) console.debug('[stream/recovery]', 'host app shutdown request could not be started', {
               message: error && error.message ? error.message : String(error)
             });
+            hostAppShutdownPromise = Promise.resolve(null);
           }
+        });
+      }
+
+      if (isWmpStream && typeof window.ESPlusPlayerTransport.releaseSession === 'function') {
+        sequence = sequence.then(function() {
+          return runClosingStep('WMP session release', t('Stopping WMP service...'), function() {
+            return window.ESPlusPlayerTransport.releaseSession();
+          }, 60000);
+        }).then(function() {
+          return runClosingStep('WMP service shutdown', t('Stopping WMP service...'), function() {
+            return window.ESPlusPlayerTransport.waitForTermination(5000);
+          }, 6000);
+        }).then(function() {
+          // Native WMP is now gone. All subsequent host refresh and Apps-grid
+          // work belongs to the Web UI and must use its existing WASM transport.
+          if (api) api._useNativeWmpStreamHttp = false;
+        });
+      }
+
+      if (!window._directSmartHubLaunch) {
+        sequence = sequence.then(function() {
+          return runClosingStep('Local audio restoration', t('Restoring local audio engine...'), function() {
+            return typeof setNavigationSoundEnabled === 'function'
+              ? setNavigationSoundEnabled(navigationSoundPreferenceEnabled)
+              : Promise.resolve();
+          }, 10000);
         });
       }
 
@@ -3292,6 +3329,17 @@ function handleMessage(msg) {
       $('#wasm_module').css('display', '');
       $('#wasm_module').focus();
     }
+  } else if (msg.indexOf('EmssUnexpectedSourceClosedMsg: ') === 0) {
+    // The native callback has already established that no intentional teardown was underway.
+    if (window._manualStreamStopRequested || window._streamTerminationRecoveryInProgress ||
+        window._streamStartupFailureHandled) {
+      console.log('%c[messages.js, handleMessage]', 'color: gray;', 'Ignoring unexpected EMSS source-close notification after another termination path has started.');
+      return;
+    }
+    pendingMediaPipelineErrorMessage = t('The TV media player closed unexpectedly.');
+    pendingMediaPipelineApiMessage = msg.replace('EmssUnexpectedSourceClosedMsg: ', '');
+    stopStreamAfterMediaPipelineError();
+    $('#loadingSpinnerMessage').text(pendingMediaPipelineErrorMessage);
   } else if (msg.indexOf('MediaPipelineErrorMsg: ') === 0) {
     // MediaSource may report a format error while it is being closed. Such a
     // callback is a teardown side effect, not a failure of the active stream.
@@ -3466,17 +3514,14 @@ function handleMessage(msg) {
     }
 
   } else if (msg.indexOf('StartupSyncMsg: ') === 0) {
-    // Startup phase messages remain part of the transition UI.
+    // Keep the initial synchronization status in the animated stream transition.
     $('#loadingSpinnerMessage').text(t(msg.replace('StartupSyncMsg: ', '')));
   } else if (msg.indexOf('StartupSyncDegradedMsg:') === 0 ||
              msg.indexOf('StartupSyncPendingMsg:') === 0) {
-    // Keep the warning pending until the transition has completely disappeared.
-    window._startupSyncDegradedWarningPendingMessage = t('Syncing');
-    startupSyncWarningMessage = null;
-    renderPendingStartupSyncWarning();
+    startupSyncWarningMessage = t('Syncing');
+    renderConnectionWarnings();
   } else if (msg.indexOf('StartupSyncRecoveredMsg:') === 0 ||
              msg.indexOf('StartupSyncDoneMsg:') === 0) {
-    window._startupSyncDegradedWarningPendingMessage = null;
     startupSyncWarningMessage = null;
     renderConnectionWarnings();
   } else if (msg.indexOf('NoWarningMsg: ') === 0) {
@@ -3585,6 +3630,8 @@ function handleMessage(msg) {
         typeof layoutContract.audioEnabled !== 'boolean' ||
         typeof layoutContract.slowOpusActive !== 'boolean' ||
         typeof layoutContract.captureTimingSupported !== 'boolean' ||
+        (layoutContract.engine === 'WMP' && typeof layoutContract.nudgeActive !== 'boolean') ||
+        (layoutContract.engine === 'EMSS' && layoutContract.nudgeActive === true) ||
         (layoutContract.hardwareMetricsSupported !== undefined &&
          typeof layoutContract.hardwareMetricsSupported !== 'boolean') ||
         !layoutRowsValid ||

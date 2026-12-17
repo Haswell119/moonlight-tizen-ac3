@@ -140,8 +140,15 @@ void MoonlightInstance::StopPerformanceStatsThread() {
 }
 
 void MoonlightInstance::SetDolbyChannelLayout(const std::string& channelLayout) {
-  m_DolbyChannelLayout = channelLayout == "Normal" ? "Normal" : "Back";
-  PostToJs("Setting Dolby channel layout to: " + m_DolbyChannelLayout);
+  const bool validLayout = channelLayout == "Stereo" ||
+    channelLayout == "Surround" ||
+    channelLayout == "3_1" ||
+    channelLayout == "Normal" ||
+    channelLayout == "Back" ||
+    channelLayout == "7_1" ||
+    channelLayout == "Discrete";
+  m_DolbyChannelLayout = validLayout ? channelLayout : "Discrete";
+  PostToJs("Setting EMSS Dolby channel layout to: " + m_DolbyChannelLayout);
 }
 
 void MoonlightInstance::OnConnectionStarted(uint32_t unused) {
@@ -173,6 +180,12 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
 }
 
 void MoonlightInstance::OnConnectionStopped(uint32_t error) {
+  // Publish teardown ownership before EMSS callbacks can be classified as unsolicited.
+  {
+    std::lock_guard<std::mutex> stateLock(m_Mutex);
+    m_TeardownStarted.store(true, std::memory_order_release);
+  }
+
   // Stop overlay-only collection before the connection teardown worker begins.
   {
     std::lock_guard<std::mutex> dispatchLock(m_PerformanceStatsDispatchMutex);
@@ -241,8 +254,14 @@ void* MoonlightInstance::StopThreadFunc(void* context) {
   g_Instance->CloseMediaSource();
 
   // Both the connection pipeline and EMSS source are now fully torn down.
-  PostToJs(std::string(MSG_STREAM_TERMINATED) +
-    std::to_string(g_Instance->m_TerminationError));
+  // Carry the native observation in the terminal message as well: the separate
+  // callback notification can race with stream termination on the JS thread.
+  std::string terminationMessage = std::string(MSG_STREAM_TERMINATED) +
+    std::to_string(g_Instance->m_TerminationError);
+  if (g_Instance->m_UnexpectedSourceCloseReported.load(std::memory_order_acquire)) {
+    terminationMessage += "|emss-source-closed";
+  }
+  PostToJs(terminationMessage);
   return NULL;
 }
 
@@ -256,7 +275,32 @@ void MoonlightInstance::CancelPendingSetup() {
   m_EmssVideoStateChanged.notify_all();
 }
 
+void MoonlightInstance::ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted) {
+  if (!trackWasStarted) return;
+
+  bool shouldReport = false;
+  {
+    // Serialize classification with OnConnectionStopped and intentional source cleanup.
+    std::lock_guard<std::mutex> stateLock(m_Mutex);
+    if (m_SourceAttached.load(std::memory_order_acquire) &&
+        !m_ConnectionCancelled.load(std::memory_order_acquire) &&
+        !m_TeardownStarted.load(std::memory_order_acquire) &&
+        !m_SourceCloseRequested.load(std::memory_order_acquire) &&
+        !m_UnexpectedSourceCloseReported.exchange(true, std::memory_order_acq_rel)) {
+      shouldReport = true;
+    }
+  }
+
+  if (shouldReport) {
+    ClLogMessage("Unexpected EMSS source-closed callback on %s track; requesting controlled session termination\n", trackName);
+    PostToJs(std::string("EmssUnexpectedSourceClosedMsg: EMSS ") + trackName +
+      " track closed unexpectedly (reason=source-closed, value=0).");
+  }
+}
+
 void MoonlightInstance::CloseMediaSource() {
+  // Set before calling Samsung's API, which may invoke track callbacks inline.
+  m_SourceCloseRequested.store(true, std::memory_order_release);
   if (!m_Source) {
     m_EmssReadyState = EmssReadyState::kDetached;
     m_AudioStarted = false;
@@ -480,6 +524,9 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
   }
   LiSetPerformanceStatsEnabled(false);
   m_ConnectionCancelled = false;
+  m_TeardownStarted.store(false, std::memory_order_release);
+  m_SourceCloseRequested.store(false, std::memory_order_release);
+  m_UnexpectedSourceCloseReported.store(false, std::memory_order_release);
   m_SourceClosed = false;
 
   m_SourceAttached = false;
@@ -956,6 +1003,75 @@ void toggleStats() {
   g_Instance->TogglePerformanceStats();
 }
 
+static std::atomic<int> g_SurroundUpmixCallbackId{-1};
+static std::atomic<bool> g_SurroundUpmixRequested{false};
+static std::atomic<bool> g_SurroundUpmixPreviousEnabled{false};
+
+int getSurroundUpmixStatus() {
+  if (g_Instance == nullptr) return 0;
+  const int channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(g_Instance->GetAudioConfiguration());
+  if (channels <= 2) return 0;
+  int status = 1;
+  if (g_Instance->IsDolbySoftwareDecodeEnabled() ||
+      g_Instance->IsOpusSoftwareDecodeEnabled() ||
+      g_Instance->IsOpusToDolbyTranscodeEnabled()) status |= 2;
+  if (g_Instance->IsSurroundUpmixEnabled()) status |= 4;
+  if (g_SurroundUpmixCallbackId.load(std::memory_order_acquire) != -1) status |= 8;
+  return status;
+}
+
+void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success) {
+  if (callbackId <= 0) return;
+  int expected = callbackId;
+  if (!g_SurroundUpmixCallbackId.compare_exchange_strong(
+        expected, -1, std::memory_order_acq_rel)) return;
+
+  if (success && g_Instance != nullptr) {
+    const bool enabled = g_SurroundUpmixRequested.load(std::memory_order_acquire);
+    g_Instance->SetSurroundUpmixEnabled(enabled);
+    PostPromiseMessageAsync(callbackId, "resolve", "applied");
+  } else {
+    AudDecSetSurroundUpmixEnabled(
+      g_SurroundUpmixPreviousEnabled.load(std::memory_order_acquire));
+    PostPromiseMessageAsync(callbackId, "reject", "audio_processing_rejected");
+  }
+}
+
+void AudDecCompleteSurroundUpmixRequest(bool success) {
+  const int callbackId = g_SurroundUpmixCallbackId.load(std::memory_order_acquire);
+  AudDecCompleteSurroundUpmixRequestForPacket(callbackId, success);
+}
+
+int AudDecCaptureSurroundUpmixRequest() {
+  return g_SurroundUpmixCallbackId.load(std::memory_order_acquire);
+}
+
+void setSurroundUpmixEnabled(int enabled, int callbackId) {
+  if (callbackId <= 0) return;
+  if (g_Instance == nullptr || !(getSurroundUpmixStatus() & 2)) {
+    PostPromiseMessageAsync(callbackId, "reject", "upmix_unavailable");
+    return;
+  }
+
+  int expected = -1;
+  if (!g_SurroundUpmixCallbackId.compare_exchange_strong(
+        expected, -2, std::memory_order_acq_rel)) {
+    PostPromiseMessageAsync(callbackId, "reject", "upmix_request_pending");
+    return;
+  }
+
+  const bool active = enabled != 0;
+  g_SurroundUpmixPreviousEnabled.store(
+    g_Instance->IsSurroundUpmixEnabled(),
+    std::memory_order_release);
+  g_SurroundUpmixRequested.store(active, std::memory_order_release);
+  AudDecSetSurroundUpmixEnabled(active);
+  g_SurroundUpmixCallbackId.store(callbackId, std::memory_order_release);
+  // Cleanup may have raced the request while the sentinel was reserved.
+  if (!(getSurroundUpmixStatus() & 2))
+    AudDecCompleteSurroundUpmixRequestForPacket(callbackId, false);
+}
+
 void stun(int callbackId) {
   g_Instance->STUN(callbackId);
 }
@@ -997,6 +1113,28 @@ void PostToJsAsync(std::string msg) {
   }, queuedMessage);
 }
 
+void PostPromiseMessageAsync(int callbackId, const char* type, const char* response) {
+  const size_t typeSize = strlen(type) + 1;
+  const size_t responseSize = strlen(response) + 1;
+  char* queuedType = static_cast<char*>(malloc(typeSize));
+  char* queuedResponse = static_cast<char*>(malloc(responseSize));
+  if (queuedType == nullptr || queuedResponse == nullptr) {
+    free(queuedType);
+    free(queuedResponse);
+    MoonlightInstance::ClLogMessage("Unable to allocate an asynchronous promise response buffer\n");
+    return;
+  }
+  memcpy(queuedType, type, typeSize);
+  memcpy(queuedResponse, response, responseSize);
+  MAIN_THREAD_ASYNC_EM_ASM({
+    const type = UTF8ToString($1);
+    const response = UTF8ToString($2);
+    _free($1);
+    _free($2);
+    window['handlePromiseMessage']($0, type, response);
+  }, callbackId, queuedType, queuedResponse);
+}
+
 void PostPromiseMessage(int callbackId, const std::string& type, const std::string& response) {
   MAIN_THREAD_EM_ASM({
     const type = UTF8ToString($1);
@@ -1023,6 +1161,8 @@ EMSCRIPTEN_BINDINGS(handle_message) {
   emscripten::function("stopStream", &stopStream);
   emscripten::function("cancelRequest", &cancelRequest);
   emscripten::function("toggleStats", &toggleStats);
+  emscripten::function("getSurroundUpmixStatus", &getSurroundUpmixStatus);
+  emscripten::function("setSurroundUpmixEnabled", &setSurroundUpmixEnabled);
   emscripten::function("stun", &stun);
   emscripten::function("pair", &pair);
   emscripten::function("wakeOnLan", &wakeOnLan);

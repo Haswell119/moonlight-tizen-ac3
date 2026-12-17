@@ -44,6 +44,19 @@ namespace MoonlightWmpHost
         private static int _nativeHttpPendingOperations;
         private static MessagePort _port;
         private static EngineApi _engine;
+        private sealed class SurroundUpmixPendingRequest
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string MessageId;
+            internal bool Enabled;
+        }
+        private static readonly object SurroundUpmixRequestGate = new object();
+        private static readonly Dictionary<ulong, SurroundUpmixPendingRequest> SurroundUpmixRequests =
+            new Dictionary<ulong, SurroundUpmixPendingRequest>();
+        private static readonly SurroundUpmixFailureCoordinator SurroundUpmixFailure =
+            new SurroundUpmixFailureCoordinator();
+        private static long _nextSurroundUpmixRequestId;
         private static Thread _worker;
         private static bool _workerActive;
         private static bool _stopRequested;
@@ -88,6 +101,7 @@ namespace MoonlightWmpHost
         private static string _activeSessionAppId;
         private static string _activeSessionRemotePort;
         private static uint _activeSessionId;
+        private static bool _activeDebugMode;
 
         // Native callbacks only enqueue bounded records. This file is written by
         // the managed diagnostic dispatcher, never from a packet/native callback.
@@ -189,7 +203,6 @@ namespace MoonlightWmpHost
             internal string VideoCodec;
             internal string AudioConfig;
             internal int AudioEnabled;
-            internal int AudioSyncEnabled;
             internal int Width;
             internal int Height;
             internal int Fps;
@@ -201,8 +214,8 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int PerformanceStats;
-            internal int FramePacing;
             internal int GameMode;
+            internal int LowLatencyMode;
             internal int DisableWarnings;
             internal int DebugMode;
             internal int DeferExitUntilReleased;
@@ -546,8 +559,6 @@ namespace MoonlightWmpHost
                 invalidField = "opticalOutputEnabled";
             else if (!TryBool(Arg(bundle, "performanceStats"), out value.PerformanceStats))
                 invalidField = "performanceStats";
-            else if (!TryBool(Arg(bundle, "gameMode"), out value.GameMode))
-                invalidField = "gameMode";
             else if (value.Width <= 0) invalidField = "w";
             else if (value.Height <= 0) invalidField = "h";
             else if (value.Fps <= 0) invalidField = "fps";
@@ -560,11 +571,39 @@ namespace MoonlightWmpHost
 
             if (invalidField == null)
             {
+                string gameMode = Arg(bundle, "gameMode");
+                string lowLatencyMode = Arg(bundle, "lowLatencyMode");
+                if (!String.IsNullOrEmpty(gameMode) &&
+                    !TryBool(gameMode, out value.GameMode))
+                    invalidField = "gameMode";
+
+                // New clients send the preference as a boolean. Continue to accept
+                // the former mask-only protocol for already-installed web clients.
+                if (invalidField == null && !String.IsNullOrEmpty(lowLatencyMode))
+                {
+                    if (!TryInt(lowLatencyMode, out value.LowLatencyMode) ||
+                        (value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310))
+                        invalidField = "lowLatencyMode";
+                    else if (String.IsNullOrEmpty(gameMode))
+                        value.GameMode = value.LowLatencyMode != 0 ? 1 : 0;
+                    else if ((value.GameMode != 0) != (value.LowLatencyMode != 0))
+                        invalidField = "gameMode/lowLatencyMode";
+                }
+                else if (invalidField == null)
+                {
+                    value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;
+                }
+            }
+
+            if (invalidField == null)
+            {
                 string playbackMode = Arg(bundle, "audioPlaybackMode");
                 if (String.IsNullOrEmpty(playbackMode) || playbackMode == "WMP_DIRECT")
                     value.AudioPlaybackMode = 0;
                 else if (playbackMode == "WMP_MOONLIGHT_PCM")
                     value.AudioPlaybackMode = 1;
+                else if (playbackMode == "WMP_PULSEAUDIO")
+                    value.AudioPlaybackMode = 3;
                 else if (playbackMode == "DISABLED")
                 {
                     value.AudioPlaybackMode = 2;
@@ -578,14 +617,6 @@ namespace MoonlightWmpHost
                     value.AudioPlaybackMode = 0;
                 }
             }
-
-            // Optional for clients predating native audio-sync diagnostics.
-            if (!TryBool(Arg(bundle, "audioSyncEnabled"), out value.AudioSyncEnabled))
-                value.AudioSyncEnabled = 0;
-
-            // Optional for older Web clients; default off when no saved preference is supplied.
-            if (!TryBool(Arg(bundle, "framePacing"), out value.FramePacing))
-                value.FramePacing = 0;
 
             if (!TryBool(Arg(bundle, "disableWarnings"), out value.DisableWarnings))
                 value.DisableWarnings = 0;
@@ -605,7 +636,7 @@ namespace MoonlightWmpHost
             return "\"" + value.Replace("\\", "\\\\")
                 .Replace("\"", "\\\"")
                 .Replace("\r", "\\r")
-                .Replace("\n", "\n") + "\"";
+                .Replace("\n", "\\n") + "\"";
         }
 
         private static void Send(Bundle message, string appId, string remotePort)
@@ -1081,6 +1112,12 @@ namespace MoonlightWmpHost
                     case "toggle_stats":
                         ToggleStats(appId, remotePort, id);
                         return;
+                    case "get_surround_upmix_status":
+                        GetSurroundUpmixStatus(appId, remotePort, id);
+                        return;
+                    case "set_surround_upmix_enabled":
+                        SetSurroundUpmixEnabled(bundle, appId, remotePort, id);
+                        return;
                     case "make_cert":
                     case "http_init":
                     case "open_url":
@@ -1093,9 +1130,6 @@ namespace MoonlightWmpHost
                         return;
                     case "stop_session":
                         StopSession(appId, remotePort, id);
-                        return;
-                    case "transition_hidden":
-                        TransitionHidden(bundle, appId, remotePort, id);
                         return;
                     case "release_session":
                         ReleaseSession(appId, remotePort, id);
@@ -1306,6 +1340,175 @@ namespace MoonlightWmpHost
                 }
             });
         }
+
+        private static void GetSurroundUpmixStatus(string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+            int status = engine.GetSurroundUpmixStatus();
+            Respond(appId, remotePort, id, "ok", "{\"status\":" + status.ToString(CultureInfo.InvariantCulture) + "}");
+        }
+
+        private static void SetSurroundUpmixEnabled(Bundle bundle, string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            bool enabled = String.Equals(Arg(bundle, "enabled"), "true", StringComparison.OrdinalIgnoreCase) ||
+                Arg(bundle, "enabled") == "1";
+            ulong requestId = unchecked((ulong)Interlocked.Increment(ref _nextSurroundUpmixRequestId));
+            var pending = new SurroundUpmixPendingRequest
+            {
+                AppId = appId,
+                RemotePort = remotePort,
+                MessageId = id,
+                Enabled = enabled
+            };
+
+            lock (SurroundUpmixRequestGate)
+                SurroundUpmixRequests[requestId] = pending;
+
+            int accepted = engine.SetSurroundUpmixEnabled(enabled ? 1 : 0, requestId);
+            if (accepted == 0)
+            {
+                lock (SurroundUpmixRequestGate)
+                    SurroundUpmixRequests.Remove(requestId);
+                Respond(appId, remotePort, id, "error", "{\"error\":\"upmix_unavailable\"}");
+            }
+            // No response yet: the audio processing callback completes this request
+            // only after the audio processing route has accepted a packet using the requested state.
+        }
+
+        internal static void NativeSurroundUpmixCompleted(ulong requestId, int enabled, int success)
+        {
+            // The native callback may run on the audio thread. It only queues work;
+            // dictionary access, native status queries and MessagePort sends happen
+            // on a managed ThreadPool worker.
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                var completion = (SurroundUpmixCompletion)state;
+                SurroundUpmixPendingRequest request = null;
+                string responseStatus = "error";
+                string responsePayload = "{\"error\":\"audio_processing_rejected\"}";
+                bool requestRemoved = false;
+                bool responseAttempted = false;
+                try
+                {
+                    lock (SurroundUpmixRequestGate)
+                    {
+                        // Lookup and removal are one atomic ownership transfer. A
+                        // second completion or FAILED poll cannot claim this request.
+                        if (!SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                            return;
+
+                        EngineApi engine = _engine;
+                        int status = engine != null ? engine.GetSurroundUpmixStatus() : 16;
+                        bool finalSuccess = engine != null &&
+                            SurroundUpmixFailure.CompletionSucceeded(completion.Success, status) &&
+                            request.Enabled == (completion.Enabled != 0);
+                        SurroundUpmixRequests.Remove(completion.RequestId);
+                        requestRemoved = true;
+
+                        if (finalSuccess)
+                        {
+                            responseStatus = "ok";
+                            responsePayload = "{\"status\":" +
+                                status.ToString(CultureInfo.InvariantCulture) + "}";
+                        }
+                    }
+
+                    // MessagePort delivery is outside the gate; it cannot stall
+                    // ownership transfer for other requests or the FAILED poll.
+                    responseAttempted = true;
+                    Respond(request.AppId, request.RemotePort, request.MessageId,
+                        responseStatus, responsePayload);
+                }
+                catch (Exception ex)
+                {
+                    if (!responseAttempted)
+                    {
+                        if (!requestRemoved)
+                        {
+                            lock (SurroundUpmixRequestGate)
+                            {
+                                if (SurroundUpmixRequests.TryGetValue(completion.RequestId, out request))
+                                {
+                                    SurroundUpmixRequests.Remove(completion.RequestId);
+                                    requestRemoved = true;
+                                }
+                                else
+                                {
+                                    request = null;
+                                }
+                            }
+                        }
+                        if (request != null)
+                        {
+                            try
+                            {
+                                responseAttempted = true;
+                                Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                                    "{\"error\":\"audio_processing_rejected\"}");
+                            }
+                            catch (Exception responseException)
+                            {
+                                Log.Error("WMP surround upmix completion error response failed: " +
+                                    responseException.Message);
+                            }
+                        }
+                    }
+                    Log.Error("WMP surround upmix completion callback failed: " + ex.Message);
+                }
+            }, new SurroundUpmixCompletion(requestId, enabled, success));
+        }
+
+        private sealed class SurroundUpmixCompletion
+        {
+            internal readonly ulong RequestId;
+            internal readonly int Enabled;
+            internal readonly int Success;
+
+            internal SurroundUpmixCompletion(ulong requestId, int enabled, int success)
+            {
+                RequestId = requestId;
+                Enabled = enabled;
+                Success = success;
+            }
+        }
+
+        private static void ResolvePendingSurroundUpmixRequestsAsFailed()
+        {
+            List<SurroundUpmixPendingRequest> failedRequests;
+            lock (SurroundUpmixRequestGate)
+            {
+                failedRequests = new List<SurroundUpmixPendingRequest>(SurroundUpmixRequests.Values);
+                SurroundUpmixRequests.Clear();
+            }
+
+            // MessagePort delivery can block or throw. Never hold the request gate
+            // while responding; the dispatcher attempts every claimed request and
+            // isolates each delivery exception so the FAILED event is still emitted.
+            SurroundUpmixPendingRequestDispatcher.Dispatch(
+                failedRequests,
+                delegate(SurroundUpmixPendingRequest request)
+                {
+                    Respond(request.AppId, request.RemotePort, request.MessageId, "error",
+                        "{\"error\":\"audio_processing_rejected\"}");
+                },
+                delegate(SurroundUpmixPendingRequest request, Exception ex)
+                {
+                    Log.Error("WMP could not reject pending surround upmix request: " + ex.Message);
+                });
+        }
+
 
         private static void ToggleStats(string appId, string remotePort, string id)
         {
@@ -1620,6 +1823,7 @@ namespace MoonlightWmpHost
                 ", hdr=" + DiagnosticArgument(bundle, "hdr", false) +
                 ", fullRange=" + DiagnosticArgument(bundle, "fullRange", false) +
                 ", gameMode=" + DiagnosticArgument(bundle, "gameMode", false) +
+                ", lowLatencyMode=" + DiagnosticArgument(bundle, "lowLatencyMode", false) +
                 ", opticalOutputEnabled=" + DiagnosticArgument(bundle, "opticalOutputEnabled", false) +
                 ", audioPlaybackMode=" + DiagnosticArgument(bundle, "audioPlaybackMode", false) +
                 ", debugMode=" + DiagnosticArgument(bundle, "debugMode", false) +
@@ -1678,7 +1882,9 @@ namespace MoonlightWmpHost
                 }
 
                 _workerActive = true;
+                SurroundUpmixFailure.Reset();
                 _activeSessionId = request.SessionId;
+                _activeDebugMode = request.DebugMode != 0;
                 _stopRequested = false;
                 _statsEnabled = false;
                 _statsSnapshotPending = false;
@@ -1720,51 +1926,6 @@ namespace MoonlightWmpHost
             }
         }
 
-        private static void TransitionHidden(Bundle bundle, string appId,
-                                              string remotePort, string id)
-        {
-            uint sessionId;
-            EngineApi engine;
-            if (!TryUInt(Arg(bundle, "sessionId"), out sessionId) || sessionId == 0)
-            {
-                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_session_id\"}");
-                return;
-            }
-
-            lock (Gate)
-            {
-                if (!_workerActive || _stopRequested ||
-                    _activeSessionId != sessionId || _engine == null)
-                {
-                    Respond(appId, remotePort, id, "error", "{\"error\":\"stale_session\"}");
-                    return;
-                }
-                engine = _engine;
-            }
-
-            int result;
-            try { result = engine.TransitionHidden(); }
-            catch (Exception ex)
-            {
-                Log.Error("WMP startup transition acknowledgement failed: " + ex);
-                Respond(appId, remotePort, id, "error", "{\"error\":\"activation_failed\"}");
-                return;
-            }
-
-            if (result == 0)
-            {
-                Log.Info("WMP_LIFECYCLE startup_transition_hidden session_id=" +
-                    sessionId.ToString(CultureInfo.InvariantCulture));
-                Respond(appId, remotePort, id, "ok", "{\"activated\":true}");
-            }
-            else
-            {
-                Log.Error("WMP_LIFECYCLE startup_transition_activation_rejected session_id=" +
-                    sessionId.ToString(CultureInfo.InvariantCulture) + " result=" +
-                    result.ToString(CultureInfo.InvariantCulture));
-                Respond(appId, remotePort, id, "error", "{\"error\":\"startup_not_ready\"}");
-            }
-        }
 
         private static void StopSession(string appId, string remotePort, string id)
         {
@@ -2068,8 +2229,6 @@ namespace MoonlightWmpHost
             DateTime nextStatsMessage = DateTime.UtcNow;
             uint lastReportedPlayerErrors = 0;
             string lastSessionInfoMessage = null;
-            bool startupSyncDegradedObserved = false;
-            bool startupSyncRecoveryReported = false;
             int lastSessionRequestedAudioQuality = Int32.MinValue;
             int lastSessionHostReportedAudioQuality = Int32.MinValue;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
@@ -2086,33 +2245,6 @@ namespace MoonlightWmpHost
                     {
                         nextStatsMessage = DateTime.UtcNow;
                         continue;
-                    }
-                    try
-                    {
-                        lock (StatsCollectionGate)
-                        {
-                            if (_engine == null || _engine.Running() == 0) break;
-                            int syncStatus = _engine.VideoSyncStatus();
-                            if (syncStatus == 3) startupSyncDegradedObserved = true;
-                            // With the overlay hidden, consume NUDGE diagnostics only
-                            // while a degraded startup is awaiting recovery.
-                            if (startupSyncDegradedObserved && !startupSyncRecoveryReported)
-                            {
-                                var diagnostic = new EngineApi.NudgeDiagnostic();
-                                diagnostic.StructSize = Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
-                                diagnostic.CatchupCompleted = 0;
-                                if (_engine.GetNudgeDiagnostic(ref diagnostic) == 0 &&
-                                    diagnostic.State == 2)
-                                {
-                                    Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
-                                    startupSyncRecoveryReported = true;
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error("WMP startup synchronization observer failed: " + ex.Message);
                     }
                     nextStatsMessage = DateTime.UtcNow;
                     continue;
@@ -2144,33 +2276,27 @@ namespace MoonlightWmpHost
                         continue;
                     }
 
-                    // This is the sole native NUDGE-observer consumer. The native
-                    // getter drains the sampler's SPSC queue before evaluating once.
-                    var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
-                    nudgeDiagnostic.StructSize =
-                        Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
-                    nudgeDiagnostic.CatchupCompleted = 0;
-                    int syncStatusForRecovery = _engine.VideoSyncStatus();
-                    if (syncStatusForRecovery == 3) startupSyncDegradedObserved = true;
-                    if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
+                    // NUDGE diagnostics are sampled independently of the visible
+                    // statistics rows and never change the native correction policy.
+                    if (_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null)
                     {
-                        if (startupSyncDegradedObserved && !startupSyncRecoveryReported &&
-                            nudgeDiagnostic.State == 2)
+                        var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
+                        nudgeDiagnostic.StructSize =
+                            Marshal.SizeOf(typeof(EngineApi.NudgeDiagnostic));
+                        if (_engine.GetNudgeDiagnostic(ref nudgeDiagnostic) == 0)
                         {
-                            Event(appId, remotePort, "StartupSyncRecoveredMsg:", null);
-                            startupSyncRecoveryReported = true;
+                            string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
+                                nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
+                                nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
+                            SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
                         }
-                        string nudgeMessage = "WmpNudgeDiagnostic: v1|" +
-                            nudgeDiagnostic.State.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Severity.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Candidate.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.ErrorMs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.CorrectionMs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.WindowSecs.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.DroppedRecords.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.Epoch.ToString(CultureInfo.InvariantCulture) + "|" +
-                            nudgeDiagnostic.CatchupCompleted.ToString(CultureInfo.InvariantCulture);
-                        SendStatsEventIfEnabled(appId, remotePort, nudgeMessage, null);
                     }
 
                     lock (Gate) collectStats = _statsEnabled;
@@ -2303,9 +2429,7 @@ namespace MoonlightWmpHost
             _activeSessionRemotePort = remotePort;
             int result = -1;
             bool videoReady = false;
-            int lastStartupSyncStatus = -1;
             bool startupWatchdogRearmedAtVideoStart = false;
-            bool gameModeStatusPublished = false;
             bool startupTimedOut = false;
             DateTime startupDeadline = DateTime.MaxValue;
             int lastAudioCodec = -1;
@@ -2327,17 +2451,9 @@ namespace MoonlightWmpHost
                     request.Fps.ToString(CultureInfo.InvariantCulture) +
                     "; bitrateKbps=" + request.Bitrate.ToString(CultureInfo.InvariantCulture) +
                     "; audio=" + (request.AudioEnabled != 0 ? "enabled" : "disabled") +
-                    "; gameMode=" + (request.GameMode != 0 ? "on" : "off"));
-                bool audioSyncPolicyEnabled = request.AudioEnabled != 0 &&
-                    request.AudioSyncEnabled != 0;
-                bool audioSyncDiagnosticsEnabled = request.DebugMode != 0 &&
-                    audioSyncPolicyEnabled;
-                RecordDiagnostic("audio sync policy: " +
-                    (audioSyncPolicyEnabled ? "enabled" : "disabled"));
-                RecordDiagnostic("audio sync diagnostics: " +
-                    (audioSyncDiagnosticsEnabled ? "enabled" : "disabled"));
-                RecordDiagnostic("frame pacing: " +
-                    (request.FramePacing != 0 ? "enabled" : "disabled"));
+                    "; gameMode=" + (request.GameMode != 0 ? "on" : "off") +
+                    "; lowLatencyMode=0x" + request.LowLatencyMode.ToString("X", CultureInfo.InvariantCulture));
+                RecordDiagnostic("native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll");
                 startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
                 if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))
                 {
@@ -2367,18 +2483,17 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioConfig = request.AudioConfig;
                 nativeConfig.FullRange = request.FullRange;
                 nativeConfig.AudioEnabled = request.AudioEnabled;
-                nativeConfig.GameMode = request.GameMode;
                 nativeConfig.DebugMode = request.DebugMode;
-                nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
-                nativeConfig.FramePacingEnabled = request.FramePacing;
                 nativeConfig.DolbyPassthroughEnabled = request.OpticalOutputEnabled;
                 nativeConfig.PerformanceStatsEnabled = 0;
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
+                nativeConfig.GameMode = request.GameMode;
+                nativeConfig.LowLatencyMode = request.LowLatencyMode;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));
-                // Flush startup callbacks immediately after the blocking native
+                // Deliver startup diagnostics immediately after the blocking native
                 // startup call returns; do not wait for the periodic fallback.
                 SendNewNativeDiagnosticLogs(appId, remotePort);
                 // The Debug Mode WebApp can now retrieve the native startup trace,
@@ -2403,6 +2518,10 @@ namespace MoonlightWmpHost
                             : diagnostic);
                     return;
                 }
+
+                bool lowLatencyModeActive = _engine.GetLowLatencyModeActive() != 0;
+                Event(appId, remotePort, "GameModeStatus: " +
+                    (lowLatencyModeActive ? "1" : "0"), null);
 
                 if (DateTime.UtcNow >= startupDeadline)
                 {
@@ -2436,11 +2555,46 @@ namespace MoonlightWmpHost
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
-                Event(appId, remotePort, "StartupSyncMsg: Synchronizing the stream startup...", null);
+                bool startupSyncApplicable = !lowLatencyModeActive;
+                bool startupSyncDegradedReported = false;
+                int lastStartupSyncStatus = -1;
+                if (startupSyncApplicable)
+                    Event(appId, remotePort,
+                        "StartupSyncMsg: Synchronizing the stream startup...", null);
 
                 while (_engine.Running() != 0)
                 {
                     if (StopWasRequested()) break;
+
+                    int syncStatus = _engine.VideoSyncStatus();
+                    if (startupSyncApplicable && syncStatus != lastStartupSyncStatus)
+                    {
+                        if (syncStatus == 3 && !startupSyncDegradedReported)
+                        {
+                            Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
+                            startupSyncDegradedReported = true;
+                        }
+                        else if (syncStatus == 1)
+                        {
+                            Event(appId, remotePort,
+                                startupSyncDegradedReported
+                                    ? "StartupSyncRecoveredMsg:"
+                                    : "StartupSyncDoneMsg:", null);
+                            startupSyncDegradedReported = false;
+                        }
+                        lastStartupSyncStatus = syncStatus;
+                    }
+
+                    // Failure is persistent in the native processor. Poll only while
+                    // the control MessagePort exists; no native callback performs IPC.
+                    SurroundUpmixFailure.PollDetailed(_port != null,
+                        delegate { return _engine.GetSurroundUpmixStatus(); },
+                        delegate { return _engine.GetSurroundUpmixFailureDetail(); },
+                        ResolvePendingSurroundUpmixRequestsAsFailed,
+                        delegate(string detail)
+                        {
+                            Event(appId, remotePort, "surroundUpmixFailed", detail);
+                        });
                     if (!startupWatchdogRearmedAtVideoStart && _engine.VideoStartCompleted() != 0)
                     {
                         startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
@@ -2551,22 +2705,9 @@ namespace MoonlightWmpHost
                                 ambilightColorSpace.ToString(CultureInfo.InvariantCulture) + "|" +
                                 (ambilightFullRange ? "1" : "0"), null);
                         }
-                        // Reveal video immediately; the deferred AVOC worker reports
-                        // its setter-confirmed state asynchronously below.
+                        // Reveal video immediately after native video readiness is confirmed.
                         Event(appId, remotePort, "displayVideo", null);
 
-                        // Publish the terminal startup-sync state before starting the
-                        // independent observer worker, so a fast NUDGE recovery cannot
-                        // overtake the DEGRADED notification on the UI message port.
-                        int startupSyncStatusAtVideoReady = _engine.VideoSyncStatus();
-                        if (startupSyncStatusAtVideoReady != lastStartupSyncStatus)
-                        {
-                            if (startupSyncStatusAtVideoReady == 3)
-                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
-                            else if (startupSyncStatusAtVideoReady == 1)
-                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                            lastStartupSyncStatus = startupSyncStatusAtVideoReady;
-                        }
 
                         statsStop.Reset();
                         statsThread = new Thread(delegate()
@@ -2639,7 +2780,9 @@ namespace MoonlightWmpHost
 
                             string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) +
-                                ",\"complete\":true,\"engine\":\"WMP\",\"audioEnabled\":" +
+                                ",\"complete\":true,\"engine\":\"WMP\",\"nudgeActive\":" +
+                                (!lowLatencyModeActive ? "true" : "false") +
+                                ",\"audioEnabled\":" +
                                 (layoutAudioEnabled ? "true" : "false") +
                                 ",\"slowOpusActive\":false" +
                                 ",\"captureTimingSupported\":" +
@@ -2656,28 +2799,7 @@ namespace MoonlightWmpHost
                         }
                     }
 
-                    if (videoReady)
-                    {
-                        int startupSyncStatus = _engine.VideoSyncStatus();
-                        if (startupSyncStatus != lastStartupSyncStatus)
-                        {
-                            if (startupSyncStatus == 3)
-                                Event(appId, remotePort, "StartupSyncDegradedMsg:", null);
-                            else if (startupSyncStatus == 1)
-                                Event(appId, remotePort, "StartupSyncDoneMsg:", null);
-                            lastStartupSyncStatus = startupSyncStatus;
-                        }
-                    }
-                    if (videoReady && !gameModeStatusPublished)
-                    {
-                        int cloudGameModeStatus = _engine.GetCloudGameModeStatus();
-                        if (cloudGameModeStatus >= 0)
-                        {
-                            Event(appId, remotePort, "GameModeStatus: " +
-                                (cloudGameModeStatus != 0 ? "1" : "0"), null);
-                            gameModeStatusPublished = true;
-                        }
-                    }
+
                     if (DateTime.UtcNow >= nextStatsMessage)
                     {
                         // Encryption status belongs to the stream transition, not to

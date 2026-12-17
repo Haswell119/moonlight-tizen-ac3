@@ -234,17 +234,18 @@ NvHTTP.prototype = {
     var fetchOptions = { mode: 'no-cors' };
     if (abortCtrl) fetchOptions.signal = abortCtrl.signal;
 
+    // Capture the transport decision while this still refers to the NvHTTP
+    // instance. The fetch callback below is not bound to that instance.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+      window.ESPlusPlayerTransport &&
+      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
-      // In the Smart Hub direct-launch + WMP path, perform the authenticated
-      // request through the already-running native WMP service. All other
-      // startup paths retain the original WASM message bridge unchanged.
-      var useNativeWmpHttp = window._directSmartHubLaunch &&
-        typeof window.getSelectedStreamingEngine === 'function' &&
-        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
-        window.ESPlusPlayerTransport &&
-        typeof window.ESPlusPlayerTransport.openUrl === 'function';
-
+      // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
         var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
         if (typeof onRequestDispatched === 'function') {
@@ -278,8 +279,8 @@ NvHTTP.prototype = {
         });
       }
 
-      // Normal startup, EMSS, and every non-deeplink request continue using
-      // the original authenticated WASM HTTP bridge.
+      // EMSS and ordinary UI requests use the original authenticated WASM
+      // HTTP bridge. Normal ESPlusPlayer stream requests were routed natively above.
       var wasmRequest = sendMessage('openUrl', [url, ppkstr, false, 5000]);
       if (typeof onRequestDispatched === 'function') {
         try {
@@ -818,9 +819,11 @@ NvHTTP.prototype = {
   },
 
   getAppListWithCacheFlush: function(skipMemoryCache) {
-    return sendMessage('openUrl', [
-      this._baseUrlHttps + '/applist?' + this._buildUidStr(), this.ppkstr, false, 10000
-    ]).catch(error => {
+    var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
+    var appListRequest = this._useNativeWmpStreamHttp === true
+      ? this._openUrlWithTimeout(appListUrl, this.ppkstr)
+      : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
+    return appListRequest.catch(error => {
       throw error;
     }).then(function(ret) {
       var $xml = this._parseXML(ret);
@@ -1311,12 +1314,12 @@ NvHTTP.prototype = {
       '&localAudioPlayMode=' + localAudio + '&surroundAudioInfo=' + surroundAudioInfo +
       '&remoteControllersBitmap=' + gamepadMask + '&gcmap=' + gamepadMask + (continuousAudio ? '&continuousAudio=1' : '');
 
-    // Direct Smart Hub launches using WMP must perform /launch through the
-    // native HTTP client, whose TLS identity was initialized by WMP httpInit().
-    // Keep the existing WASM bridge for every other launch path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    // An ESPlusPlayer stream uses the native HTTP client for /launch after its
+    // TLS identity has been initialized by WMP httpInit().
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
@@ -1331,12 +1334,12 @@ NvHTTP.prototype = {
       '&localAudioPlayMode=' + localAudio + '&surroundAudioInfo=' + surroundAudioInfo +
       '&remoteControllersBitmap=' + gamepadMask + '&gcmap=' + gamepadMask + (continuousAudio ? '&continuousAudio=1' : '');
 
-    // Direct Smart Hub launches using WMP must perform /resume through the
-    // native HTTP client, whose TLS identity was initialized by WMP httpInit().
-    // Keep the existing WASM bridge for every other launch path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
+    // use the authenticated native WMP HTTP client for /resume.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
@@ -1348,11 +1351,12 @@ NvHTTP.prototype = {
   quitApp: function(onRequestDispatched, skipServerInfoRefresh) {
     var cancelUrl = this._baseUrlHttps + '/cancel?' + this._buildUidStr();
 
-    // Direct Smart Hub launches using WMP must perform /cancel through the
-    // native HTTP client. WASM is not initialized in this startup path.
-    var useNativeWmpHttp = window._directSmartHubLaunch &&
-      typeof window.getSelectedStreamingEngine === 'function' &&
-      window.getSelectedStreamingEngine() === 'ESPLUSPLAYER' &&
+    // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
+    // use native WMP HTTP for /cancel before the session is released.
+    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+      (window._directSmartHubLaunch &&
+       typeof window.getSelectedStreamingEngine === 'function' &&
+       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 

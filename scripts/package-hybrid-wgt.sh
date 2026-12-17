@@ -143,10 +143,13 @@ fi
 wmp_service_project="$(dirname "${wmp_project_metadata[0]}")"
 test -f "$wmp_service_project/tizen-manifest.xml"
 rm -f "$wmp_service_project/WmpService_App.cs"
+# Keep this source list in sync with compile-tizen-host.yml.
 cp wmp/dotnet-host/Program.cs \
    wmp/dotnet-host/EngineApi.cs \
    wmp/dotnet-host/HostLog.cs \
    wmp/dotnet-host/HostProtocol.cs \
+   wmp/dotnet-host/SurroundUpmixFailureCoordinator.cs \
+   wmp/dotnet-host/SurroundUpmixPendingRequestDispatcher.cs \
    wmp/dotnet-host/ManualLoader.cs \
    wmp/dotnet-host/WmpSupervisor.cs \
    "$wmp_service_project/"
@@ -194,6 +197,8 @@ files:
   - EngineApi.cs
   - HostLog.cs
   - HostProtocol.cs
+  - SurroundUpmixFailureCoordinator.cs
+  - SurroundUpmixPendingRequestDispatcher.cs
   - ManualLoader.cs
   - WmpSupervisor.cs
   - tizen-manifest.xml
@@ -741,6 +746,33 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     print("  Author and distributor XML signatures are present and structurally valid.")
     print("  Moonlight Web payload and manifest are preserved; obsolete native splash assets are absent.")
 PY
+
+  # Validate the native engine from the final signed WGT.
+  local engine="$signature_check/res/lib/libmlengine.so"
+  local symbols="$RUNNER_TEMP/$name-engine-symbols.txt"
+  local elf_header="$RUNNER_TEMP/$name-engine-elf-header.txt"
+  if ! nm -D --defined-only "$engine" > "$symbols"; then
+    echo "::error::nm failed for libmlengine.so in $output."
+    return 1
+  fi
+  if ! grep -Eq 'ml_engine_get_surround_upmix_failure_code$' "$symbols"; then
+    echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $output."
+    return 1
+  fi
+  echo "PASS: required native export found in $output."
+  if ! readelf -h "$engine" > "$elf_header"; then
+    echo "::error::readelf failed for libmlengine.so in $output."
+    return 1
+  fi
+  if ! grep -Eq 'Class:[[:space:]]+ELF32' "$elf_header"; then
+    echo "::error::libmlengine.so in $output is not ELF32."
+    return 1
+  fi
+  if ! grep -Eq 'Machine:[[:space:]]+ARM([[:space:]]|$)' "$elf_header"; then
+    echo "::error::libmlengine.so in $output is not ARM."
+    return 1
+  fi
+  echo "PASS: ELF32 / ARM verified in $output."
 }
 
 mkdir -p "$RUNNER_TEMP/hybrid-output"

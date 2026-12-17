@@ -25,11 +25,13 @@ test -s "$SOURCE_DIR/configure" || {
 }
 
 if [[ -s "$PREFIX/.ffmpeg-version" &&
-      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-decoders" &&
+      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
-      -s "$PREFIX/include/libavcodec/avcodec.h" ]]; then
+      -s "$PREFIX/lib/libavfilter.a" &&
+      -s "$PREFIX/include/libavcodec/avcodec.h" &&
+      -s "$PREFIX/include/libavfilter/avfilter.h" ]]; then
   echo "FFmpeg 9.0.2 ARM32 is already installed at $PREFIX."
   exit 0
 fi
@@ -58,19 +60,19 @@ cd "$BUILD_SOURCE_DIR"
   --enable-swresample \
   --enable-decoder=opus,ac3,eac3 \
   --enable-encoder=eac3 \
+  --enable-avfilter \
+  --enable-filter=abuffer,abuffersink,aresample,pan,surround \
   --disable-programs \
   --disable-doc \
   --disable-network \
   --disable-autodetect \
   --disable-avdevice \
   --disable-avformat \
-  --disable-avfilter \
   --disable-swscale \
   --disable-muxers \
   --disable-demuxers \
   --disable-protocols \
   --disable-bsfs \
-  --disable-filters \
   --disable-devices \
   --disable-x86asm \
   --disable-debug \
@@ -89,6 +91,8 @@ make install-libs install-headers
 test -s "$PREFIX/lib/libavcodec.a"
 test -s "$PREFIX/lib/libavutil.a"
 test -s "$PREFIX/lib/libswresample.a"
+test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
-printf '%s\n' "9.0.2-wmp-ac3-eac3-decoders" > "$PREFIX/.ffmpeg-version"
-echo "Built native ARM32 FFmpeg 9.0.2 with Opus, AC-3 and E-AC-3 decoders plus E-AC-3 encoder."
+test -s "$PREFIX/include/libavfilter/avfilter.h"
+printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix" > "$PREFIX/.ffmpeg-version"
+echo "Built native ARM32 FFmpeg 9.0.2 with Opus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

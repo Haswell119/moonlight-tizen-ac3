@@ -38,6 +38,9 @@
   var serviceStatusWasActive = false;
   var startSessionPending = false;
   var startSessionAccepted = false;
+  // Tracks whether this process accepted a session that still needs its
+  // deferred-exit release, independently of the input gate closed by stopStream().
+  var sessionAcceptedForRelease = false;
   var serviceExitObservedDuringStart = false;
   var unexpectedServiceExitReported = false;
   var supervisorTerminationObserved = false;
@@ -79,7 +82,6 @@
       audioEnabled: payload.audioEnabled === true,
       audioConfig: payload.audioConfig,
       opticalOutputEnabled: !!payload.opticalOutputEnabled,
-      audioSyncEnabled: payload.audioSyncEnabled === true,
       videoCodec: payload.videoCodec,
       hdr: !!payload.hdr,
       fullRange: !!payload.fullRange,
@@ -299,6 +301,7 @@
     serviceStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
+    sessionAcceptedForRelease = false;
     serviceExitObservedDuringStart = false;
     unexpectedServiceExitReported = false;
     nativeTerminationEventSeen = false;
@@ -462,6 +465,26 @@
     }
 
     if (message.type === 'event') {
+      if (message.event === 'surroundUpmixFailed') {
+        // This is session state, not a response to any pending request. Keep
+        // its reason separate from request IDs and forward only to new UI code.
+        var failureDetail = String(message.detail || '');
+        var structuredFailure = /^(\d+):(\d+):(-?\d+)$/.exec(failureDetail);
+        var failureReason = /^\d+$/.test(failureDetail)
+          ? Number(failureDetail)
+          : (structuredFailure ? Number(structuredFailure[1]) : 0);
+        if (typeof global.handleSurroundUpmixFailure === 'function') {
+          if (structuredFailure) {
+            global.handleSurroundUpmixFailure(
+              Number(structuredFailure[1]),
+              Number(structuredFailure[2]),
+              Number(structuredFailure[3]));
+          } else {
+            global.handleSurroundUpmixFailure(failureReason);
+          }
+        }
+        return;
+      }
       if (/^streamTerminated:/.test(String(message.event || ''))) {
         nativeTerminationEventSeen = true;
         if (unexpectedServiceExitReported) return;
@@ -1118,17 +1141,16 @@
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'transition_hidden' ? 5000 :
-      (command === 'open_url' ? 30000 :
-      (command === 'pair' ? 60000 :
-      (command === 'release_session' ? 60000 :
+    var commandTimeoutMs = command === 'open_url' ? 30000 :
+      (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined))));
+       command === 'cancel_request' ? 10000 : undefined));
 
     return connect(false).then(function() {
       if (command === 'start_session') {
         startSessionPending = true;
         startSessionAccepted = false;
+        sessionAcceptedForRelease = false;
         serviceExitObservedDuringStart = supervisorTerminationObserved;
       }
       // The service publishes its control port before loading libmlengine.so
@@ -1141,7 +1163,9 @@
       var engineCommands = command === 'start_session' ||
         command === 'make_cert' || command === 'http_init' ||
         command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request' || command === 'transition_hidden';
+        command === 'cancel_request' ||
+        command === 'get_surround_upmix_status' ||
+        command === 'set_surround_upmix_enabled';
       return engineCommands ? waitForServiceReady(0) : true;
     }).then(function() {
       if (command === 'start_session' && supervisorTerminationObserved) {
@@ -1154,6 +1178,7 @@
           response.payload && response.payload.accepted === true) {
         startSessionPending = false;
         startSessionAccepted = true;
+        sessionAcceptedForRelease = true;
         if (serviceExitObservedDuringStart) {
           reportUnexpectedServiceExit();
         } else {
@@ -1164,6 +1189,7 @@
     }).catch(function(error) {
       if (command === 'start_session') {
         startSessionPending = false;
+        sessionAcceptedForRelease = false;
         if (serviceExitObservedDuringStart || supervisorTerminationObserved) {
           error = makeError('native service exited unexpectedly while starting the stream: ' +
             (supervisorTerminationDetail || 'Tizen process termination notification received'));
@@ -1299,6 +1325,7 @@
     serviceStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
+    sessionAcceptedForRelease = false;
     serviceExitObservedDuringStart = false;
     Object.keys(gamepadSendTimers).forEach(function(index) {
       global.clearTimeout(gamepadSendTimers[index]);
@@ -2082,8 +2109,15 @@
     getStatus: function() { return request('get_status'); },
     getLogs: function() { return request('get_new_logs'); },
     toggleStats: function() { return request('toggle_stats'); },
+    getSurroundUpmixStatus: function() { return request('get_surround_upmix_status'); },
+    setSurroundUpmixEnabled: function(enabled) {
+      return request('set_surround_upmix_enabled', {enabled: enabled ? 1 : 0});
+    },
     probeEsplus: function() { return request('probe_esplus'); },
     startStream: function(parameters) {
+      if (typeof global.resetSurroundUpmixFailureState === 'function') {
+        global.resetSurroundUpmixFailureState();
+      }
       // A new stream request must not inherit input permission from an older
       // session while native startup is still in progress.
       startSessionAccepted = false;
@@ -2110,7 +2144,9 @@
       }
       requestParameters.debugMode = global.DEBUG_MODE === true;
       requestParameters.sessionId = Number(parameters && parameters.sessionId) || (fallbackStatsSessionId = fallbackStatsSessionId >= 2147483646 ? 1 : fallbackStatsSessionId + 1);
-      requestParameters.deferExitUntilReleased = !!global._directSmartHubLaunch;
+      // Every WMP stream must remain alive after its worker terminates so the
+      // web client can send /cancel and release the native session explicitly.
+      requestParameters.deferExitUntilReleased = true;
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;
       return request('start_session', requestParameters);
@@ -2122,9 +2158,17 @@
       return request('stop_session');
     },
     releaseSession: function() {
-      // A released session must never accept further control input.
+      // A released session must never accept further control input. Do not
+      // reconnect or launch WMP when startup failed before a session was accepted.
       startSessionAccepted = false;
-      return request('release_session');
+      if (!sessionAcceptedForRelease) return Promise.resolve({
+        status: 'ok',
+        payload: {released: false}
+      });
+      return request('release_session').then(function(response) {
+        if (response && response.status === 'ok') sessionAcceptedForRelease = false;
+        return response;
+      });
     },
     waitForTermination: function(timeoutMs) {
       var timeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;

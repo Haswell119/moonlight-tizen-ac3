@@ -1,9 +1,14 @@
 #include "dolby_decoder.hpp"
+#include "surround_upmix.hpp"
+#include "surround_upmix_mode.hpp"
+#include "surround_upmix_matrix_avframe.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
+#include <libavutil/mem.h>
+#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 }
@@ -16,8 +21,101 @@ DolbySoftwareDecoder::~DolbySoftwareDecoder() {
   Cleanup();
 }
 
-bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBackSurround) {
+void DolbySoftwareDecoder::SetUpmixEnabled(bool enabled) {
+  const bool wasEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
+  if (enabled && !wasEnabled) {
+    // Publish the reset before enabling so AudioRecv observes both atomics in order.
+    m_MatrixResetRequested.store(true, std::memory_order_release);
+  }
+  m_UpmixEnabled.store(enabled, std::memory_order_release);
+}
+
+bool DolbySoftwareDecoder::InitializeOpus(
+  int sampleRate, int inputChannels, int outputChannels, int streams,
+  int coupledStreams, const uint8_t* mapping,
+  DolbyOpusOutputLayout outputLayout
+) {
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
   Cleanup();
+  m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
+  if ((inputChannels != 2 && inputChannels != 6 && inputChannels != 8) ||
+      (outputChannels != 2 && outputChannels != 3 && outputChannels != 4 &&
+       outputChannels != 6 && outputChannels != 8) ||
+      sampleRate <= 0 || streams <= 0 || coupledStreams < 0 ||
+      coupledStreams > streams || streams + coupledStreams > 255 ||
+      (inputChannels > 2 && mapping == nullptr)) return false;
+
+  const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
+  if (!codec) return false;
+  m_CodecContext = avcodec_alloc_context3(codec);
+  m_Frame = av_frame_alloc();
+  if (!m_CodecContext || !m_Frame) { Cleanup(); return false; }
+
+  const int extraSize = inputChannels == 2 ? 19 : 21 + inputChannels;
+  m_CodecContext->extradata = static_cast<uint8_t*>(
+    av_mallocz(static_cast<size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
+  if (!m_CodecContext->extradata) { Cleanup(); return false; }
+  m_CodecContext->extradata_size = extraSize;
+  uint8_t* head = m_CodecContext->extradata;
+  std::memcpy(head, "OpusHead", 8);
+  head[8] = 1;
+  head[9] = static_cast<uint8_t>(inputChannels);
+  head[10] = head[11] = 0;
+  head[12] = static_cast<uint8_t>(sampleRate & 0xff);
+  head[13] = static_cast<uint8_t>((sampleRate >> 8) & 0xff);
+  head[14] = static_cast<uint8_t>((sampleRate >> 16) & 0xff);
+  head[15] = static_cast<uint8_t>((sampleRate >> 24) & 0xff);
+  head[16] = head[17] = 0;
+  head[18] = inputChannels == 2 ? 0 : 255;
+  if (inputChannels > 2) {
+    head[19] = static_cast<uint8_t>(streams);
+    head[20] = static_cast<uint8_t>(coupledStreams);
+    for (int i = 0; i < inputChannels; ++i) head[21 + i] = mapping[i];
+  }
+
+  m_CodecContext->thread_count = 1;
+  m_CodecContext->sample_rate = sampleRate;
+  if (avcodec_open2(m_CodecContext, codec, nullptr) < 0) { Cleanup(); return false; }
+
+  m_OpusInputChannelLayout = inputChannels == 2 ? AV_CH_LAYOUT_STEREO :
+    (inputChannels == 8 ? AV_CH_LAYOUT_7POINT1 : AV_CH_LAYOUT_5POINT1_BACK);
+
+  switch (outputLayout) {
+    case DolbyOpusOutputLayout::Stereo:
+      m_OutputChannelLayout = AV_CH_LAYOUT_STEREO;
+      break;
+    case DolbyOpusOutputLayout::Surround:
+      m_OutputChannelLayout = AV_CH_LAYOUT_SURROUND;
+      break;
+    case DolbyOpusOutputLayout::ThreeOne:
+      m_OutputChannelLayout = AV_CH_LAYOUT_3POINT1;
+      break;
+    case DolbyOpusOutputLayout::FiveOne:
+      m_OutputChannelLayout = AV_CH_LAYOUT_5POINT1;
+      break;
+    case DolbyOpusOutputLayout::FiveOneBack:
+      m_OutputChannelLayout = AV_CH_LAYOUT_5POINT1_BACK;
+      break;
+    case DolbyOpusOutputLayout::SevenOne:
+      m_OutputChannelLayout = AV_CH_LAYOUT_7POINT1;
+      break;
+    case DolbyOpusOutputLayout::Discrete:
+      m_OutputChannelLayout = m_OpusInputChannelLayout;
+      break;
+  }
+
+  m_OutputChannels = outputChannels;
+  m_IsOpus = true;
+  // The Opus input layout is only known from the decoded packet configuration.
+  // Configure the resampler on the first decoded frame, not with an output-layout
+  // scratch frame.
+  return true;
+}
+
+bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBackSurround) {
+  const bool upmixEnabled = m_UpmixEnabled.load(std::memory_order_acquire);
+  Cleanup();
+  m_UpmixEnabled.store(upmixEnabled, std::memory_order_release);
 
   if (outputChannels != 2 && outputChannels != 6 && outputChannels != 8) {
     return false;
@@ -60,6 +158,42 @@ bool DolbySoftwareDecoder::Initialize(bool eac3, int outputChannels, bool useBac
       break;
   }
 
+  surround_matrix_init(&m_MatrixState, 48000);
+  if (EnsureMatrixFrame()) ConfigureResampler(m_MatrixFrame);
+  return true;
+}
+
+bool DolbySoftwareDecoder::EnsureMatrixFrame() {
+  if (m_MatrixFrame != nullptr) return true;
+  if (m_OutputChannels != 6 && m_OutputChannels != 8) return false;
+
+  m_MatrixFrame = av_frame_alloc();
+  if (m_MatrixFrame == nullptr) return false;
+  m_MatrixFrame->format = AV_SAMPLE_FMT_FLTP;
+  m_MatrixFrame->sample_rate = 48000;
+  m_MatrixFrame->nb_samples = 8192;
+  if (av_channel_layout_from_mask(&m_MatrixFrame->ch_layout,
+        m_OutputChannelLayout) < 0 ||
+      av_frame_get_buffer(m_MatrixFrame, 0) < 0) {
+    av_frame_free(&m_MatrixFrame);
+    return false;
+  }
+  return true;
+}
+
+bool DolbySoftwareDecoder::AppendUpmixedFrame(AVFrame* frame, int validSamples,
+  std::vector<int16_t>& pcm, int& samplesPerChannel) {
+  if (!ConfigureResampler(frame)) return false;
+  const int capacity = swr_get_out_samples(m_Resampler, validSamples);
+  if (capacity <= 0) return false;
+  const size_t oldSize = pcm.size();
+  pcm.resize(oldSize + static_cast<size_t>(capacity) * m_OutputChannels);
+  uint8_t* output[] = { reinterpret_cast<uint8_t*>(pcm.data() + oldSize) };
+  const int converted = swr_convert(m_Resampler, output, capacity,
+    const_cast<const uint8_t**>(frame->extended_data), validSamples);
+  if (converted < 0) return false;
+  pcm.resize(oldSize + static_cast<size_t>(converted) * m_OutputChannels);
+  samplesPerChannel += converted;
   return true;
 }
 
@@ -92,11 +226,16 @@ bool DolbySoftwareDecoder::ConfigureResampler(const AVFrame* frame) {
   const uint64_t inputChannelMask =
     inputLayout.order == AV_CHANNEL_ORDER_NATIVE ? inputLayout.u.mask : 0;
   const auto sampleFormat = static_cast<AVSampleFormat>(frame->format);
+  // Opus -> PCM always uses libswresample's standard channel-layout
+  // conversion. The optional Moonlight surround-upmix matrix is reserved for
+  // the native audio engine and must not affect EMSS output.
+  constexpr bool useUpmixMatrix = false;
   if (m_Resampler != nullptr &&
       m_InputChannels == inputChannels &&
       m_InputSampleRate == sampleRate &&
       m_InputSampleFormat == frame->format &&
-      m_InputChannelLayout == inputChannelMask) {
+      m_InputChannelLayout == inputChannelMask &&
+      m_ResamplerUpmixMatrixEnabled == useUpmixMatrix) {
     av_channel_layout_uninit(&inputLayout);
     av_channel_layout_uninit(&outputLayout);
     return true;
@@ -116,7 +255,25 @@ bool DolbySoftwareDecoder::ConfigureResampler(const AVFrame* frame) {
   );
   av_channel_layout_uninit(&inputLayout);
   av_channel_layout_uninit(&outputLayout);
-  if (allocResult < 0 || m_Resampler == nullptr || swr_init(m_Resampler) < 0) {
+  if (allocResult < 0 || m_Resampler == nullptr) {
+    swr_free(&m_Resampler);
+    return false;
+  }
+
+  // Explicit downmix policy for layouts with fewer output channels:
+  // center and surround contributions are mixed at -3 dB; LFE is not
+  // folded into the main channels; FFmpeg does not apply row normalization.
+  // The same matrix builder also performs side/back layout remapping.
+  constexpr double kMinus3Db = 0.70710678118654752440;
+  if (av_opt_set_double(m_Resampler, "center_mix_level", kMinus3Db, 0) < 0 ||
+      av_opt_set_double(m_Resampler, "surround_mix_level", kMinus3Db, 0) < 0 ||
+      av_opt_set_double(m_Resampler, "lfe_mix_level", 0.0, 0) < 0 ||
+      av_opt_set_double(m_Resampler, "rematrix_maxval", 0.0, 0) < 0) {
+    swr_free(&m_Resampler);
+    return false;
+  }
+
+  if (swr_init(m_Resampler) < 0) {
     swr_free(&m_Resampler);
     return false;
   }
@@ -125,6 +282,7 @@ bool DolbySoftwareDecoder::ConfigureResampler(const AVFrame* frame) {
   m_InputSampleRate = sampleRate;
   m_InputSampleFormat = frame->format;
   m_InputChannelLayout = inputChannelMask;
+  m_ResamplerUpmixMatrixEnabled = useUpmixMatrix;
   return true;
 }
 
@@ -158,7 +316,54 @@ bool DolbySoftwareDecoder::Decode(
     if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
       break;
     }
-    if (receiveResult < 0 || !ConfigureResampler(m_Frame)) {
+    if (receiveResult < 0) {
+      av_frame_unref(m_Frame);
+      return false;
+    }
+    if (m_IsOpus) {
+      av_channel_layout_uninit(&m_Frame->ch_layout);
+      if (av_channel_layout_from_mask(&m_Frame->ch_layout, m_OpusInputChannelLayout) < 0) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
+    }
+
+    // Every conversion to a larger speaker layout uses FFmpeg's surround
+    // upmixer. It supports stereo -> 3.1/5.1/7.1 and 5.1 -> 7.1 while
+    // retaining the original multichannel content in the latter case.
+    if (m_OutputChannels > m_Frame->ch_layout.nb_channels) {
+#if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
+      if (m_MatrixResetRequested.exchange(false, std::memory_order_acq_rel)) {
+        surround_matrix_init(&m_MatrixState, 48000);
+      }
+      if (!EnsureMatrixFrame() ||
+          !ApplySurroundUpmixMatrix(&m_MatrixState, m_Frame, m_MatrixFrame,
+            m_OutputChannelLayout) ||
+          !AppendUpmixedFrame(m_MatrixFrame, m_Frame->nb_samples,
+            pcm, samplesPerChannel)) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
+#else
+      m_UpmixFilter.SetOutputLayout(m_OutputChannelLayout);
+      if (!m_UpmixFilter.Process(m_Frame, [&](AVFrame* upmixed, int validSamples) {
+            return AppendUpmixedFrame(upmixed, validSamples, pcm, samplesPerChannel);
+          })) {
+        av_frame_unref(m_Frame);
+        return false;
+      }
+#endif
+      av_frame_unref(m_Frame);
+      continue;
+    }
+
+#if MOONLIGHT_SURROUND_UPMIX_USE_MATRIX
+    if (!ConfigureResampler(m_Frame)) {
+#else
+    if (!m_UpmixFilter.Flush([&](AVFrame* upmixed, int validSamples) {
+          return AppendUpmixedFrame(upmixed, validSamples, pcm, samplesPerChannel);
+        }) || !ConfigureResampler(m_Frame)) {
+#endif
       av_frame_unref(m_Frame);
       return false;
     }
@@ -192,10 +397,14 @@ bool DolbySoftwareDecoder::Decode(
     samplesPerChannel += convertedSamples;
   }
 
-  return samplesPerChannel > 0;
+  // A valid packet may produce no decoded samples yet. The caller handles empty PCM.
+  return true;
 }
 
 void DolbySoftwareDecoder::Cleanup() {
+  m_UpmixEnabled.store(false, std::memory_order_release);
+  m_UpmixFilter.Cleanup();
+  av_frame_free(&m_MatrixFrame);
   swr_free(&m_Resampler);
   av_frame_free(&m_Frame);
   avcodec_free_context(&m_CodecContext);
@@ -204,5 +413,8 @@ void DolbySoftwareDecoder::Cleanup() {
   m_InputSampleRate = 0;
   m_InputSampleFormat = -1;
   m_InputChannelLayout = 0;
+  m_ResamplerUpmixMatrixEnabled = false;
   m_OutputChannelLayout = 0;
+  m_OpusInputChannelLayout = 0;
+  m_IsOpus = false;
 }

@@ -32,6 +32,7 @@ The player, video renderer and audio renderer use the neutral contract for playe
 
 The SET lifecycle/display return convention (zero success, -22/-38 native failure) is confirmed in the target TV's ARM32 disassembly. The ADD playing-time query remains optional and ADD-only: its SET return contract has not been independently verified. Depth sampling/nudge metrics are therefore not enabled for SET. The display-mode call is optional; the Ecore overlay attachment is required for the video path.
 
+
 ## Runtime constraints
 
 Select exactly one ABI family for a session. Never mix ADD and SET symbols, callback conventions, stream-info layouts or packet layouts. Display capability discovery is independent of ABI family detection.

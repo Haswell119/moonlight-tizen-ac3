@@ -26,7 +26,7 @@ if [[ "$WMP_MLT_TRACE" != "true" && "$WMP_MLT_TRACE" != "false" ]]; then
   echo "WMP_MLT_TRACE must be true or false." >&2
   exit 1
 fi
-if [[ "$WMP_MLT_TRACE" == "true" ]]; then
+if [[ "$BUILD_VARIANT" == "debug" || "$WMP_MLT_TRACE" == "true" ]]; then
   OPT="$OPT -DMLT_TRACE"
   echo "native WMP/ESPlusPlayer trace logging: enabled"
 else
@@ -41,16 +41,17 @@ FFMPEG_INC="-I$FFMPEG_PREFIX/include"
 test -s "$FFMPEG_PREFIX/lib/libavcodec.a"
 test -s "$FFMPEG_PREFIX/lib/libavutil.a"
 test -s "$FFMPEG_PREFIX/lib/libswresample.a"
+test -s "$FFMPEG_PREFIX/lib/libavfilter.a"
 
-for src in client_credentials engine_api engine_avoc engine_ui engine_pad video_esplus audio_opus esplus_player mldiag ctlcrypto nudge_obs nudge_obs_queue nudge_obs_transport nudge_seek_event; do
+for src in client_credentials engine_api engine_ui engine_pad video_esplus audio_opus engine_pulseaudio esplus_player nudge_obs nudge_obs_queue nudge_obs_transport mldiag ctlcrypto; do
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
 done
 
-"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fno-exceptions -fno-rtti -fno-unwind-tables -fno-asynchronous-unwind-tables $INC $FFMPEG_INC \
+"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fexceptions -fno-rtti $INC $FFMPEG_INC \
   -c "$HERE/dolby_pcm_decoder.cpp" -o "$OUT/dolby_pcm_decoder.o"
 
 # Compile the native FFmpeg OPUS -> E-AC-3 transcoder.
-"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fno-exceptions -fno-rtti -fno-unwind-tables -fno-asynchronous-unwind-tables $INC $FFMPEG_INC \
+"$GXX" --sysroot=$DEPS/sysroot $ARCH $OPT -std=gnu++14 -Wall -Wextra -fPIC -fexceptions -fno-rtti $INC $FFMPEG_INC \
   -c "$HERE/opus_eac3_transcoder.cpp" -o "$OUT/opus_eac3_transcoder.o"
 
 # Build the vendored libopus sources for the native ARM engine. Reuse the
@@ -82,9 +83,8 @@ fi
 "$GCC" --sysroot=$DEPS/sysroot $ARCH $LOPT -shared -Wl,-soname,libmlengine.so \
   -Wl,--hash-style=both -Wl,--wrap=PltEncryptMessage \
   -o "$OUT/libmlengine.so" \
-  "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_avoc.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
-  "$OUT"/esplus_player.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
-  "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/nudge_seek_event.o \
+  "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
+  "$OUT"/engine_pulseaudio.o "$OUT"/esplus_player.o "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
   "$OUT"/wmp_esplus_abi.o "$OUT"/wmp_esplus_adapter.o \
   "$OUT"/libopus.a \
   "$OUT"/dolby_pcm_decoder.o \
@@ -92,7 +92,7 @@ fi
   "$DEPSBUILD"/obj/*.o "$DEPSBUILD"/gs/*.o \
   -Wl,--allow-shlib-undefined -Wl,--unresolved-symbols=ignore-in-shared-libs \
   -Wl,--exclude-libs,ALL -L"$CRYPTO_PREFIX/lib" \
-  -L"$FFMPEG_PREFIX/lib" -lavcodec -lswresample -lavutil \
+  -L"$FFMPEG_PREFIX/lib" -lavfilter -lavcodec -lswresample -lavutil \
   -lcurl -lssl -lcrypto -ldl -lpthread -lm -lstdc++ $DBGLIB
 
 # The managed WMP ServiceApplication loads this shared engine image through
@@ -106,8 +106,12 @@ for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_http_request_context_reset ml_engine_http_request_context_free ml_engine_open_url_with_context \
          ml_engine_cancel_request ml_engine_start_session ml_engine_send_key ml_engine_free \
          ml_engine_set_log_cb ml_engine_get_stats ml_engine_start_session_v2 ml_engine_last_error \
-         ml_engine_set_frame_pacing_enabled ml_engine_start_session_config \
-         ml_engine_video_ready ml_engine_transition_hidden ml_engine_get_nudge_diagnostic \
+         ml_engine_start_session_config \
+         ml_engine_video_ready ml_engine_video_start_completed ml_engine_video_sync_status ml_engine_low_latency_mode_active \
+         ml_engine_get_surround_upmix_status ml_engine_get_surround_upmix_failure_code \
+          ml_engine_get_surround_upmix_failure_diagnostic \
+         ml_engine_set_surround_upmix_enabled \
+         ml_engine_set_surround_upmix_callback \
          ml_engine_gamepad_arrival ml_engine_gamepad_state \
          wmp_esplus_probe wmp_esplus_probe_result_name wmp_esplus_family_name wmp_esplus_close; do
   "$NM" -D --defined-only "$OUT/libmlengine.so" | awk -v symbol="$s" '$NF == symbol { found=1 } END { exit !found }' || miss="$miss $s"

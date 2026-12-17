@@ -1,4 +1,5 @@
 #include <atomic>
+#include "audio_timing_stats.hpp"
 #include <chrono>
 #include <memory>
 #include <queue>
@@ -138,6 +139,36 @@ class MoonlightInstance {
    bool hostUsageStatsEnabled);
   void SetDolbyChannelLayout(const std::string& channelLayout);
   std::string GetNegotiatedAudioInfo() const;
+  int GetAudioConfiguration() const { return m_AudioConfig; }
+  bool IsDolbySoftwareDecodeEnabled() const {
+    return m_DolbySoftwareDecode.load(std::memory_order_acquire);
+  }
+  bool IsOpusSoftwareDecodeEnabled() const {
+    return m_OpusSoftwareDecode.load(std::memory_order_acquire);
+  }
+  bool IsOpusToDolbyTranscodeEnabled() const {
+    return m_OpusToDolbyTranscode.load(std::memory_order_acquire);
+  }
+  bool IsSurroundUpmixEnabled() const {
+    return m_SurroundUpmixEnabled.load(std::memory_order_acquire);
+  }
+  void SetSurroundUpmixEnabled(bool enabled) {
+    m_SurroundUpmixEnabled.store(enabled, std::memory_order_release);
+  }
+  bool ShouldMeasureEmssAudioTiming() const {
+    return m_AudioBackend == AudioBackend::Emss &&
+      m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
+      m_SurroundUpmixEnabled.load(std::memory_order_relaxed);
+  }
+  void RecordEmssAudioCallbackDuration(uint64_t durationNs) {
+    m_EmssAudioCallbackTiming.Record(durationNs);
+  }
+  void RecordEmssAppendPacketDuration(uint64_t durationNs, bool accepted) {
+    m_EmssAppendPacketTiming.Record(durationNs);
+    if (!accepted) {
+      m_EmssAppendPacketFailures.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
   MessageResult StopStream();
 
   MessageResult CancelRequest();
@@ -170,6 +201,7 @@ class MoonlightInstance {
   void StopConnection();
   void CancelPendingSetup();
   void CloseMediaSource();
+  void ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted);
 
   static uint32_t ProfilerGetPackedMillis();
   static uint64_t ProfilerGetMillis();
@@ -312,6 +344,9 @@ class MoonlightInstance {
   std::string m_DolbyChannelLayout {"Back"};
   std::atomic<uint64_t> m_AudioBytesReceived {0};
   std::atomic<uint64_t> m_AudioBytesOutput {0};
+  AudioTimingHistogram m_EmssAudioCallbackTiming;
+  AudioTimingHistogram m_EmssAppendPacketTiming;
+  std::atomic<uint64_t> m_EmssAppendPacketFailures{0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;
@@ -396,6 +431,8 @@ class MoonlightInstance {
   std::atomic<bool> m_OpusHardwareActive{false};
   std::atomic<bool> m_DolbyHardwareActive{false};
   std::atomic<bool> m_DolbySoftwareDecode{false};
+  std::atomic<bool> m_OpusSoftwareDecode{false};
+  std::atomic<bool> m_SurroundUpmixEnabled{false};
   std::atomic<int> m_AudioTrackCodec{0};
   std::atomic<int> m_AudioTrackChannels{0};
   // 0=unknown, 1=hardware, 2=software; populated from the active EMSS track.
@@ -407,6 +444,7 @@ class MoonlightInstance {
   std::atomic<bool> m_VideoBootstrapThreadStarted{false};
   pthread_t m_VideoBootstrapThread{0};
   std::atomic<bool> m_ConnectionCancelled;
+  std::atomic<bool> m_TeardownStarted{false};
   pthread_t m_StopThread;
   int m_TerminationError{0};
   std::atomic<samsung::wasm::SessionId> m_AudioSessionId;
@@ -423,6 +461,8 @@ class MoonlightInstance {
   std::atomic<bool> m_SourceCloseCallbackCompleted{false};
   std::condition_variable m_SourceClosedCV;
   std::atomic<bool> m_SourceAttached;
+  std::atomic<bool> m_SourceCloseRequested{false};
+  std::atomic<bool> m_UnexpectedSourceCloseReported{false};
 };
 
 extern MoonlightInstance* g_Instance;
@@ -430,6 +470,7 @@ extern MoonlightInstance* g_Instance;
 void PostToJs(std::string msg);
 void PostToJsAsync(std::string msg);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::string& response);
+void PostPromiseMessageAsync(int callbackId, const char* type, const char* response);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::vector<uint8_t>& response);
 
 MessageResult makeCert();
@@ -443,6 +484,10 @@ MessageResult stopStream();
 MessageResult cancelRequest();
 
 void toggleStats();
+void AudDecSetSurroundUpmixEnabled(bool enabled);
+void AudDecCompleteSurroundUpmixRequest(bool success);
+void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
+int AudDecCaptureSurroundUpmixRequest();
 void stun(int callbackId);
 void pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber, std::string uniqueId);
 void wakeOnLan(int callbackId, std::string macAddress);

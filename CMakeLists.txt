@@ -255,7 +255,7 @@ target_compile_definitions(opus PUBLIC
 
 set(FFMPEG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg/install" CACHE PATH "Minimal Emscripten FFmpeg installation")
 
-foreach(component avcodec swresample avutil)
+foreach(component avfilter avcodec swresample avutil)
     if(NOT EXISTS "${FFMPEG_ROOT}/lib/lib${component}.a")
         message(FATAL_ERROR "Missing FFmpeg static library: ${FFMPEG_ROOT}/lib/lib${component}.a")
     endif()
@@ -331,6 +331,7 @@ target_link_libraries(moonlight-wasm PUBLIC
     libgamestream
     h264bitstream
     opus
+    ffmpeg_avfilter
     ffmpeg_avcodec
     ffmpeg_swresample
     ffmpeg_avutil

@@ -1,4 +1,4 @@
-name: WMP frame-pacer harness infrastructure
+name: WMP native harness infrastructure
 
 on:
   push:
@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  compile-harness-support:
-    name: Compile harness support (${{ matrix.compiler }})
+  native-regression-tests:
+    name: Native WMP regression tests (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -29,28 +29,6 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Compile with strict warnings
-        env:
-          CC: ${{ matrix.compiler }}
-        run: |
-          set -eu
-          "${CC}" --version
-          "${CC}" \
-            -std=c99 \
-            -D_POSIX_C_SOURCE=200809L \
-            -DWMP_ESPLUS_PACING_HARNESS \
-            -Wall -Wextra -Werror \
-            -pthread \
-            -c wmp/tests/wmp_frame_pacer_test_support.c \
-            -o "${RUNNER_TEMP}/wmp_frame_pacer_test_support.o"
-          test -s "${RUNNER_TEMP}/wmp_frame_pacer_test_support.o"
-
-      - name: Build and run native ESPlus frame-pacer scenarios with sanitizers
-        env:
-          CC: ${{ matrix.compiler }}
-        run: |
-          set -eu
-          bash wmp/tests/wmp_frame_pacer_test.sh
       - name: Run native NUDGE unit tests
         run: |
           set -eu
@@ -68,6 +46,31 @@ jobs:
         run: |
           set -eu
           bash wmp/tests/audio_lifecycle_barrier_test.sh
+
+      - name: Compile the optional PulseAudio backend with strict warnings
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -eu
+          "${CC}" --version
+          "${CC}" -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pthread \
+            -Iwmp/engine/mlclient \
+            -c wmp/engine/mlclient/engine_pulseaudio.c \
+            -o "${RUNNER_TEMP}/engine_pulseaudio.o"
+
+      - name: Run WMP audio routing and sustained-backpressure recovery tests
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -eu
+          "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pthread \
+            -Imoonlight-common-c/src \
+            -Iwmp/engine/mlclient \
+            -Iwmp/service/src \
+            -Iopus/include \
+            wmp/tests/wmp_audio_passthrough_test.c \
+            -o "${RUNNER_TEMP}/wmp-audio-passthrough-test"
+          "${RUNNER_TEMP}/wmp-audio-passthrough-test"
 
       - name: Run real SPSC transport scenarios with sanitizers
         run: |

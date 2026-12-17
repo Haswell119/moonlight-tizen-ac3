@@ -1133,6 +1133,19 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #streamMenuDialog .stream-menu-option--stats {
     background-color: rgba(98, 80, 143, 0.530) !important;
 }
+#streamMenuDialog .stream-menu-option--upmix {
+    background-color: rgba(34, 105, 158, 0.560) !important;
+}
+#streamMenuDialog .stream-menu-option--upmix.hovered,
+#streamMenuDialog .stream-menu-option--upmix:focus {
+    background-color: rgba(45, 132, 192, 0.690) !important;
+    box-shadow: 0 0 0 3px rgba(105, 185, 238, 0.790);
+}
+#streamMenuDialog .stream-menu-option--upmix:disabled {
+    opacity: 0.48;
+    box-shadow: none !important;
+    cursor: default;
+}
 #streamMenuDialog .stream-menu-option--disconnect {
     background-color: rgba(179, 38, 30, 0.564) !important;
 }
@@ -1902,6 +1915,67 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     line-height: 1.2;
     white-space: pre-wrap;
 }
+/* The degraded startup-sync warning uses the original circular spinner. */
+#connection-warnings.startup-sync-warning {
+    display: inline-flex;
+    align-items: center;
+}
+#connection-warnings.startup-sync-warning::before {
+    content: "";
+    display: inline-block;
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+    margin-right: 10px;
+    box-sizing: border-box;
+    border: 3px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: connection-warning-sync-spin 0.8s linear infinite;
+}
+@keyframes connection-warning-sync-spin {
+    to { transform: rotate(360deg); }
+}
+/* NUDGE status text deliberately shares the severity color of its leading icon. */
+#performance-stats .performance-stats-nudge-status {
+    display: inline-flex;
+    align-items: baseline;
+    margin-right: 2px;
+}
+#performance-stats .performance-stats-nudge-status-icon {
+    display: inline-block;
+    position: relative;
+    top: 2px;
+    margin-right: 2px;
+    font-size: 14px;
+    line-height: 1;
+}
+#performance-stats .performance-stats-nudge-severity--none {
+    color: #858b96;
+}
+#performance-stats .performance-stats-nudge-severity--ok {
+    color: #35c879;
+}
+#performance-stats .performance-stats-nudge-severity--warn {
+    color: #f2cc45;
+}
+#performance-stats .performance-stats-nudge-severity--error {
+    color: #ff4d4f;
+}
+
+/* The catch-up one-shot indicator is visually separated from NUDGE status details. */
+#performance-stats .performance-stats-nudge-catchup-separator {
+    color: #fff;
+}
+#performance-stats .performance-stats-nudge-catchup-icon {
+    display: inline-block;
+    margin-left: 3px;
+    color: #fff;
+    font-size: 14px;
+    line-height: 1;
+    vertical-align: -2px;
+}
+
 #performance-stats {
     color: #fff;
     background: transparent;
@@ -2044,6 +2118,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     width: 100%;
     min-height: 100px;
     margin-top: 16px;
+    margin-bottom: -8px;
     box-sizing: border-box;
 }
 #performance-stats .performance-stats-hardware-metrics-title {
@@ -3366,32 +3441,6 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     display: inline-block;
     margin-left: 3px;
 }
-/* NUDGE status text deliberately shares the severity color of its leading icon. */
-#performance-stats .performance-stats-nudge-status {
-    display: inline-flex;
-    align-items: baseline;
-    margin-right: 2px;
-}
-#performance-stats .performance-stats-nudge-status-icon {
-    display: inline-block;
-    position: relative;
-    top: 2px;
-    margin-right: 2px;
-    font-size: 14px;
-    line-height: 1;
-}
-#performance-stats .performance-stats-nudge-severity--none {
-    color: #858b96;
-}
-#performance-stats .performance-stats-nudge-severity--ok {
-    color: #35c879;
-}
-#performance-stats .performance-stats-nudge-severity--warn {
-    color: #f2cc45;
-}
-#performance-stats .performance-stats-nudge-severity--error {
-    color: #ff4d4f;
-}
 #performance-stats .performance-stats-audio-mode-icon--hardware {
     color: #35c879;
 }
@@ -3482,20 +3531,6 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 
-/* The catch-up one-shot indicator is visually separated from NUDGE status details. */
-#performance-stats .performance-stats-nudge-catchup-separator {
-    color: #fff;
-}
-#performance-stats .performance-stats-nudge-catchup-icon {
-    display: inline-block;
-    margin-left: 3px;
-    color: #fff;
-    font-size: 14px;
-    line-height: 1;
-    vertical-align: -2px;
-}
-
-
 /* The pointer must not interact with the home UI; it is enabled only during streaming. */
 html:not(.streaming-active),
 html:not(.streaming-active) body,
@@ -3504,24 +3539,3 @@ html:not(.streaming-active) body * {
 }
 
 
-/* The degraded startup-sync warning belongs to the top-right connection overlay. */
-#connection-warnings.startup-sync-warning {
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-}
-#connection-warnings.startup-sync-warning::before {
-    content: "";
-    display: inline-block;
-    flex: 0 0 16px;
-    width: 16px;
-    height: 16px;
-    box-sizing: border-box;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: connection-warning-sync-spin 0.8s linear infinite;
-}
-@keyframes connection-warning-sync-spin {
-    to { transform: rotate(360deg); }
-}

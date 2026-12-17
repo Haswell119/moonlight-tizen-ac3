@@ -2302,7 +2302,7 @@ const Views = {
   },
   SelectDolbyChannelLayoutMenu: {
     isActive: () => isPopupMenuActive('dolbyChannelLayoutMenu'),
-    view: new ListView(() => document.querySelectorAll('.dolbyChannelLayoutMenu .mdl-menu__item')),
+    view: new ListView(() => document.querySelectorAll('.dolbyChannelLayoutMenu .mdl-menu__item:not([hidden])')),
     up: function() { this.view.prevOption(); }, down: function() { this.view.nextOption(); },
     left: function() {}, right: function() {},
     accept: function() { clickElement(this.view.current()); closeActiveVisibleMenu(); setTimeout(() => focusElement('selectDolbyChannelLayout'), 250); },
@@ -2346,12 +2346,15 @@ const Views = {
   },
   VideoSettings: {
     view: new ListView(() => [
-      'selectCodec',
-      'framePacingBtn',
+      'selectCodec'
+    ].concat(
+      document.getElementById('videoFramePacingOption').style.display === 'none'
+        ? [] : ['framePacingBtn']
+    ).concat([
       'hdrModeBtn',
       'fullRangeBtn',
       'gameModeBtn'
-    ]),
+    ])),
     up: function() {
       this.view.prevOption();
       focusElement(this.view.current());
@@ -2514,6 +2517,7 @@ const Views = {
   AdvancedSettings: {
     view: new ListView(() => [
       'selectStreamingEngine',
+      'nudgeEnabledBtn',
       'forceVideoTextureBtn',
       'unlockAllFpsBtn',
       'optimizeBitrateBtn',

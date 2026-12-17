@@ -478,13 +478,13 @@ No code change follows from this static-analysis conclusion alone. The immediate
 
 ## 6. Current Moonlight implementation constraints
 
-The current service implementation is in [VideoPlaneCapture.cs](VideoPlaneCapture.cs). It dynamically loads `libvideo-capture.so.0.1.0`, resolves `secvideo_api_capture_video_main` and uses a 32-bit parameter layout with caller-owned buffers.
+The current service implementation is in [VideoPlaneCapture.cs](VideoPlaneCapture.cs), with firmware loading support in [VideoPlanePreload.cs](VideoPlanePreload.cs). Before loading the public wrapper, it tries the available SEC implementation locations and makes the system `libtzcapturec.so` available globally. If the system library cannot be opened, it loads the bundled upstream stub from the TPK resource directory. The stub's TrustZone entry points return errors; it does not bypass protected-content handling. The public wrapper is then resolved through the versioned and unversioned Tizen library names under the normal loader paths, `/usr/lib` and `/prd/usr/lib`.
 
-The current implementation deliberately rejects a process where `IntPtr.Size != 4`, because the pointer fields in the recovered structure are 32-bit. This guard must not be removed based on assumptions from a newer firmware or a different architecture.
+The hybrid packaging script decodes the checked-in base64 representation of the upstream ARM soft-float stub and verifies its SHA-256 before building the Ambilight TPK. The service project packages the resulting native binary as `res/libtzcapturec.so`. The C source and reproducible build script remain under `native/`.
 
-The existing 960×540 NV12 assumptions and parameter offsets must be treated as **ABI hypotheses for Tizen 6.0 until checked against the actual Tizen 6.0 public library and implementation**. Similarity to the newer project's structure is useful, but it is not proof of binary compatibility.
+The implementation deliberately rejects a process where `IntPtr.Size != 4`, because the pointer fields in the recovered structure are 32-bit. This guard remains unchanged. The existing 960×540 NV12 assumptions, parameter offsets and three-argument `secvideo_api_capture_video_main` call are also unchanged.
 
-No code change is implied by this document. In particular, do not change the project target, manifest API, capture structure, native call signature or permissions until the remaining ABI and runtime questions are answered.
+The loader now covers the Tizen 6/8 library naming and location variants observed in the investigation, but that is not proof that the native ABI or capture path works on every model. The exact Tizen 6.0 ABI, firmware permissions, protected-content behaviour and repeated capture must still be validated on hardware. Do not remove the ABI guard, change the call signature or add speculative privileges on the basis of loader success alone.
 
 ## 7. Outstanding investigation
 

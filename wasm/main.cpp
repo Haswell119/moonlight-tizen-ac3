@@ -190,6 +190,9 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation)
   // Publish teardown ownership before EMSS callbacks can be classified as unsolicited.
   {
     std::lock_guard<std::mutex> stateLock(m_Mutex);
+    if (m_TeardownStarted.load(std::memory_order_acquire)) {
+      return;
+    }
     m_TeardownStarted.store(true, std::memory_order_release);
   }
 

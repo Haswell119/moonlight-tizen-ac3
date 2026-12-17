@@ -8,6 +8,26 @@
 #include "nudge_obs_transport.h"
 #include "esplus_idr_gate.h"
 
+/* ESPlus low-latency mode flags; values match Samsung's ESPlayer binding. */
+enum {
+    ESPLUS_LOW_LATENCY_AUDIO = 0x0001,
+    ESPLUS_LOW_LATENCY_VIDEO = 0x0010,
+    ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100,
+    ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200,
+    ESPLUS_LOW_LATENCY_DISABLE_VIDEO_QUALITY = 0x1000,
+    ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000,
+
+    ESPLUS_LOW_LATENCY_BASIC_MASK =
+        ESPLUS_LOW_LATENCY_VIDEO |
+        ESPLUS_LOW_LATENCY_DISABLE_SYNC |
+        ESPLUS_LOW_LATENCY_DISABLE_PREROLL,
+
+    ESPLUS_LOW_LATENCY_GAME_MASK =
+        ESPLUS_LOW_LATENCY_BASIC_MASK |
+        ESPLUS_LOW_LATENCY_GAME_MODE |
+        ESPLUS_LOW_LATENCY_AUDIO
+};
+
 int esplus_detect_abi_family(void);
 void esplus_configure_low_latency_mode_for_next_player(int mode);
 int esplus_create_open(void);

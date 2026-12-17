@@ -304,6 +304,16 @@ assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
 assert.ok(hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.LowLatencyMode = request.LowLatencyMode;') &&
+  hostProtocol.includes('LegacyLowLatencyMask =') &&
+  hostProtocol.includes('LowLatencyVideo | LowLatencyDisableSync | LowLatencyDisablePreroll') &&
+  engineApiHeader.includes('ML_ENGINE_LEGACY_LOW_LATENCY_MASK =') &&
+  engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_VIDEO |') &&
+  engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_DISABLE_SYNC |') &&
+  engineApiHeader.includes('ML_ENGINE_LOW_LATENCY_DISABLE_PREROLL') &&
+  engineApi.includes('ML_ENGINE_LEGACY_LOW_LATENCY_MASK') &&
+  !hostProtocol.includes('0x310') &&
+  !engineApi.includes('0x310') &&
+  !engineApiHeader.includes('0x310') &&
   engineApiHeader.includes('int32_t game_mode;') &&
   engineApiHeader.includes('int32_t low_latency_mode;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&

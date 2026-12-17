@@ -406,10 +406,12 @@ static int run_transport_pacing_sync_gate(void)
     CHECK(result == 1);
     CHECK(s_video_frame_pacer_state.origin_set == 0);
     CHECK(esplus_frame_pacing_ready() == 0);
+    CHECK(esplus_video_sync_status() == 0);
 
     /* Both terminal startup outcomes enable the independent frame pacer. */
     esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNCED, 0);
     CHECK(esplus_frame_pacing_ready() == 1);
+    CHECK(esplus_video_sync_status() == 1);
     pthread_mutex_lock(&s_video_transport_mutex);
     result = video_transport_wait_for_presentation_locked(&entry);
     pthread_mutex_unlock(&s_video_transport_mutex);
@@ -420,6 +422,10 @@ static int run_transport_pacing_sync_gate(void)
     VidEsplus_SetFramePacingEnabled(1);
     esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 0);
     CHECK(esplus_frame_pacing_ready() == 1);
+    CHECK(esplus_video_sync_status() == 3);
+    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 1);
+    CHECK(esplus_video_sync_status() == 1);
+    esplus_frame_pacing_test_set_state(0, ESPLUS_TEST_STARTUP_SYNC_DEGRADED, 0);
     pthread_mutex_lock(&s_video_transport_mutex);
     result = video_transport_wait_for_presentation_locked(&entry);
     pthread_mutex_unlock(&s_video_transport_mutex);

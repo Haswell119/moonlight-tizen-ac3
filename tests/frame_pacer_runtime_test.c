@@ -54,6 +54,21 @@ static void test_on_time_and_late_frames_are_immediate(void)
         origin + duration * 2 + 2 * NS_PER_MS, &plan) == 0);
 }
 
+static void test_cadence_rounding_jitter_is_not_discontinuity(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    const uint64_t duration = 16666667ull;
+    const uint64_t origin = 25 * NS_PER_S;
+    const uint64_t slightly_long_frame = duration + duration / 10ull;
+
+    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
+    state = plan.next;
+    assert(wmp_frame_pacer_plan(&state, 1, slightly_long_frame, duration,
+        origin + duration / 4ull, &plan) == 1);
+    assert(plan.deadline_ns - (origin + duration / 4ull) <= duration);
+}
+
 static void test_discontinuities_never_create_long_waits(void)
 {
     wmp_frame_pacer_state_t state = {0};
@@ -115,6 +130,7 @@ int main(void)
     test_first_frame_never_waits();
     test_early_frames_wait_only_until_deadline();
     test_on_time_and_late_frames_are_immediate();
+    test_cadence_rounding_jitter_is_not_discontinuity();
     test_discontinuities_never_create_long_waits();
     test_stale_epoch_is_bounded_to_one_frame();
     test_bursts_bypass_wait_and_drain();

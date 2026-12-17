@@ -8058,7 +8058,7 @@ function startGame(host, appID, appDetails, startupContext) {
       var frameRate = streamSettings.frameRate;
       var bitrate = streamSettings.bitrate;
       var rikey, rikeyid, gamepadMask;
-      var framePacing = streamSettings.framePacing;
+      var framePacing = streamSettings.streamingEngine === 'EMSS' ? streamSettings.framePacing : 0;
       var optimizeGames = streamSettings.optimizeGames;
       var rumbleFeedback = streamSettings.rumbleFeedback;
       var mouseEmulation = streamSettings.mouseEmulation;
@@ -12307,7 +12307,7 @@ function readStreamingSettingsSnapshot() {
       streamHeight: resolutionParts[1],
       frameRate: String(values.frameRate || defaults.frameRate),
       bitrate: parseFloat(values.bitrate != null ? values.bitrate : defaults.bitrate) * 1000,
-      framePacing: boolValue(values.framePacing, true) ? 1 : 0,
+      framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0,
       optimizeGames: boolValue(values.optimizeGames, false) ? 1 : 0,
       rumbleFeedback: boolValue(values.rumbleFeedback, true) ? 1 : 0,
       mouseEmulation: boolValue(values.mouseEmulation, false) ? 1 : 0,

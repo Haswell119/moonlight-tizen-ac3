@@ -503,15 +503,21 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     void* audioContext, int arFlags, int audioOutputEnabled) {
     int err;
     uint64_t generation;
+    bool terminationMutexWasInitialized;
     TERMINATION_CONTEXT* terminationContext = NULL;
 
-    // This is the start attempt's first linearization point. An interrupt
-    // arriving after this store must remain visible through mutex creation.
-    ConnectionInterrupted = false;
+    terminationMutexWasInitialized =
+        atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire);
+
+    // On the first call, preserve an interrupt that races mutex creation.
+    // Later calls serialize the reset with LiInterruptConnection().
+    if (!terminationMutexWasInitialized) {
+        ConnectionInterrupted = false;
+    }
 
     // Keep the coordination mutex for the process lifetime. Detached workers
     // may outlive LiStopConnection(), but retain their own context reference.
-    if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {
+    if (!terminationMutexWasInitialized) {
         err = PltCreateMutex(&terminationMutex);
         if (err != 0) {
             return err;
@@ -519,9 +525,19 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
         atomic_store_explicit(&terminationMutexInitialized, true, memory_order_release);
     }
 
+    // Do not overwrite the globals of a still-published connection. The public
+    // API is not thread-safe; callers must stop the previous connection first.
+    lockTerminationState();
+    if (activeTerminationContext != NULL) {
+        unlockTerminationState();
+        return -1;
+    }
+    if (terminationMutexWasInitialized) {
+        ConnectionInterrupted = false;
+    }
+
     // Reserve an ID for every attempt. Failed attempts consume IDs but never
     // publish a context as the active connection.
-    lockTerminationState();
     generation = ++nextConnectionGeneration;
     if (generation == 0) {
         generation = ++nextConnectionGeneration;
@@ -662,12 +678,13 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     terminationContext->refCount = 1; // Published-context ownership.
 
     lockTerminationState();
+    // LiStartConnectionEx() is explicitly not thread-safe, so the early
+    // publication check above guarantees this remains empty.
+    LC_ASSERT(activeTerminationContext == NULL);
     if (activeTerminationContext != NULL) {
         unlockTerminationState();
         free(terminationContext);
-        terminationContext = NULL;
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
     activeTerminationContext = terminationContext;
     if (ConnectionInterrupted) {

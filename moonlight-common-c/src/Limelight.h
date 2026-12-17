@@ -35,6 +35,13 @@ extern "C" {
 #define ENCFLG_VIDEO 0x00000002
 #define ENCFLG_ALL   0xFFFFFFFF
 
+// vprintf-style callback for internal library logging. Calls may be concurrent.
+typedef void(*LiLogMessage)(const char* format, ...);
+
+// Set the global logging callback. A null callback restores stdout logging.
+// Must not be called concurrently with other library functions.
+void LiSetLoggingCallback(LiLogMessage logCallback);
+
 // This function returns a string that you SHOULD append to the /launch and /resume
 // query parameter string. This is used to enable certain extended functionality
 // with Sunshine hosts. The returned string is owned by moonlight-common-c and
@@ -513,9 +520,6 @@ typedef void(*ConnListenerConnectionGenerationStarted)(uint64_t generation);
 // The local video renderer rejected a frame and cannot continue playback.
 #define ML_ERROR_VIDEO_RENDERER -300
 
-// This callback is invoked to log debug message
-typedef void(*ConnListenerLogMessage)(const char* format, ...);
-
 // This callback is invoked to rumble a gamepad. The rumble effect values
 // set in this callback are expected to persist until a future call sets a
 // different haptic effect or turns off the motors by passing 0 for both
@@ -563,7 +567,6 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerStageFailed stageFailed;
     ConnListenerConnectionStarted connectionStarted;
     ConnListenerConnectionTerminated connectionTerminated;
-    ConnListenerLogMessage logMessage;
     ConnListenerRumble rumble;
     ConnListenerConnectionStatusUpdate connectionStatusUpdate;
     ConnListenerSetHdrMode setHdrMode;

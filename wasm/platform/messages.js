@@ -1232,7 +1232,9 @@ function ensurePerformanceStatsOverlayElements() {
   });
 
   var nudgeRow = null;
-  if (performanceStatsLayoutContract && performanceStatsLayoutContract.engine === 'WMP') {
+  if (performanceStatsLayoutContract &&
+      performanceStatsLayoutContract.engine === 'WMP' &&
+      performanceStatsLayoutContract.nudgeActive === true) {
     // Keep the NUDGE diagnostics row separate from the optional capture-timing row.
     nudgeRow = createPerformanceStatsTextRow(textElement, 'nudge');
     nudgeRow.hasLabel = true;
@@ -3624,6 +3626,8 @@ function handleMessage(msg) {
         typeof layoutContract.audioEnabled !== 'boolean' ||
         typeof layoutContract.slowOpusActive !== 'boolean' ||
         typeof layoutContract.captureTimingSupported !== 'boolean' ||
+        (layoutContract.engine === 'WMP' && typeof layoutContract.nudgeActive !== 'boolean') ||
+        (layoutContract.engine === 'EMSS' && layoutContract.nudgeActive === true) ||
         (layoutContract.hardwareMetricsSupported !== undefined &&
          typeof layoutContract.hardwareMetricsSupported !== 'boolean') ||
         !layoutRowsValid ||

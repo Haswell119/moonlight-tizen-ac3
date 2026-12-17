@@ -19,7 +19,6 @@ int video_mock_init(void)
 {
     pthread_condattr_t attr;
     esplus_video_feed_test_set(1);
-    esplus_video_ready_test_set(1);
     int rc;
     if ((rc = pthread_condattr_init(&attr)) != 0) return rc;
     if ((rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC)) != 0) {
@@ -46,7 +45,6 @@ void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
 void video_mock_destroy(void)
 {
     esplus_video_feed_test_set(-1);
-    esplus_video_ready_test_set(-1);
     if (mock_sync_ready) {
         pthread_cond_destroy(&mock_cond);
         mock_sync_ready = 0;
@@ -123,25 +121,16 @@ wmp_esplus_submit_result_t esplus_submit(const wmp_esplus_packet_t *packet)
  * transport test linked against the same API used by video_esplus.c while
  * routing the actual submit result through the existing controllable mock.
  */
-wmp_esplus_submit_result_t esplus_submit_video_with_correction(
+wmp_esplus_submit_result_t esplus_submit_video(
     const wmp_esplus_packet_t *packet,
-    int64_t correction_us,
     esplus_video_submit_diagnostic_t *diagnostic)
 {
-    wmp_esplus_packet_t adjusted_packet;
-    const wmp_esplus_packet_t *submit_packet = packet;
     wmp_esplus_submit_result_t result;
     struct timespec now;
 
-    if (packet) {
-        adjusted_packet = *packet;
-        adjusted_packet.pts_ns = esplus_video_pts_apply_correction(
-            packet->pts_ns, correction_us);
-        submit_packet = &adjusted_packet;
-    }
-    result = esplus_submit(submit_packet);
+    result = esplus_submit(packet);
     if (diagnostic) {
-        diagnostic->pts_ns_effective = submit_packet ? submit_packet->pts_ns : 0;
+        diagnostic->pts_ns_effective = packet ? packet->pts_ns : 0;
         diagnostic->submit_result = result;
         if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
             diagnostic->mono_submit_completed_ms =
@@ -151,13 +140,6 @@ wmp_esplus_submit_result_t esplus_submit_video_with_correction(
         }
     }
     return result;
-}
-
-wmp_esplus_submit_result_t esplus_submit_video(
-    const wmp_esplus_packet_t *packet,
-    esplus_video_submit_diagnostic_t *diagnostic)
-{
-    return esplus_submit_video_with_correction(packet, 0, diagnostic);
 }
 
 uint64_t LiGetMicroseconds(void)

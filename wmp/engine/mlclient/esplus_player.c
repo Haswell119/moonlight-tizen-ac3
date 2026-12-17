@@ -200,16 +200,6 @@ static void esplus_native_calls_enable(void)
     pthread_mutex_unlock(&s_lifecycle_lock);
 }
 
-static void esplus_native_calls_disable_and_wait(void)
-{
-    pthread_mutex_lock(&s_lifecycle_lock);
-    s_lifecycle_accepting = 0;
-    while (s_lifecycle_active_calls != 0)
-        pthread_cond_wait(&s_lifecycle_cond, &s_lifecycle_lock);
-    pthread_mutex_unlock(&s_lifecycle_lock);
-}
-
-
 static pthread_mutex_t s_recovery_lock = PTHREAD_MUTEX_INITIALIZER;
 static int opus_recovery_worker_start(void);
 static void esplus_close_internal(void);

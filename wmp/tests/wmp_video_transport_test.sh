@@ -49,18 +49,9 @@ build_and_run() {
   "$TMP/wmp-video-transport-test" watchdog-stale-transport
   "$TMP/wmp-video-transport-test" watchdog-close-submit
   "$TMP/wmp-video-transport-test" watchdog-prepare-inflight
-  "$TMP/wmp-video-transport-test" pacing-init-fallback
-  "$TMP/wmp-video-transport-test" pacing-runtime-fallback
-  "$TMP/wmp-video-transport-test" pacing-cancel
-  "$TMP/wmp-video-transport-test" pacing-waits-for-playback-ready
-  "$TMP/wmp-video-transport-test" seek-baseline
-  "$TMP/wmp-video-transport-test" rebuild-stop-baseline
-  "$TMP/wmp-video-transport-test" pacing-retry-once
-  "$TMP/wmp-video-transport-test" cancelled-idr-cleanup
+  "$TMP/wmp-video-transport-test" transport-pacing-lifecycle
+  "$TMP/wmp-video-transport-test" transport-pacing-clock-fallback
   "$TMP/wmp-video-transport-test" burst-pool-recovery
-  "$TMP/wmp-video-transport-test" nudge-pacing-coherent
-  "$TMP/wmp-video-transport-test" nudge-without-pacing
-  "$TMP/wmp-video-transport-test" pacing-without-nudge
 }
 
 build_and_run normal

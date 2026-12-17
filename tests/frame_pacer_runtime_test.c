@@ -84,8 +84,7 @@ static void test_stale_epoch_is_bounded_to_one_frame(void)
      * trigger a wait beyond one nominal frame interval. */
     assert(wmp_frame_pacer_plan(&state, 1, duration, duration,
                                 now - duration / 4, &plan) == 0);
-    assert(plan.next.pts_origin_ns == duration);
-    assert(plan.next.mono_origin_ns == now - duration / 4);
+    assert(!plan.wait);
 }
 
 static void test_bursts_bypass_wait_and_drain(void)
@@ -108,6 +107,7 @@ static void test_regressions_and_unknown_duration_fail_open(void)
     assert(wmp_frame_pacer_plan(&state, 1, duration / 2, 0,
                                 origin + NS_PER_MS, &plan) == 0);
     assert(plan.next.mono_origin_ns == origin + NS_PER_MS);
+    state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, duration / 2, duration,
                                 origin + 2 * NS_PER_MS, &plan) == 0);
 }

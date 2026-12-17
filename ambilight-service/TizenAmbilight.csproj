@@ -13,7 +13,7 @@
     <DebugType>None</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Base64 payload of upstream's ARM soft-float stub; decoded only if the system library is inaccessible. -->
+    <!-- Upstream ARM soft-float stub; preloaded only when the system library cannot be opened. -->
     <TizenTpkFiles Include="res/libtzcapturec.so">
       <TizenTpkSubDir>res/</TizenTpkSubDir>
       <TizenTpkFileName>libtzcapturec.so</TizenTpkFileName>

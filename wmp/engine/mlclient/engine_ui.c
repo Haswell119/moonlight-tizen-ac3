@@ -39,7 +39,10 @@ int ml_engine_make_cert(char **cert_pem, char **key_pem) {
   *cert_pem = *key_pem = NULL;
 
   CERT_KEY_PAIR ck = mkcert_generate();
-  if (!ck.x509 || !ck.pkey || !ck.p12) {
+  if (!ck.x509 || !ck.pkey ||
+      EVP_PKEY_base_id(ck.pkey) != EVP_PKEY_RSA ||
+      EVP_PKEY_bits(ck.pkey) != 2048 ||
+      X509_check_private_key(ck.x509, ck.pkey) != 1) {
     mkcert_free(ck);
     MLT("ml_engine_make_cert -> %d (certificate generation)", GS_FAILED);
     return GS_FAILED;

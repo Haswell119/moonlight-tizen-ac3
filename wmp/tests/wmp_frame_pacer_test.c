@@ -50,7 +50,7 @@ static void test_first_frame_anchors_without_wait(void)
     wmp_frame_pacer_state_t state = {0};
     wmp_frame_pacer_plan_t plan;
     assert(wmp_frame_pacer_plan(&state, 1, 700000000ull,
-                                1000000000ull, &plan) == 0);
+                                16666667ull, 1000000000ull, &plan) == 0);
     assert(plan.next.origin_set);
     assert(plan.next.pts_origin_ns == 700000000ull);
     assert(plan.next.mono_origin_ns == 1000000000ull);
@@ -64,16 +64,16 @@ static void test_pts_deadline_and_cancelled_plan_are_transactional(void)
     const uint64_t pts0 = 9000000000ull;
     const uint64_t mono0 = 3000000000ull;
 
-    assert(wmp_frame_pacer_plan(&state, 1, pts0, mono0, &first) == 0);
+    assert(wmp_frame_pacer_plan(&state, 1, pts0, 16000000ull, mono0, &first) == 0);
     state = first.next;
 
     assert(wmp_frame_pacer_plan(&state, 1, pts0 + 16000000ull,
-                                mono0 + 1000000ull, &first) == 1);
+                                16000000ull, mono0 + 1000000ull, &first) == 1);
     assert(first.deadline_ns == mono0 + 15500000ull);
     /* A pause/seek cancellation must not commit the pending PTS reference. */
     assert(state.last_pts_ns == pts0);
     assert(wmp_frame_pacer_plan(&state, 1, pts0 + 16000000ull,
-                                mono0 + 1000000ull, &retry) == 1);
+                                16000000ull, mono0 + 1000000ull, &retry) == 1);
     assert(retry.deadline_ns == first.deadline_ns);
     state = retry.next;
     assert(state.last_pts_ns == pts0 + 16000000ull);
@@ -83,10 +83,10 @@ static void test_late_frames_are_delivered_without_dropping(void)
 {
     wmp_frame_pacer_state_t state = {0};
     wmp_frame_pacer_plan_t plan;
-    assert(wmp_frame_pacer_plan(&state, 1, 0, 1000000000ull, &plan) == 0);
+    assert(wmp_frame_pacer_plan(&state, 1, 0, 16666667ull, 1000000000ull, &plan) == 0);
     state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, 30000000ull,
-                                1100000000ull, &plan) == 0);
+                                16666667ull, 1100000000ull, &plan) == 0);
     assert(plan.next.last_pts_ns == 30000000ull);
     assert(plan.next.max_pts_ns == 30000000ull);
 }
@@ -96,10 +96,10 @@ static void test_small_pts_regression_does_not_reanchor(void)
     wmp_frame_pacer_state_t state = {0};
     wmp_frame_pacer_plan_t plan;
     assert(wmp_frame_pacer_plan(&state, 1, 500000000ull,
-                                1000000000ull, &plan) == 0);
+                                16666667ull, 1000000000ull, &plan) == 0);
     state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, 480000000ull,
-                                1010000000ull, &plan) == 0);
+                                16666667ull, 1010000000ull, &plan) == 0);
     assert(plan.next.pts_origin_ns == 500000000ull);
     assert(plan.next.max_pts_ns == 500000000ull);
     assert(plan.next.last_pts_ns == 480000000ull);
@@ -113,7 +113,7 @@ static void test_large_pts_regression_reanchors(void)
                                 1000000000ull, &plan) == 0);
     state = plan.next;
     assert(wmp_frame_pacer_plan(&state, 1, 400000000ull,
-                                1200000000ull, &plan) == 0);
+                                16666667ull, 1200000000ull, &plan) == 0);
     assert(plan.next.pts_origin_ns == 400000000ull);
     assert(plan.next.mono_origin_ns == 1200000000ull);
 }
@@ -123,9 +123,9 @@ static void test_disabled_and_clock_failure_fallback(void)
     wmp_frame_pacer_state_t state = {0};
     wmp_frame_pacer_plan_t plan;
     assert(wmp_frame_pacer_plan(&state, 0, 50000000ull,
-                                1000000000ull, &plan) == 0);
+                                16666667ull, 1000000000ull, &plan) == 0);
     assert(!plan.next.origin_set);
-    assert(wmp_frame_pacer_plan(&state, 1, 50000000ull, 0, &plan) == -1);
+    assert(wmp_frame_pacer_plan(&state, 1, 50000000ull, 16666667ull, 0, &plan) == -1);
 }
 
 static void test_overflow_fails_open(void)
@@ -137,7 +137,7 @@ static void test_overflow_fails_open(void)
     state.mono_origin_ns = UINT64_MAX - 10;
     state.max_pts_valid = 1;
     state.max_pts_ns = 0;
-    assert(wmp_frame_pacer_plan(&state, 1, 20, 100, &plan) == -1);
+    assert(wmp_frame_pacer_plan(&state, 1, 20, 100, 100, &plan) == -1);
 }
 
 static void test_pause_cancellation_preserves_packet_ownership(void)

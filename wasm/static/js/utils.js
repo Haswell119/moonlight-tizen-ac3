@@ -1401,19 +1401,32 @@ NvHTTP.prototype = {
       if (this.paired && this.ppkstr) {
         return true;
       }
+
+      // Carry the actual server metadata through to native code. In particular,
+      // never infer the HTTPS port from the HTTP port or reconstruct appVersion.
+      if (!/^\\d+(?:\\.\\d+)+$/.test(this.appVersion)) {
+        throw new Error('The host did not provide a valid application version.');
+      }
+      var appVersionMajor = parseInt(this.appVersion.split('.')[0], 10);
+      if (!Number.isFinite(appVersionMajor) || appVersionMajor !== this.serverMajorVersion) {
+        throw new Error('The host application version is inconsistent.');
+      }
+      var serverFamily = !this.serverState ? 0 :
+        (this.isNvidiaServerSoftware ? 1 : 2);
+      if (appVersionMajor >= 7 && (serverFamily === 0 ||
+          !Number.isInteger(this.httpsPort) || this.httpsPort <= 0 || this.httpsPort > 65535)) {
+        throw new Error('The host did not provide enough metadata for modern pairing.');
+      }
+
       return sendMessage('pair', [
-        this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
+        appVersionMajor.toString(), this.appVersion, this.gfeVersion || '',
+        serverFamily, this.httpsPort, this.address, this.httpPort,
+        randomNumber, this.getUid()
       ]).then(function(ppkstr) {
+        // Native pairing returns only after the HTTPS mutual-TLS confirmation.
         this.ppkstr = ppkstr;
-        return sendMessage('openUrl', [
-          this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', this.ppkstr, false, 5000
-        ]).catch(function(error) {
-          throw error;
-        }.bind(this)).then(function(ret) {
-          $xml = this._parseXML(ret);
-          this.paired = $xml.find('paired').html() == '1';
-          return this.paired;
-        }.bind(this));
+        this.paired = true;
+        return true;
       }.bind(this));
     }.bind(this));
   },

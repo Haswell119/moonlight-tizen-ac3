@@ -11,6 +11,7 @@ namespace TizenAmbilight
         const int RTLD_GLOBAL = 0x00100;
 
         public static string StubDir;
+        public static string StubOutputDir;
         public static string PreloadStatus = "not attempted";
 
         static void PreloadImpl()
@@ -82,7 +83,9 @@ namespace TizenAmbilight
                     if (hex != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e5f8ca0")
                         return null;
                 }
-                string destination = Path.Combine(Path.GetTempPath(), TzLib);
+                string outputDirectory = String.IsNullOrEmpty(StubOutputDir) ? Path.GetTempPath() : StubOutputDir;
+                Directory.CreateDirectory(outputDirectory);
+                string destination = Path.Combine(outputDirectory, TzLib);
                 File.WriteAllBytes(destination, bytes);
                 return destination;
             }

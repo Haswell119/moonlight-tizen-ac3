@@ -270,6 +270,7 @@ endforeach()
 
 add_executable(moonlight-wasm
     compat/http/http_compat.c
+    compat/pairing/pairing.c
     wasm/libchelper.c
     wasm/auddec.cpp
     wasm/dolby_decoder.cpp
@@ -294,6 +295,8 @@ target_include_directories(moonlight-wasm PUBLIC
     moonlight-common-c/nanors/deps
     moonlight-common-c/nanors/deps/obl
     libgamestream
+    compat
+    compat/pairing
     h264bitstream
     opus/include
     opus/src

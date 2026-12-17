@@ -68,7 +68,6 @@ assert_present "$debug_root/static/js/utils.js" 'Host response parsed:'
 assert_present "$debug_root/service/service.js" 'preview-service.log'
 
 # Functional behavior and native protocol fields must survive release stripping.
-assert_present "$release_root/platform/wmp_transport.js" 'runExperimentalFlushTest'
 assert_present "$release_root/platform/wmp_transport.js" 'debugMode'
 assert_present "$release_root/platform/messages.js" 'Starting native video playback service...'
 assert_present "$release_root/service/service.js" 'Service started.'

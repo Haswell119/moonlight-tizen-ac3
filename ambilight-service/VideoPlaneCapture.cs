@@ -204,6 +204,9 @@ namespace TizenAmbilight
                     LibName,
                     "/usr/lib/" + LibName,
                     "/prd/usr/lib/" + LibName,
+                    "libvideo-capture.so.0",
+                    "/usr/lib/libvideo-capture.so.0",
+                    "/prd/usr/lib/libvideo-capture.so.0",
                     "libvideo-capture.so",
                     "/usr/lib/libvideo-capture.so",
                     "/prd/usr/lib/libvideo-capture.so"

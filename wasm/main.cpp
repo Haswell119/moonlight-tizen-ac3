@@ -224,12 +224,17 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation)
   }
 }
 
-void MoonlightInstance::StopConnection() {
+void MoonlightInstance::StopConnection(uint64_t generation) {
+  const uint64_t currentGeneration = m_ConnectionGeneration.load(std::memory_order_acquire);
+  if (generation != 0 && generation != currentGeneration) {
+    return;
+  }
+
   CancelPendingSetup();
 
   // We'll need to call the listener ourselves since our connection terminated
   // callback won't be invoked for a manually requested termination.
-  OnConnectionStopped(0, m_ConnectionGeneration.load(std::memory_order_acquire));
+  OnConnectionStopped(0, currentGeneration);
 }
 
 void* MoonlightInstance::StopThreadFunc(void* context) {

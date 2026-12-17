@@ -31,7 +31,7 @@ build_and_run() {
   shift
   echo "::group::Build native video transport regression test ($name)"
   "$CC" "${COMMON[@]}" "$@" "${SOURCES[@]}" \
-    -Wl,--gc-sections -Wl,--no-undefined -Wl,--wrap=clock_gettime -ldl -lm -o "$TMP/wmp-video-transport-test"
+    -Wl,--gc-sections -Wl,--no-undefined -ldl -lm -o "$TMP/wmp-video-transport-test"
   echo "::endgroup::"
   timeout 20s "$TMP/wmp-video-transport-test" seek-accepted
   timeout 20s "$TMP/wmp-video-transport-test" seek-rejected

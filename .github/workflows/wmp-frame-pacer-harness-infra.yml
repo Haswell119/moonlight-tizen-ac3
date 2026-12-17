@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  compile-harness-support:
-    name: Compile harness support (${{ matrix.compiler }})
+  native-regression-tests:
+    name: Native WMP regression tests (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

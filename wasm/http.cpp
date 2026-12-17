@@ -17,24 +17,47 @@ char* g_CertHex;
 
 MessageResult MoonlightInstance::MakeCert() {
   CERT_KEY_PAIR certKeyPair = mkcert_generate();
+  if (certKeyPair.x509 == NULL || certKeyPair.pkey == NULL || certKeyPair.p12 == NULL) {
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("Error generating client certificate")));
+  }
 
   BIO* bio = BIO_new(BIO_s_mem());
-
-  PEM_write_bio_X509(bio, certKeyPair.x509);
+  BIO* biokey = NULL;
   BUF_MEM* mem = NULL;
+  if (bio == NULL || PEM_write_bio_X509(bio, certKeyPair.x509) != 1) {
+    BIO_free(bio);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("Error serializing client certificate")));
+  }
+
   BIO_get_mem_ptr(bio, &mem);
-
+  if (mem == NULL) {
+    BIO_free(bio);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("Error serializing client certificate")));
+  }
   std::string cert(mem->data, mem->length);
-
   BIO_free(bio);
 
-  BIO* biokey = BIO_new(BIO_s_mem());
-  PEM_write_bio_PrivateKey(biokey, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL);
+  biokey = BIO_new(BIO_s_mem());
+  if (biokey == NULL ||
+      PEM_write_bio_PrivateKey(biokey, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL) != 1) {
+    BIO_free(biokey);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("Error serializing client private key")));
+  }
+
+  mem = NULL;
   BIO_get_mem_ptr(biokey, &mem);
-
+  if (mem == NULL) {
+    BIO_free(biokey);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("Error serializing client private key")));
+  }
   std::string pkey(mem->data, mem->length);
-
   BIO_free(biokey);
+  mkcert_free(certKeyPair);
 
   emscripten::val ret = emscripten::val::object();
   ret.set("cert", emscripten::val(cert));

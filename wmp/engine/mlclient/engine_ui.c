@@ -137,7 +137,7 @@ int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *u
     hex[i * 2] = digits[value >> 4];
     hex[i * 2 + 1] = digits[value & 0x0f];
   }
-  hex[clen * 2] = '\\0';
+  hex[clen * 2] = '\0';
 
   if (!curl_ready) {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {

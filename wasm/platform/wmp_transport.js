@@ -2099,9 +2099,12 @@
     openUrl: function(url, ppk) {
       return request('open_url', {url: url, ppk: ppk});
     },
-    pair: function(serverMajor, address, httpPort, pin) {
+    pair: function(serverMajor, appVersion, gfeVersion, serverFamily, httpsPort,
+                   address, httpPort, pin) {
       return request('pair', {
-        serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+        serverMajor: serverMajor, appVersion: appVersion, gfeVersion: gfeVersion,
+        serverFamily: serverFamily, httpsPort: httpsPort,
+        address: address, httpPort: httpPort, pin: pin
       });
     },
     cancelRequest: function() { return request('cancel_request'); },

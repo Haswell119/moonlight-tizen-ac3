@@ -25,6 +25,12 @@ namespace MoonlightAmbilight
         protected override void OnCreate()
         {
             base.OnCreate();
+            // The preload must know the TPK resource directory before any capture Init().
+            string resourceDir = null;
+            try { resourceDir = Application.Current?.DirectoryInfo?.Resource; } catch { }
+            if (String.IsNullOrEmpty(resourceDir))
+                resourceDir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? "", "..", "res");
+            VideoPlaneCapture.StubDir = resourceDir;
         }
 
         protected override void OnAppControlReceived(AppControlReceivedEventArgs e)
@@ -120,7 +126,17 @@ namespace MoonlightAmbilight
                     _supported = false;
                     supported = false;
                     exitAfterReply = true;
-                    VideoPlaneCapture.Shutdown();
+                }
+                // A failed start must release every partially initialized backend and must
+                // not leave a worker alive. StopCapture is idempotent and joins before release.
+                if (String.Equals(command, "start", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(command, "stop", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(command, "shutdown", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(command, "initialize", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { StopCapture(); } catch { }
+                    try { PpiCapture.Shutdown(); } catch { }
+                    try { VideoPlaneCapture.Shutdown(); } catch { }
                 }
             }
 

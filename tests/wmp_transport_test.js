@@ -49,6 +49,8 @@ assert.strictEqual(deadzoneTestWindow.GamepadDeadzone.applyVector(0.3, 0.1, 20).
   'a vector outside the configured radial deadzone must retain its original X value');
 assert.strictEqual(deadzoneTestWindow.GamepadDeadzone.applyVector(0.3, 0.1, 20).y, 0.1,
   'a vector outside the configured radial deadzone must retain its original Y value');
+assert.strictEqual(deadzoneTestWindow.GamepadDeadzone.applyVector(0.3, 0.1, 0).x, 0.3,
+  'a zero-percent deadzone must preserve the original stick response exactly');
 
 assert.ok(messagesJs.includes('hostUsageStatsEnabled, args[37], args[38]') &&
   emssMain.includes('args[39].as<int>(), args[40].as<int>()'),

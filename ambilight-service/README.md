@@ -1,6 +1,6 @@
 # Moonlight Ambilight .NET Tizen service
 
-The active Ambilight implementation is the isolated Tizen .NET `ServiceApplication` in this directory. The C implementation under `native/` is an earlier packaging experiment and is not used by the hybrid build. The upstream GUI, PPI, telemetry and unrelated features are not included.
+The active Ambilight implementation is the isolated Tizen .NET `ServiceApplication` in this directory. The legacy C service experiment under `native/` is not used by the hybrid build; the small `tzcapturec_stub.c` library there is a separate compatibility dependency, packaged as a native resource when required. The upstream GUI, PPI, telemetry and unrelated features are not included.
 
 ## Runtime boundary and lifecycle
 

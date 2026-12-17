@@ -243,6 +243,14 @@ static int hex_decode(const char* input, size_t max_bytes,
     return GS_OK;
 }
 
+static bool constant_time_equal(const unsigned char* a, const unsigned char* b, size_t len) {
+    unsigned char difference = 0;
+    size_t i;
+    for (i = 0; i < len; i++)
+        difference |= (unsigned char)(a[i] ^ b[i]);
+    return difference == 0;
+}
+
 static void bytes_to_hex(const unsigned char* in, char* out, size_t len) {
     static const char digits[] = "0123456789abcdef";
     size_t i;
@@ -500,10 +508,14 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     int server_signature_len;
     size_t i;
 
+    if (curl_ppk_string != NULL)
+        *curl_ppk_string = NULL;
     if (curl_ppk_string == NULL || address == NULL || pin == NULL ||
-        g_Cert == NULL || g_PrivateKey == NULL || g_UniqueId == NULL || g_CertHex == NULL)
+        g_Cert == NULL || g_PrivateKey == NULL || g_UniqueId == NULL || g_CertHex == NULL ||
+        EVP_PKEY_base_id(g_PrivateKey) != EVP_PKEY_RSA ||
+        EVP_PKEY_size(g_PrivateKey) != 256 ||
+        X509_check_private_key(g_Cert, g_PrivateKey) != 1)
         return GS_INVALID;
-    *curl_ppk_string = NULL;
     if (strlen(pin) != 4)
         return GS_INVALID;
 
@@ -725,7 +737,7 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
                 goto cleanup;
             }
         }
-        if (memcmp(expected_server_hash, challenge_response_data, (size_t)hash_length) != 0) {
+        if (!constant_time_equal(expected_server_hash, challenge_response_data, (size_t)hash_length)) {
             ret = GS_FAILED;
             goto cleanup;
         }

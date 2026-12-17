@@ -75,10 +75,15 @@ for f in "$C"/src/*.c "$C"/enet/*.c \
 done
 
 echo "== libgamestream =="
-GINC="-I$MLT/libgamestream -I$C/src -I$CRYPTO_PREFIX/include"
+GINC="-I$MLT/libgamestream -I$MLT/compat -I$C/src -I$CRYPTO_PREFIX/include"
 for f in "$MLT"/libgamestream/http.c "$MLT"/libgamestream/pairing.c "$MLT"/libgamestream/mkcert.c; do
   "$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -c "$f" -o "$OUT/gs/$(basename "$f" .c).o"
 done
+
+# Project-owned compatibility implementation for upstream libgamestream's
+# libuuid calls. Keep it outside the upstream libgamestream directory.
+"$GCC" $BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG $GINC -c \
+  "$MLT/compat/uuid/uuid.c" -o "$OUT/gs/uuid_compat.o"
 
 echo "== link test against private static crypto/network libraries =="
 cat > "$OUT/linktest.c" <<'EOF'

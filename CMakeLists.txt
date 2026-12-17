@@ -90,9 +90,11 @@ add_library(libgamestream STATIC
     libgamestream/http.c
     libgamestream/mkcert.c
     libgamestream/pairing.c
+    compat/uuid/uuid.c
 )
 target_include_directories(libgamestream PUBLIC
-    libgamestream)
+    libgamestream
+    compat)
 set_target_properties(libgamestream
     PROPERTIES
         COMPILE_FLAGS

@@ -110,6 +110,36 @@ static void test_stale_epoch_is_bounded_to_one_frame(void)
     assert(plan.next.mono_origin_ns == now);
 }
 
+static void test_burst_does_not_accumulate_pacing_latency(void)
+{
+    wmp_frame_pacer_state_t state = {0};
+    wmp_frame_pacer_plan_t plan;
+    const uint64_t duration = 16666667ull;
+    const uint64_t origin = 45 * NS_PER_S;
+    const uint64_t burst_now = origin + NS_PER_MS;
+    unsigned frame;
+
+    assert(wmp_frame_pacer_plan(&state, 1, 0, duration, origin, &plan) == 0);
+    state = plan.next;
+
+    /* Eight frames arrive as one burst. Every frame with a successor in the
+     * queue must bypass waiting, and the final frame must not inherit the
+     * burst's stale absolute deadline. */
+    for (frame = 1; frame <= 8; ++frame) {
+        uint32_t queue_depth = 9u - frame;
+        int result = wmp_frame_pacer_plan(&state, 1, duration * frame,
+                                          duration, burst_now, &plan);
+        assert(!wmp_frame_pacer_should_wait(result, queue_depth));
+        state = plan.next;
+    }
+
+    /* Once the burst has drained, ordinary single-frame pacing resumes with
+     * no accumulated multi-frame delay. */
+    assert(wmp_frame_pacer_plan(&state, 1, duration * 9, duration,
+                                burst_now + NS_PER_MS, &plan) == 1);
+    assert(plan.deadline_ns - (burst_now + NS_PER_MS) <= duration);
+}
+
 static void test_bursts_bypass_wait_and_drain(void)
 {
     assert(wmp_frame_pacer_should_wait(1, 1));
@@ -209,6 +239,7 @@ int main(void)
     test_cadence_rounding_jitter_is_not_discontinuity();
     test_discontinuities_never_create_long_waits();
     test_stale_epoch_is_bounded_to_one_frame();
+    test_burst_does_not_accumulate_pacing_latency();
     test_bursts_bypass_wait_and_drain();
     test_disabled_pacing_does_not_change_state();
     test_duplicate_and_small_regression_are_immediate();

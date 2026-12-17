@@ -72,20 +72,17 @@ void onConnectionStopped(int errorCode, int generationLow, int generationHigh) {
   const uint64_t generation =
     static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
     (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);
-  if (g_Instance == nullptr ||
-      g_Instance->m_ConnectionGeneration.load(std::memory_order_acquire) != generation) {
-    return;
+  if (g_Instance != nullptr) {
+    g_Instance->OnConnectionStopped(static_cast<uint32_t>(errorCode), generation);
   }
-  g_Instance->OnConnectionStopped(static_cast<uint32_t>(errorCode), generation);
 }
 
 void onStopStreamRequested(int generationLow, int generationHigh) {
   const uint64_t generation =
     static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
     (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);
-  if (g_Instance != nullptr &&
-      g_Instance->m_ConnectionGeneration.load(std::memory_order_acquire) == generation) {
-    g_Instance->StopConnection();
+  if (g_Instance != nullptr) {
+    g_Instance->StopConnection(generation);
   }
 }
 

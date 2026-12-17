@@ -61,7 +61,7 @@ ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
 BASE="--sysroot=$DEPS/sysroot $ARCH -O2 -fPIC"
 
 echo "== moonlight-common-c (core + OpenSSL PlatformCrypto) =="
-# LC_LOG: Limelog goes to the logMessage callback (the engine counts it in the ML-ERROR line),
+# LC_LOG: Limelog goes to the process-wide LiSetLoggingCallback handler (the engine counts it in ML-ERROR),
 # not only to the host's stderr. Use the private OpenSSL 1.1.1 backend; do not
 # enable mbedTLS/PSA, whose multipart AEAD API is not implemented by this source.
 CFLAGS="$BASE -std=gnu11 -DHAS_SOCKLEN_T -DNDEBUG -DLC_LOG"

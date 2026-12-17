@@ -505,6 +505,10 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     uint64_t generation;
     TERMINATION_CONTEXT* terminationContext = NULL;
 
+    // This is the start attempt's first linearization point. An interrupt
+    // arriving after this store must remain visible through mutex creation.
+    ConnectionInterrupted = false;
+
     // Keep the coordination mutex for the process lifetime. Detached workers
     // may outlive LiStopConnection(), but retain their own context reference.
     if (!atomic_load_explicit(&terminationMutexInitialized, memory_order_acquire)) {

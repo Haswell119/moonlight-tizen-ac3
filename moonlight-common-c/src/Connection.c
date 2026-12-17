@@ -674,8 +674,7 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
 
     // Publish the identity before platform initialization can trigger an
     // asynchronous termination. The callback must not perform teardown itself.
-    if (terminationContext->generationStartedCallback != NULL &&
-            terminationContext->state != TERMINATION_STATE_CANCELLED) {
+    if (terminationContext->generationStartedCallback != NULL) {
         terminationContext->generationStartedCallback(generation);
     }
 

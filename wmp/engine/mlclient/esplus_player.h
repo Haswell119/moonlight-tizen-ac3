@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "wmp_esplus_adapter.h"
+#include "nudge_obs_transport.h"
 #include "esplus_idr_gate.h"
 
 int esplus_detect_abi_family(void);
@@ -105,6 +106,9 @@ int esplus_video_ready(void);
 int esplus_frame_pacing_ready(void);
 /* 0=syncing, 1=ready/recovered, 2=startup seek pending, 3=degraded, 4=inactive. */
 int esplus_video_sync_status(void);
+/* Single-consumer diagnostic snapshot for the WMP statistics worker. */
+int esplus_get_nudge_diagnostic(NudgeObsTransportSnapshot *out);
+int esplus_catchup_completed(void);
 void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms);
 void VidEsplus_NotifyVideoReady(void);
 uint64_t VidEsplus_GetTransportGeneration(void);

@@ -790,9 +790,10 @@ static bool decryptJumboControlMessageToV1(uint8_t channelId, PNVCTL_ENCRYPTED_P
         return false;
     }
 
-    size_t expectedEncLength = (size_t)encPacket->length + sizeof(encPacket->encryptedHeaderType) + sizeof(encPacket->length);
-    if ((size_t)encPacketLength != expectedEncLength) {
-        Limelog("Jumbo control packet length mismatch (expected %zu, got %d)\n", expectedEncLength, encPacketLength);
+    const uint64_t expectedEncLength = (uint64_t)encPacket->length + sizeof(encPacket->encryptedHeaderType) + sizeof(encPacket->length);
+    LC_ASSERT_VT(encPacketLength >= 0 && (uint64_t)encPacketLength == expectedEncLength);
+    if (encPacketLength < 0 || (uint64_t)encPacketLength != expectedEncLength) {
+        Limelog("Length exceeds packet boundary (needed %llu, got %d)\n", (unsigned long long)expectedEncLength, encPacketLength);
         return false;
     }
 
@@ -1746,7 +1747,7 @@ static void controlReceiveThreadFunc(void* context) {
             int packetLength;
 
             if (event.packet->dataLength < sizeof(*ctlHdr)) {
-                Limelog("Discarding runt control packet: %d < %d\n", event.packet->dataLength, (int)sizeof(*ctlHdr));
+                Limelog("Discarding runt control packet: %zu < %d\n", event.packet->dataLength, (int)sizeof(*ctlHdr));
                 enet_packet_destroy(event.packet);
                 continue;
             }
@@ -1765,7 +1766,7 @@ static void controlReceiveThreadFunc(void* context) {
                     PNVCTL_ENCRYPTED_PACKET_HEADER encHdr;
 
                     if (event.packet->dataLength < sizeof(NVCTL_ENCRYPTED_PACKET_HEADER)) {
-                        Limelog("Discarding runt encrypted control packet: %d < %d\n", event.packet->dataLength, (int)sizeof(NVCTL_ENCRYPTED_PACKET_HEADER));
+                        Limelog("Discarding runt encrypted control packet: %zu < %d\n", event.packet->dataLength, (int)sizeof(NVCTL_ENCRYPTED_PACKET_HEADER));
                         enet_packet_destroy(event.packet);
                         continue;
                     }
@@ -1778,7 +1779,7 @@ static void controlReceiveThreadFunc(void* context) {
                     ctlHdr = NULL;
                     packetLength = (int)event.packet->dataLength;
                     if (!decryptControlMessageToV1(event.channelID, encHdr, packetLength, &ctlHdr, &packetLength)) {
-                        Limelog("Failed to decrypt control packet of size %d\n", event.packet->dataLength);
+                        Limelog("Failed to decrypt control packet of size %zu\n", event.packet->dataLength);
                         enet_packet_destroy(event.packet);
                         continue;
                     }
@@ -1790,7 +1791,7 @@ static void controlReceiveThreadFunc(void* context) {
                     PNVCTL_ENCRYPTED_PACKET_HEADER_JUMBO encHdr;
 
                     if (event.packet->dataLength < sizeof(NVCTL_ENCRYPTED_PACKET_HEADER_JUMBO)) {
-                        Limelog("Discarding runt jumbo encrypted control packet: %d < %d\n", event.packet->dataLength, (int)sizeof(NVCTL_ENCRYPTED_PACKET_HEADER_JUMBO));
+                        Limelog("Discarding runt jumbo encrypted control packet: %zu < %d\n", event.packet->dataLength, (int)sizeof(NVCTL_ENCRYPTED_PACKET_HEADER_JUMBO));
                         enet_packet_destroy(event.packet);
                         continue;
                     }
@@ -1807,7 +1808,7 @@ static void controlReceiveThreadFunc(void* context) {
                     ctlHdr = NULL;
                     packetLength = (int)event.packet->dataLength;
                     if (!decryptJumboControlMessageToV1(event.channelID, encHdr, packetLength, &ctlHdr, &packetLength)) {
-                        Limelog("Failed to decrypt jumbo control packet of size %d\n", event.packet->dataLength);
+                        Limelog("Failed to decrypt jumbo control packet of size %zu\n", event.packet->dataLength);
                         enet_packet_destroy(event.packet);
                         continue;
                     }
@@ -2702,7 +2703,7 @@ bool LiGetCurrentHostDisplayHdrMode(void) {
 }
 
 bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
-    if (!IS_SUNSHINE() || !atomic_load_explicit(&hdrEnabled, memory_order_acquire)) {
+    if (metadata == NULL || !IS_SUNSHINE() || !atomic_load_explicit(&hdrEnabled, memory_order_acquire)) {
         return false;
     }
 

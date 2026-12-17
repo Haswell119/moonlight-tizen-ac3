@@ -121,6 +121,18 @@ static inline int wmp_frame_pacer_plan(
     if (deadline_ns <= now_ns)
         return 0;
 
+    /* Never let a stale pacing epoch hold one AU for more than its own
+     * nominal frame interval. Re-anchor instead of adding latency. */
+    if (deadline_ns - now_ns > frame_duration_ns) {
+        plan->next.pts_origin_ns = pts_ns;
+        plan->next.mono_origin_ns = now_ns;
+        plan->next.last_pts_ns = pts_ns;
+        plan->next.max_pts_ns = pts_ns;
+        plan->next.last_pts_valid = 1;
+        plan->next.max_pts_valid = 1;
+        return 0;
+    }
+
     plan->deadline_ns = deadline_ns;
     plan->wait = 1;
     return 1;

@@ -357,8 +357,11 @@ var startupSyncWarningMessage = null;
 
 function renderConnectionWarnings() {
   var indicator = $('#connection-warnings');
-  var message = connectionWarningMessage || startupSyncWarningMessage;
-  var showingStartupSync = !connectionWarningMessage && !!startupSyncWarningMessage;
+  var showingStartupSync = !connectionWarningMessage &&
+    !!startupSyncWarningMessage &&
+    window._streamTransitionHiddenForSession === true;
+  var message = connectionWarningMessage ||
+    (showingStartupSync ? startupSyncWarningMessage : null);
   indicator.toggleClass('startup-sync-warning', showingStartupSync);
   if (message) {
     indicator.css('background', 'rgba(0, 0, 0, 0.5)');
@@ -735,6 +738,8 @@ function togglePerformanceStatsOverlay() {
 
 // Called only after the startup transition has completely disappeared.
 function onPerformanceStatsStreamTransitionHidden() {
+  // A DEGRADED startup warning is held until the animated transition is fully hidden.
+  renderConnectionWarnings();
   if (performanceStatsInitialPreference === true) {
     window.setTimeout(function() {
       requestPerformanceStatsOverlay();

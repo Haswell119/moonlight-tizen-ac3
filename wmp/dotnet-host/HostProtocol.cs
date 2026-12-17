@@ -214,6 +214,7 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int PerformanceStats;
+            internal int GameMode;
             internal int LowLatencyMode;
             internal int FramePacing;
             internal int DisableWarnings;
@@ -579,11 +580,28 @@ namespace MoonlightWmpHost
 
             if (invalidField == null)
             {
+                string gameMode = Arg(bundle, "gameMode");
                 string lowLatencyMode = Arg(bundle, "lowLatencyMode");
-                if (!String.IsNullOrEmpty(lowLatencyMode) &&
-                    (!TryInt(lowLatencyMode, out value.LowLatencyMode) ||
-                     (value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310)))
-                    invalidField = "lowLatencyMode";
+                if (!String.IsNullOrEmpty(gameMode) &&
+                    !TryBool(gameMode, out value.GameMode))
+                    invalidField = "gameMode";
+
+                // New clients send the preference as a boolean. Continue to accept
+                // the former mask-only protocol for already-installed web clients.
+                if (invalidField == null && !String.IsNullOrEmpty(lowLatencyMode))
+                {
+                    if (!TryInt(lowLatencyMode, out value.LowLatencyMode) ||
+                        (value.LowLatencyMode != 0 && value.LowLatencyMode != 0x310))
+                        invalidField = "lowLatencyMode";
+                    else if (String.IsNullOrEmpty(gameMode))
+                        value.GameMode = value.LowLatencyMode != 0 ? 1 : 0;
+                    else if ((value.GameMode != 0) != (value.LowLatencyMode != 0))
+                        invalidField = "gameMode/lowLatencyMode";
+                }
+                else if (invalidField == null)
+                {
+                    value.LowLatencyMode = value.GameMode != 0 ? 0x310 : 0;
+                }
             }
 
             if (invalidField == null)
@@ -1813,6 +1831,7 @@ namespace MoonlightWmpHost
                 ", codecMode=" + DiagnosticArgument(bundle, "codecMode", false) +
                 ", hdr=" + DiagnosticArgument(bundle, "hdr", false) +
                 ", fullRange=" + DiagnosticArgument(bundle, "fullRange", false) +
+                ", gameMode=" + DiagnosticArgument(bundle, "gameMode", false) +
                 ", lowLatencyMode=" + DiagnosticArgument(bundle, "lowLatencyMode", false) +
                 ", opticalOutputEnabled=" + DiagnosticArgument(bundle, "opticalOutputEnabled", false) +
                 ", audioPlaybackMode=" + DiagnosticArgument(bundle, "audioPlaybackMode", false) +
@@ -2419,8 +2438,9 @@ namespace MoonlightWmpHost
                     request.Fps.ToString(CultureInfo.InvariantCulture) +
                     "; bitrateKbps=" + request.Bitrate.ToString(CultureInfo.InvariantCulture) +
                     "; audio=" + (request.AudioEnabled != 0 ? "enabled" : "disabled") +
+                    "; gameMode=" + (request.GameMode != 0 ? "on" : "off") +
                     "; lowLatencyMode=0x" + request.LowLatencyMode.ToString("X", CultureInfo.InvariantCulture));
-                RecordDiagnostic("legacy latency and synchronization corrections: disabled");
+                RecordDiagnostic("native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll");
                 startupDeadline = DateTime.UtcNow.AddSeconds(StartupTimeoutSeconds);
                 if (!NotifySupervisorStartupWatchdog(StartupTimeoutSeconds))
                 {
@@ -2455,6 +2475,7 @@ namespace MoonlightWmpHost
                 nativeConfig.PerformanceStatsEnabled = 0;
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
+                nativeConfig.GameMode = request.GameMode;
                 nativeConfig.LowLatencyMode = request.LowLatencyMode;
                 nativeConfig.FramePacingEnabled = request.FramePacing;
                 result = _engine.StartConfiguredSession(ref nativeConfig);

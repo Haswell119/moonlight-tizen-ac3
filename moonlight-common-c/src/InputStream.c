@@ -239,17 +239,17 @@ static PPACKET_HOLDER allocatePacketHolder(size_t extraLength) {
 }
 
 static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
-    SOCK_RET err;
+    int err;
 
     // On GFE 3.22, the entire control stream is encrypted (and support for separate RI encrypted)
     // has been removed. We send the plaintext packet through and the control stream code will do
     // the encryption.
     if (encryptedControlStream) {
-        err = (SOCK_RET)sendInputPacketOnControlStream((unsigned char*)&holder->packet,
-                                                        PACKET_SIZE(holder),
-                                                        holder->channelId,
-                                                        holder->enetPacketFlags,
-                                                        moreData || LbqGetItemCount(&packetQueue) > 0);
+        err = sendInputPacketOnControlStream((unsigned char*)&holder->packet,
+                                             PACKET_SIZE(holder),
+                                             holder->channelId,
+                                             holder->enetPacketFlags,
+                                             moreData || LbqGetItemCount(&packetQueue) > 0);
         if (err < 0) {
             Limelog("Input: sendInputPacketOnControlStream() failed: %d\n", (int) err);
             ListenerCallbacks.connectionTerminated(err);

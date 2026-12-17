@@ -690,7 +690,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .gamepad-test-stick-arrow {
     fill: none !important;
     stroke: #ffd45c !important;
-    stroke-width: 3 !important;
+    stroke-width: 4.5 !important;
     stroke-linecap: round;
     stroke-linejoin: round;
     filter: drop-shadow(0 0 5px rgba(255, 212, 92, 0.9));

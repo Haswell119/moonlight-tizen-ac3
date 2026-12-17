@@ -471,6 +471,14 @@ typedef void(*ConnListenerConnectionStarted)(void);
 // to LiStopConnection() or LiInterruptConnection().
 typedef void(*ConnListenerConnectionTerminated)(int errorCode);
 
+// Optional generation-aware termination callback. When present, it replaces
+// the legacy termination callback for this connection.
+typedef void(*ConnListenerConnectionTerminatedEx)(int errorCode, uint64_t generation);
+
+// Called once when this attempt's generation is published, before platform
+// initialization can report an asynchronous termination.
+typedef void(*ConnListenerConnectionGenerationStarted)(uint64_t generation);
+
 // This error code is passed to ConnListenerConnectionTerminated() when the stream
 // is being gracefully terminated by the host. It usually means the app on the host
 // PC has exited.
@@ -563,6 +571,9 @@ typedef struct _CONNECTION_LISTENER_CALLBACKS {
     ConnListenerSetMotionEventState setMotionEventState;
     ConnListenerSetControllerLED setControllerLED;
     ConnListenerSetAdaptiveTriggers setAdaptiveTriggers;
+    // Optional generation-aware callbacks appended to preserve existing offsets.
+    ConnListenerConnectionTerminatedEx connectionTerminatedEx;
+    ConnListenerConnectionGenerationStarted connectionGenerationStarted;
 } CONNECTION_LISTENER_CALLBACKS, *PCONNECTION_LISTENER_CALLBACKS;
 
 // Use this function to zero the connection callbacks when allocated on the stack or heap

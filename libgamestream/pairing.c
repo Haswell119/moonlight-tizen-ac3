@@ -29,6 +29,7 @@
 #include <string.h>
 #include <limits.h>
 #include <stdint.h>
+#include <pthread.h>
 #include <openssl/sha.h>
 #include <openssl/aes.h>
 #include <openssl/rand.h>
@@ -43,6 +44,74 @@ extern X509 *g_Cert;
 extern EVP_PKEY *g_PrivateKey;
 extern char* g_UniqueId;
 extern char* g_CertHex;
+
+static pthread_mutex_t pairing_context_mutex = PTHREAD_MUTEX_INITIALIZER;
+static HTTP_REQUEST_CONTEXT* active_pairing_context = NULL;
+
+void gs_pair_cancel(void) {
+    pthread_mutex_lock(&pairing_context_mutex);
+    if (active_pairing_context != NULL)
+        http_request_context_cancel(active_pairing_context);
+    pthread_mutex_unlock(&pairing_context_mutex);
+}
+
+static int parse_app_version_major(const char* version, int* major) {
+    const char* p;
+    long value = 0;
+    if (version == NULL || major == NULL || version[0] == '\0' ||
+        strlen(version) > 64)
+        return 0;
+    p = version;
+    if (*p < '0' || *p > '9')
+        return 0;
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10 + (*p - '0');
+        if (value > 255)
+            return 0;
+        p++;
+    }
+    if (*p != '.')
+        return 0;
+    while (*p != '\0') {
+        if (*p == '.') {
+            if (p[1] < '0' || p[1] > '9')
+                return 0;
+        } else if (*p < '0' || *p > '9') {
+            return 0;
+        }
+        p++;
+    }
+    *major = (int)value;
+    return value > 0;
+}
+
+static int pairing_http_request(const char* url, const char* ppk,
+                                PHTTP_DATA data, HTTP_REQUEST_CONTEXT* context,
+                                int timeout_ms) {
+    return http_request_with_context(url, ppk, data, context, timeout_ms);
+}
+
+static void pairing_unpair_with_context(const char* address, unsigned short httpPort,
+                                        HTTP_REQUEST_CONTEXT* context) {
+    char url[4096];
+    char host_for_url[256];
+    PHTTP_DATA data = http_create_data();
+    int length;
+    if (data == NULL || context == NULL) {
+        http_free_data(data);
+        return;
+    }
+    format_address_for_url(address, host_for_url, sizeof(host_for_url));
+    length = snprintf(url, sizeof(url), "http://%s:%u/unpair?uniqueid=%s",
+                     host_for_url, sanitize_http_port(httpPort), g_UniqueId);
+    if (length > 0 && (size_t)length < sizeof(url)) {
+        /* Cleanup is best-effort, but must not inherit the canceled state. */
+        http_request_context_reset(context);
+        (void)pairing_http_request(url, NULL, data, context, 5000);
+    }
+    http_free_data(data);
+}
+
 
 #define PAIRING_XML_MAX_SIZE (16u * 1024u * 1024u)
 #define PAIRING_CERT_MAX_SIZE (1024u * 1024u)
@@ -463,12 +532,18 @@ int gs_unpair(const char* address, unsigned short httpPort) {
   return ret;
 }
 
-int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort,
-            const char* pin, char** curl_ppk_string) {
+int gs_pair_ex(const GS_PAIRING_SERVER_INFO* server_info, const char* address,
+               unsigned short httpPort, const char* pin, char** curl_ppk_string) {
     int ret = GS_FAILED;
     char* result = NULL;
     X509* server_cert = NULL;
     PHTTP_DATA data = NULL;
+    HTTP_REQUEST_CONTEXT* request_context = NULL;
+    char* temporary_ppk_string = NULL;
+    bool pairing_started = false;
+    int serverMajorVersion;
+    int parsedMajorVersion = 0;
+    int hash_length;
     unsigned char* challenge_response_enc = NULL;
     unsigned char* challenge_response_data = NULL;
     size_t challenge_response_len = 0;
@@ -503,22 +578,52 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     const unsigned char* server_cert_signature_data;
     int client_cert_signature_len;
     int server_cert_signature_len;
-    int hash_length = serverMajorVersion >= 7 ? SHA256_DIGEST_LENGTH : SHA_DIGEST_LENGTH;
+    
     EVP_PKEY* server_pubkey = NULL;
     int server_signature_len;
     size_t i;
 
     if (curl_ppk_string != NULL)
         *curl_ppk_string = NULL;
-    if (curl_ppk_string == NULL || address == NULL || pin == NULL ||
+    if (curl_ppk_string == NULL || server_info == NULL || address == NULL || pin == NULL ||
         g_Cert == NULL || g_PrivateKey == NULL || g_UniqueId == NULL || g_CertHex == NULL ||
         EVP_PKEY_base_id(g_PrivateKey) != EVP_PKEY_RSA ||
         EVP_PKEY_size(g_PrivateKey) != 256 ||
         X509_check_private_key(g_Cert, g_PrivateKey) != 1)
         return GS_INVALID;
+    serverMajorVersion = server_info->server_major_version;
+    if (serverMajorVersion <= 0 ||
+        server_info->server_family < GS_SERVER_FAMILY_UNKNOWN ||
+        server_info->server_family > GS_SERVER_FAMILY_COMPATIBLE ||
+        (server_info->gfe_version != NULL && strlen(server_info->gfe_version) > 64))
+        return GS_INVALID;
+    if (server_info->app_version != NULL) {
+        if (!parse_app_version_major(server_info->app_version, &parsedMajorVersion) ||
+            parsedMajorVersion != serverMajorVersion)
+            return GS_INVALID;
+    } else if (serverMajorVersion >= 7) {
+        return GS_INVALID;
+    }
+    if (serverMajorVersion >= 7 &&
+        (server_info->server_family == GS_SERVER_FAMILY_UNKNOWN ||
+         server_info->https_port == 0))
+        return GS_INVALID;
     if (strlen(pin) != 4)
         return GS_INVALID;
 
+    request_context = http_request_context_create();
+    if (request_context == NULL)
+        return GS_OUT_OF_MEMORY;
+    pthread_mutex_lock(&pairing_context_mutex);
+    if (active_pairing_context != NULL) {
+        pthread_mutex_unlock(&pairing_context_mutex);
+        http_request_context_free(request_context);
+        return GS_WRONG_STATE;
+    }
+    active_pairing_context = request_context;
+    pthread_mutex_unlock(&pairing_context_mutex);
+
+    hash_length = serverMajorVersion >= 7 ? SHA256_DIGEST_LENGTH : SHA_DIGEST_LENGTH;
     data = http_create_data();
     if (data == NULL)
         return GS_OUT_OF_MEMORY;
@@ -530,10 +635,11 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     }
     bytes_to_hex(salt_data, salt_hex, sizeof(salt_data));
 
+    pairing_started = true;
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=getservercert&salt=%s&clientcert=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, salt_hex, g_CertHex);
-    if ((ret = http_request(url, NULL, data)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 0)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -578,7 +684,7 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientchallenge=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, challenge_hex);
-    if ((ret = http_request(url, NULL, data)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -658,7 +764,7 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&serverchallengeresp=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, challenge_response_hex);
-    if ((ret = http_request(url, NULL, data)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -771,7 +877,7 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     snprintf(url, sizeof(url),
         "http://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&clientpairingsecret=%s",
         host_for_url, sanitizedHttpPort, g_UniqueId, client_pairing_secret_hex);
-    if ((ret = http_request(url, NULL, data)) != GS_OK)
+    if ((ret = pairing_http_request(url, NULL, data, request_context, 5000)) != GS_OK)
         goto cleanup;
 
     if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
@@ -783,18 +889,46 @@ int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort
     free(result);
     result = NULL;
 
-    *curl_ppk_string = x509_to_curl_ppk_string(server_cert);
-    if (*curl_ppk_string == NULL) {
+    temporary_ppk_string = x509_to_curl_ppk_string(server_cert);
+    if (temporary_ppk_string == NULL) {
         ret = GS_FAILED;
         goto cleanup;
     }
+
+    /* GFE generations before 7 retain the legacy four-request flow. Modern
+     * servers are not considered paired until the pinned mutual-TLS phase
+     * confirms paired=1. */
+    if (serverMajorVersion >= 7) {
+        int url_length = snprintf(url, sizeof(url),
+            "https://%s:%u/pair?uniqueid=%s&devicename=roth&updateState=1&phrase=pairchallenge",
+            host_for_url, server_info->https_port, g_UniqueId);
+        if (url_length <= 0 || (size_t)url_length >= sizeof(url)) {
+            ret = GS_INVALID;
+            goto cleanup;
+        }
+        if ((ret = pairing_http_request(url, temporary_ppk_string, data,
+                                        request_context, 5000)) != GS_OK)
+            goto cleanup;
+        if ((ret = xml_search(data->memory, data->size, "paired", &result)) != GS_OK)
+            goto cleanup;
+        if (strcmp(result, "1") != 0) {
+            ret = GS_FAILED;
+            goto cleanup;
+        }
+        free(result);
+        result = NULL;
+    }
+
+    *curl_ppk_string = temporary_ppk_string;
+    temporary_ppk_string = NULL;
     ret = GS_OK;
 
 cleanup:
-    if (ret != GS_OK)
-        gs_unpair(address, sanitizedHttpPort);
+    if (ret != GS_OK && pairing_started && request_context != NULL)
+        pairing_unpair_with_context(address, sanitizedHttpPort, request_context);
 
     free(result);
+    free(temporary_ppk_string);
     free(challenge_response_enc);
     free(challenge_response_data);
     free(pairing_secret);
@@ -806,5 +940,24 @@ cleanup:
     EVP_PKEY_free(server_pubkey);
     X509_free(server_cert);
     http_free_data(data);
+    if (request_context != NULL) {
+        pthread_mutex_lock(&pairing_context_mutex);
+        if (active_pairing_context == request_context)
+            active_pairing_context = NULL;
+        pthread_mutex_unlock(&pairing_context_mutex);
+        http_request_context_free(request_context);
+    }
     return ret;
+}
+
+
+int gs_pair(int serverMajorVersion, const char* address, unsigned short httpPort,
+            const char* pin, char** server_cert_der_string) {
+    GS_PAIRING_SERVER_INFO server_info;
+    server_info.server_major_version = serverMajorVersion;
+    server_info.app_version = NULL;
+    server_info.gfe_version = NULL;
+    server_info.server_family = GS_SERVER_FAMILY_UNKNOWN;
+    server_info.https_port = 0;
+    return gs_pair_ex(&server_info, address, httpPort, pin, server_cert_der_string);
 }

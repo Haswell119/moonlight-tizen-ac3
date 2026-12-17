@@ -357,7 +357,10 @@ static int start_connection(void) {
   int err = LiStartConnectionEx(&g_si, &g_sc, &cl, &dr, arCallbacks, NULL, 0, NULL, 0,
                                 g_audio_enabled);
   if (err != 0) {
+    pthread_mutex_lock(&g_connection_generation_mutex);
+    g_connection_generation = 0;
     __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_connection_generation_mutex);
     fprintf(stderr, "[ml] LiStartConnectionEx failed: %d\n", err);
     MLT("start_connection -> 1 (LiStartConnectionEx %d)", err);
     return 1;

@@ -591,7 +591,6 @@ int LiStartConnectionEx(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION st
     setRecorderCallbacks(&VideoCallbacks, &AudioCallbacks);
 #endif
 
-    // Initialize ListenerCallbacks before anything that could call Limelog().
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;
     ListenerCallbacks.connectionTerminatedEx = NULL;

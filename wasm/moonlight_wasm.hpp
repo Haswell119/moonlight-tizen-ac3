@@ -394,6 +394,7 @@ class MoonlightInstance {
 
   STREAM_CONFIGURATION m_StreamConfig;
   bool m_Running;
+  std::atomic<bool> m_ConnectionStartInProgress{false};
   std::atomic<uint64_t> m_ConnectionGeneration{0};
 
   // A startup failure can request teardown before the connection worker exists.

@@ -9357,11 +9357,6 @@ function updateLegacyModeSettingAvailability(engine) {
   $('#gameModeOption').toggle(!legacyMode);
   $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS' ||
     (nativeEngine && !legacyMode));
-  var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
-  var backend = String(configSummarySnapshot && configSummarySnapshot.audioBackend ||
-    (preferences && preferences.audioBackend) || 'EMSS');
-  var audioSyncAvailable = backend === 'EMSS' || nativeEngine;
-  $('#audioSyncOption').toggle(audioSyncAvailable && !legacyMode);
 }
 
 function updateFramePacingSettingAvailability(engine) {
@@ -12794,6 +12789,7 @@ function loadUserDataCb() {
     if (enabled) document.querySelector('#legacyModeBtn').MaterialSwitch.on();
     else document.querySelector('#legacyModeBtn').MaterialSwitch.off();
     updateLegacyModeSettingAvailability();
+    updateAudioBackendSettings();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored audioSync preferences.');

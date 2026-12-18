@@ -107,7 +107,7 @@ for s in ml_engine_running ml_engine_wait ml_engine_stop \
          ml_engine_cancel_request ml_engine_start_session ml_engine_send_key ml_engine_free \
          ml_engine_set_log_cb ml_engine_get_stats ml_engine_start_session_v2 ml_engine_last_error \
          ml_engine_start_session_config \
-         ml_engine_video_ready ml_engine_video_start_completed ml_engine_video_sync_status ml_engine_low_latency_mode_active \
+         ml_engine_video_ready ml_engine_video_start_completed ml_engine_video_sync_status ml_engine_low_latency_mode_active ml_engine_game_mode_active \
          ml_engine_get_surround_upmix_status ml_engine_get_surround_upmix_failure_code \
           ml_engine_get_surround_upmix_failure_diagnostic \
          ml_engine_set_surround_upmix_enabled \

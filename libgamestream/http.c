@@ -201,7 +201,9 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_error_buffer);
   curl_easy_setopt(curl, CURLOPT_CAINFO, "/curl/ca-bundle.crt");
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_curl);
-  curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+  /* Read error response bodies so explicit GameStream authorization failures
+   * can be distinguished from generic HTTP errors below. */
+  curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, _progress_callback);
   if (context != NULL) {
@@ -293,16 +295,21 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   }
 
   CURLcode res = curl_easy_perform(curl);
+  long http_response_code = 0;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_response_code);
 
   /* Sunshine's HTTPS /serverinfo failure response is an explicit second
    * confirmation. Its plain HTTP /serverinfo deliberately reports PairStatus=0
    * for every client and therefore cannot confirm a revocation. */
   const int is_serverinfo_request = strstr(url, "/serverinfo") != NULL;
+  const int has_certificate_verification_failure =
+      data->memory != NULL &&
+      strstr(data->memory, "Certificate verification failed") != NULL;
   const int sunshine_certificate_rejection =
       is_serverinfo_request &&
-      data->memory != NULL &&
-      strstr(data->memory, "status_code=\"401\"") != NULL &&
-      strstr(data->memory, "Certificate verification failed") != NULL;
+      has_certificate_verification_failure &&
+      (strstr(data->memory, "status_code=\"401\"") != NULL ||
+       http_response_code == 401);
 
   if (res == CURLE_SSL_PINNEDPUBKEYNOTMATCH) {
     /* This is a server public-key pin mismatch, not client authorization
@@ -311,6 +318,8 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   } else if (*tls_client_certificate_rejected || sunshine_certificate_rejection) {
     ret = GS_CLIENT_CERT_REJECTED;
   } else if (res != CURLE_OK) {
+    ret = GS_FAILED;
+  } else if (http_response_code >= 400) {
     ret = GS_FAILED;
   } else if (data->memory == NULL) {
     ret = GS_OUT_OF_MEMORY;

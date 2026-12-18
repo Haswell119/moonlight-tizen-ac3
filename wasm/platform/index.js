@@ -1918,11 +1918,16 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
           returnedHost._statusVerified = true;
           updateHostStatusIndicator(returnedHost);
 
-          // If the host shown in Apps goes offline, return to Hosts.
-          if (!returnedHost.online &&
+          // Leave Apps only when the host whose app list is visible becomes
+          // unreachable or revokes this client's authorization. Other hosts may
+          // update their own status without changing the current view.
+          if ((!returnedHost.online || !returnedHost.paired) &&
               api === returnedHost &&
               $('#game-grid').is(':visible') &&
               $('#hosts-carousel-viewport').is(':hidden')) {
+            // A revoked authorization makes the cached app list untrustworthy.
+            // A connectivity failure alone must preserve it for the next visit.
+            if (!returnedHost.paired) returnedHost._memCachedApplist = null;
             showHostsMode(true);
             Navigation.change(Views.Hosts);
             Navigation.start();

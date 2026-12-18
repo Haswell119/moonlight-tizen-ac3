@@ -13,7 +13,6 @@
 #include <errno.h>
 #include <stddef.h>
 #include <dlfcn.h>
-#include <pthread.h>
 
 #include "Limelight.h"
 #include "errors.h"
@@ -190,33 +189,12 @@ static void cl_stageFailed(int stage, int errorCode) {
   MLT("stageFailed stage=%d err=%d", stage, errorCode);
   report_failure(errorCode, stage);
 }
-/* Serialize generation publication with terminal side effects. This mutex also
-   avoids relying on lock-free 64-bit atomics on the 32-bit WMP target. */
-static pthread_mutex_t g_connection_generation_mutex = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t g_connection_generation;
-
-static void cl_connectionGenerationStarted(uint64_t generation) {
-  pthread_mutex_lock(&g_connection_generation_mutex);
-  g_connection_generation = generation;
-  pthread_mutex_unlock(&g_connection_generation_mutex);
-}
-
 /* Host dropped the stream -> clear running so ml_engine_wait() returns and the
    caller runs ml_engine_stop(), which releases the HW overlay. */
-static void cl_connTerminatedEx(int errorCode, uint64_t generation) {
-  pthread_mutex_lock(&g_connection_generation_mutex);
-  if (g_connection_generation != generation) {
-    const uint64_t current = g_connection_generation;
-    pthread_mutex_unlock(&g_connection_generation_mutex);
-    MLT("Ignoring stale connectionTerminated generation=%llu current=%llu",
-        (unsigned long long)generation, (unsigned long long)current);
-    return;
-  }
-
-  MLT("connectionTerminated err=%d generation=%llu", errorCode, (unsigned long long)generation);
+static void cl_connTerminated(int errorCode) {
+  MLT("connectionTerminated err=%d", errorCode);
   if (errorCode != 0) report_failure(errorCode, -1);
   __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
-  pthread_mutex_unlock(&g_connection_generation_mutex);
 }
 /* moonlight-common-c can emit high-frequency packet diagnostics. Keep every
    line in the compact failure counters/ring, but forward only actionable events. */
@@ -326,8 +304,7 @@ static int start_connection(void) {
   cl.stageStarting = cl_stageStarting;
   cl.stageComplete = cl_stageComplete;
   cl.stageFailed = cl_stageFailed;
-  cl.connectionTerminatedEx = cl_connTerminatedEx;
-  cl.connectionGenerationStarted = cl_connectionGenerationStarted;
+  cl.connectionTerminated = cl_connTerminated;
   cl.connectionStatusUpdate = cl_connectionStatusUpdate;
   cl.logMessage = cl_logMessage;
 
@@ -348,19 +325,12 @@ static int start_connection(void) {
                     (const unsigned char *)g_sc.remoteInputAesKey, 0, rtspscheme };
   { unsigned id; memcpy(&id, g_sc.remoteInputAesIv, 4); dc.rikeyid = (int)ntohl(id); }   /* rikeyid is the IV's first 4 bytes, big-endian */
   mldiag_reset(&dc);
-  /* Invalidate the previous session before this attempt. Serialize with any
-   * late termination callback so it cannot clear the new session's running flag. */
-  pthread_mutex_lock(&g_connection_generation_mutex);
-  g_connection_generation = 0;
+  /* Publish the active state before Common C starts its worker threads. */
   __atomic_store_n(&g_running, 1, __ATOMIC_RELEASE);
-  pthread_mutex_unlock(&g_connection_generation_mutex);
   int err = LiStartConnectionEx(&g_si, &g_sc, &cl, &dr, arCallbacks, NULL, 0, NULL, 0,
                                 g_audio_enabled);
   if (err != 0) {
-    pthread_mutex_lock(&g_connection_generation_mutex);
-    g_connection_generation = 0;
     __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&g_connection_generation_mutex);
     fprintf(stderr, "[ml] LiStartConnectionEx failed: %d\n", err);
     MLT("start_connection -> 1 (LiStartConnectionEx %d)", err);
     return 1;
@@ -786,10 +756,7 @@ void ml_engine_stop(void) {
   __atomic_store_n(&g_video_ready_latched, 0, __ATOMIC_RELEASE);
   ml_engine_set_performance_stats_enabled(0);
   MLT("ml_engine_stop phase=begin started=%d reason=host_stop_request", g_started);
-  pthread_mutex_lock(&g_connection_generation_mutex);
-  g_connection_generation = 0;
   __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
-  pthread_mutex_unlock(&g_connection_generation_mutex);
   if (g_started) {
     g_started = 0;
     MLT("ml_engine_stop phase=connection_stop_begin");

@@ -327,15 +327,19 @@ NvHTTP.prototype = {
       }
       return parsed;
     }.bind(this), function(error) {
-      if (error == -100) { // GS_CERT_MISMATCH
-        // The host answered but rejected the pinned client certificate. This
-        // explicitly revokes the pairing state; it is not a connectivity failure.
+      if (error == -101) { // GS_CLIENT_CERT_REJECTED
+        // The host explicitly rejected this client's certificate. This is an
+        // authorization result, not a connectivity failure.
         this.paired = false;
         this.online = true;
         this._statusVerified = true;
-        // Do not fall back to HTTP after a certificate mismatch. The endpoint
-        // must be re-paired before unauthenticated server metadata is accepted.
-        console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: Certificate mismatch. Please re-pair the host!', this);
+        console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host rejected this client certificate. Re-pairing is required!', this);
+      } else if (error == -100) { // GS_CERT_MISMATCH
+        // The server public-key pin changed. This proves reachability, but does
+        // not prove that the server revoked this client's pairing credentials.
+        this.online = true;
+        this._statusVerified = true;
+        console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host certificate no longer matches the pinned server key.', this);
       }
       return Promise.reject(error);
     }.bind(this));
@@ -399,8 +403,10 @@ NvHTTP.prototype = {
       this.online = true;
       finishPoll();
     }.bind(this), function(error, reachableAddress) {
-      if (error == -100) { // GS_CERT_MISMATCH: the host is reachable but no longer accepts the pinned client certificate.
-        // refreshServerInfoAtAddress() already updated the shared pairing/online state.
+      if (error == -101 || error == -100) {
+        // refreshServerInfoAtAddress() already updated the shared reachability
+        // state. Only -101 changes paired=false; -100 is a server-key pin
+        // mismatch and must not be mistaken for client-certificate revocation.
         this._consecutivePollFailures = 0;
         if (reachableAddress) {
           var reachableUrlAddress = formatAddressForUrl(reachableAddress);
@@ -454,15 +460,16 @@ NvHTTP.prototype = {
     addCandidate(this.externalIP);
     addCandidate(this.userEnteredAddress);
 
-    // A certificate mismatch proves that a server answered at this address,
-    // but rejected the credentials currently pinned by this client. Remember
-    // it while trying the remaining addresses: a successful candidate still
-    // takes precedence, otherwise report the reachable-but-unpaired state.
-    var certificateMismatchAddress = null;
+    // A rejected client certificate is an authorization result. A server-key
+    // pin mismatch is a separate security condition and must not clear pairing.
+    var rejectedClientCertificateAddress = null;
+    var serverCertificateMismatchAddress = null;
     var tryNext = function(index) {
       if (index >= candidates.length) {
-        if (certificateMismatchAddress) {
-          onFailure(-100, certificateMismatchAddress); // GS_CERT_MISMATCH
+        if (rejectedClientCertificateAddress) {
+          onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED
+        } else if (serverCertificateMismatchAddress) {
+          onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH
         } else {
           console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
           onFailure();
@@ -473,7 +480,8 @@ NvHTTP.prototype = {
       this.refreshServerInfoAtAddress(addr).then(function() {
         onSuccess(addr);
       }.bind(this), function(error) {
-        if (error == -100) certificateMismatchAddress = addr;
+        if (error == -101) rejectedClientCertificateAddress = addr;
+        else if (error == -100) serverCertificateMismatchAddress = addr;
         tryNext.call(this, index + 1);
       }.bind(this));
     }.bind(this);

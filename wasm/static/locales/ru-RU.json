@@ -711,7 +711,7 @@
   "Video frame pacing": "Синхронизация кадров",
   "Legacy mode": "Режим совместимости",
   "Enable legacy mode": "Включить режим совместимости",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Восстанавливает исходную начальную синхронизацию, а также поведение Nudge и Catchup в ESPlusPlayer. Современные параметры игрового режима, синхронизации аудио и синхронизации видео отключаются.",
+  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Включает предыдущую версию встроенного движка. В этом режиме настройки игрового режима, синхронизации видео и синхронизации звука будут недоступны. Этот режим может улучшить совместимость со старыми устройствами или позволить попробовать конфигурации, которые не работают с текущей версией встроенного движка.",
   "Video synchronization": "Синхронизация видео",
   "Video frame rate": "Частота кадров видео",
   "Video resolution": "Разрешение видео",

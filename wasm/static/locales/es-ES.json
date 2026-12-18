@@ -250,6 +250,7 @@
   "Enable audio sync": "Activar sincronización de audio",
   "Enable frame pacing": "Activar sincronización de fotogramas",
   "Enable video synchronization": "Activar sincronización de vídeo",
+  "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.": "Cuando está activada, la pista de vídeo intenta mantenerse sincronizada con el reloj de audio. Se recomienda mantener esta opción desactivada al utilizar el motor nativo.",
   "Enable full color range": "Activar rango de color completo",
   "Enable high dynamic range": "Activar alto rango dinámico",
   "Enable navigation sounds": "Activar sonidos de navegación",

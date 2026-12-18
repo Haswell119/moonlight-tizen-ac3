@@ -711,7 +711,6 @@
   "Video frame pacing": "Video frame pacing",
   "Legacy mode": "Legacy mode",
   "Enable legacy mode": "Enable legacy mode",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.",
   "Video synchronization": "Video synchronization",
   "Video frame rate": "Video frame rate",
   "Video resolution": "Video resolution",
@@ -799,5 +798,6 @@
   "- Ignores small stick movements within the selected radius.": "- Ignores small stick movements within the selected radius.",
   "Left gamepad stick deadzone": "Left gamepad stick deadzone",
   "Right gamepad stick deadzone": "Right gamepad stick deadzone",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine."
 }

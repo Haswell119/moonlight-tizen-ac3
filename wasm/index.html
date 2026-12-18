@@ -777,7 +777,7 @@
                 </label>
               </div>
             </div>
-            <div class="setting-option">
+            <div id="gameModeOption" class="setting-option">
               <label data-i18n="Game mode">Game mode</label>
               <span class="mdl-list__item-text-body" data-i18n="- Enable it to get the fastest response to gameplay controls by minimizing input latency. Disable it if you prefer to let the TV apply its various picture enhancements, although this may slightly increase latency.">
                 - Enable it to get the fastest response to gameplay controls by minimizing input latency. Disable it if you prefer to let the TV apply its various picture enhancements, although this may slightly increase latency.
@@ -808,6 +808,19 @@
                 <li class="mdl-menu__item" data-value="EMSS">EMSS</li>
                 <li class="mdl-menu__item" data-value="ESPLUSPLAYER" data-i18n="Native engine">Native engine</li>
               </ul>
+            </div>
+
+            <div id="legacyModeOption" class="setting-option" style="display: none;">
+              <label data-i18n="Legacy mode">Legacy mode</label>
+              <span class="mdl-list__item-text-body" data-i18n="Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.">
+                Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.
+              </span>
+              <div id="legacyModeMenu">
+                <label id="legacyModeBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="legacyModeSwitch">
+                  <input type="checkbox" id="legacyModeSwitch" class="mdl-switch__input">
+                  <span class="mdl-switch__label" data-i18n="Enable legacy mode">Enable legacy mode</span>
+                </label>
+              </div>
             </div>
 
             <div class="setting-option">

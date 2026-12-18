@@ -858,15 +858,15 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
   g_sc.packetSize = 1392;   /* LAN packet size used by GameStream clients (fewer packets, less FEC overhead at high bitrates) */
   if (video_codec && !strcmp(video_codec, "HEVC"))
     g_sc.supportedVideoFormats = hdr ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265;
-  else {
-    if (video_codec && !strcmp(video_codec, "AV1")) {
-      fprintf(stderr, "[ml] AV1 not supported by the video sink, using H264\n");
-      MLT("start_session: AV1 -> H264 fallback");
-    }
+  else if (video_codec && !strcmp(video_codec, "AV1"))
+    g_sc.supportedVideoFormats = hdr ? VIDEO_FORMAT_AV1_MAIN10 : VIDEO_FORMAT_AV1_MAIN8;
+  else
     g_sc.supportedVideoFormats = VIDEO_FORMAT_H264;
-  }
-  int hevc = g_sc.supportedVideoFormats & VIDEO_FORMAT_MASK_H265;
-  g_sc.colorSpace = (hdr && hevc) ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;
+
+  /* Select Rec.2020 for the negotiated 10-bit HDR profiles, including AV1. */
+  int hdrFormat = g_sc.supportedVideoFormats &
+      (VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_AV1_MAIN10);
+  g_sc.colorSpace = hdrFormat ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;
   g_sc.colorRange = full_range ? COLOR_RANGE_FULL : COLOR_RANGE_LIMITED;
   MLT("start_session: colorSpace=%d colorRange=%d", g_sc.colorSpace, g_sc.colorRange);
   /* Disabled audio must not advertise the configured multichannel layout to the host. */

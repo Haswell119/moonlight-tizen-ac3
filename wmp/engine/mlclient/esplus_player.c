@@ -146,11 +146,11 @@ static int s_low_latency_audio_enabled;
 static int s_low_latency_video_sync_enabled;
 static volatile int s_game_mode_active;
 /*
- * ESPlus low-latency flags, matching the TV binding and Vibelight definitions.
- * Vibelight's default policy tries Game Mode first, then ordinary low latency
- * with optional audio, and finally video without disabling preroll. AudioSync
- * and VideoSync independently control their corresponding mask bits. A refused
- * mask is not retained by ESPlus, so each attempt is independent.
+ * ESPlus player-option flags, matching the TV binding and Vibelight definitions.
+ * Modern mode always requests VIDEO and DISABLE_PREROLL; Game Mode, AudioSync,
+ * and VideoSync contribute only their explicitly configured bits. If Game Mode
+ * is refused, the sole fallback removes GAME_MODE and preserves every other bit.
+ * Legacy mode submits exactly zero and does not try an alternative mask.
  */
 
 /* Render a mask as its named flags; never expose opaque combined numbers in logs. */
@@ -2049,7 +2049,6 @@ int esplus_create_open(void)
     __atomic_store_n(&s_video_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_audio_ready, !s_audio_enabled, __ATOMIC_RELEASE);
     __atomic_store_n(&s_disable_preroll, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&s_legacy_mode_enabled, s_legacy_mode_enabled != 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_game_mode_active, 0, __ATOMIC_RELEASE);
     s_prepare_failed = s_start_failed = 0;
     s_prepare_requested = 0;

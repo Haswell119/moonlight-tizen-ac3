@@ -8,28 +8,47 @@ PLATFORM = (ROOT / "wasm/platform/index.js").read_text(encoding="utf-8")
 
 
 class HostPairingRevocationTests(unittest.TestCase):
-    def test_any_certificate_rejection_updates_host_pairing_state(self):
+    def test_client_certificate_rejection_updates_pairing_state(self):
         start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
         end = UTILS.index("// Called every few seconds to poll the server", start)
         refresh = UTILS[start:end]
-        mismatch = refresh.index("if (error == -100)")
+        rejection = refresh.index("if (error == -101)")
+        server_pin_mismatch = refresh.index("} else if (error == -100)", rejection)
+        rejected_branch = refresh[rejection:server_pin_mismatch]
+        self.assertIn("this.paired = false;", rejected_branch)
+        self.assertIn("this.online = true;", rejected_branch)
+        self.assertIn("this._statusVerified = true;", rejected_branch)
+        self.assertNotIn("this.online = false;", rejected_branch)
+
+    def test_server_public_key_mismatch_does_not_revoke_client_pairing(self):
+        start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
+        end = UTILS.index("// Called every few seconds to poll the server", start)
+        refresh = UTILS[start:end]
+        mismatch = refresh.index("} else if (error == -100)")
         rejection = refresh.index("return Promise.reject(error);", mismatch)
         mismatch_branch = refresh[mismatch:rejection]
-        self.assertIn("this.paired = false;", mismatch_branch)
+        self.assertNotIn("this.paired = false;", mismatch_branch)
         self.assertIn("this.online = true;", mismatch_branch)
-        self.assertIn("this._statusVerified = true;", mismatch_branch)
-        self.assertNotIn("this.online = false;", mismatch_branch)
+
+    def test_native_http_maps_explicit_client_certificate_rejection(self):
+        http = (ROOT / "libgamestream/http.c").read_text(encoding="utf-8")
+        errors = (ROOT / "libgamestream/errors.h").read_text(encoding="utf-8")
+        self.assertIn("SSL_CTX_set_info_callback(ctx, ssl_info_callback);", http)
+        self.assertIn("g_tls_client_certificate_rejected", http)
+        self.assertIn('strstr(data->memory, "Certificate verification failed")', http)
+        self.assertIn("#define GS_CLIENT_CERT_REJECTED -101", errors)
 
     def test_address_selection_preserves_certificate_mismatch(self):
-        self.assertIn("var certificateMismatchAddress = null;", UTILS)
-        self.assertIn("if (error == -100) certificateMismatchAddress = addr;", UTILS)
-        self.assertIn("onFailure(-100, certificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
+        self.assertIn("var rejectedClientCertificateAddress = null;", UTILS)
+        self.assertIn("if (error == -101) rejectedClientCertificateAddress = addr;", UTILS)
+        self.assertIn("onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED", UTILS)
+        self.assertIn("onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
 
     def test_poll_does_not_duplicate_centralized_pairing_state_update(self):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
-        mismatch = poll.index("if (error == -100)")
+        mismatch = poll.index("if (error == -101 || error == -100)")
         offline = poll.index("} else {", mismatch)
         mismatch_branch = poll[mismatch:offline]
         self.assertNotIn("this.paired =", mismatch_branch)
@@ -58,7 +77,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")
         end = PLATFORM.index("}).then(function() {", start)
         initial_refresh = PLATFORM[start:end]
-        self.assertIn("if (failedRefreshInfo == -100)", initial_refresh)
+        self.assertIn("if (failedRefreshInfo == -101 || failedRefreshInfo == -100)", initial_refresh)
         self.assertIn("refreshServerInfoSucceeded = true;", initial_refresh)
         self.assertNotIn("host.paired =", initial_refresh)
         self.assertNotIn("host.online =", initial_refresh)

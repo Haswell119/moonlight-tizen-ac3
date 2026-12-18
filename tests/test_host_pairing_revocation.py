@@ -8,6 +8,18 @@ PLATFORM = (ROOT / "wasm/platform/index.js").read_text(encoding="utf-8")
 
 
 class HostPairingRevocationTests(unittest.TestCase):
+    def test_any_certificate_rejection_updates_host_pairing_state(self):
+        start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
+        end = UTILS.index("// Called every few seconds to poll the server", start)
+        refresh = UTILS[start:end]
+        mismatch = refresh.index("if (error == -100)")
+        rejection = refresh.index("return Promise.reject(error);", mismatch)
+        mismatch_branch = refresh[mismatch:rejection]
+        self.assertIn("this.paired = false;", mismatch_branch)
+        self.assertIn("this.online = true;", mismatch_branch)
+        self.assertIn("this._statusVerified = true;", mismatch_branch)
+        self.assertNotIn("this.online = false;", mismatch_branch)
+
     def test_address_selection_preserves_certificate_mismatch(self):
         self.assertIn("var certificateMismatchAddress = null;", UTILS)
         self.assertIn("if (error == -100) certificateMismatchAddress = addr;", UTILS)

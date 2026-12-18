@@ -2534,7 +2534,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     background-color: var(--theme-surface);
     border: 1px solid #FFA620;
 }
-#selectStreamingEngine, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #removeAllHostsBtn,
+#selectStreamingEngine, #legacyModeBtn, #selectResolution, #selectFramerate, #selectBitrate, #selectLanguage, #selectAmbientBackground, #selectConfigSummaryPosition, #selectUiViewport, #removeAllHostsBtn,
 #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #selectAudioJitter, #selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #navigationGuideBtn,
 #checkUpdatesBtn, #restartAppBtn {
     font-size: 1.45rem;
@@ -2545,7 +2545,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #discoverNewHostsAtStartupBtn, #sortAppsListBtn, #sortAppsByUsageBtn, #optimizeGamesBtn, #quitAppAfterDisconnectBtn, #removeAllHostsBtn, #rumbleFeedbackBtn, #mouseEmulationBtn, #selectHoldStreamMenuBtn,
 #flipABfaceButtonsBtn, #flipXYfaceButtonsBtn, #selectAudioBackend, #selectAudio, #selectDolbyChannelLayout, #ac3AudioModeBtn, #audioSyncBtn, #forceSoftwareOpusBtn,
 #selectAudioJitter, #playHostAudioBtn, #decryptHostAudioBtn,
-#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
+#selectCodec, #selectPerformanceStatsPosition, #selectPerformanceStatsOpacity, #selectMouseEmulationStick, #selectLeftStickDeadzone, #selectRightStickDeadzone, #hdrModeBtn, #fullRangeBtn, #gameModeBtn, #legacyModeBtn, #unlockAllFpsBtn, #optimizeBitrateBtn,
 #disableWarningsBtn, #performanceStatsBtn, #hostUsageStatsBtn, #forceVideoTextureBtn, #automaticUpdateChecksBtn, #navigationGuideBtn, #checkUpdatesBtn, #restartAppBtn {
     color: var(--theme-text-primary);
     background-color: var(--theme-surface);
@@ -2851,7 +2851,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 #selectAudio:focus, #selectDolbyChannelLayout:hover, #selectDolbyChannelLayout:focus,
  #ac3AudioModeBtn:hover, #ac3AudioModeBtn:focus, #audioSyncBtn:hover, #audioSyncBtn:focus, #forceSoftwareOpusBtn:hover, #forceSoftwareOpusBtn:focus, #selectAudioJitter:hover, #selectAudioJitter:focus,
 #playHostAudioBtn:hover, #playHostAudioBtn:focus, #decryptHostAudioBtn:hover, #decryptHostAudioBtn:focus, #selectCodec:hover, #selectCodec:focus, #hdrModeBtn:hover, #hdrModeBtn:focus, #fullRangeBtn:hover,
-#fullRangeBtn:focus, #gameModeBtn:hover, #gameModeBtn:focus, #unlockAllFpsBtn:hover, #unlockAllFpsBtn:focus, #optimizeBitrateBtn:hover,
+#fullRangeBtn:focus, #gameModeBtn:hover, #gameModeBtn:focus, #legacyModeBtn:hover, #legacyModeBtn:focus, #unlockAllFpsBtn:hover, #unlockAllFpsBtn:focus, #optimizeBitrateBtn:hover,
 #optimizeBitrateBtn:focus, #disableWarningsBtn:hover, #disableWarningsBtn:focus, #performanceStatsBtn:hover, #performanceStatsBtn:focus, #forceVideoTextureBtn:hover, #forceVideoTextureBtn:focus,
 #automaticUpdateChecksBtn:hover, #automaticUpdateChecksBtn:focus,
 #systemInfoBtn:hover, #systemInfoBtn:focus, #navigationGuideBtn:hover, #navigationGuideBtn:focus, #checkUpdatesBtn:hover, #checkUpdatesBtn:focus,

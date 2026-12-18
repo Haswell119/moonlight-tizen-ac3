@@ -301,6 +301,8 @@ static int run_seek(int accepted)
     test_state_t before, after;
     int started = 0;
     int seek_started = 0;
+    /* These cases exercise the original seek barrier, now Legacy-only. */
+    esplus_configure_player_options_for_next_player(1, 0, 0, 0);
     get_state(&before);
     CHECK(video_transport_start() == 0);
     started = 1;

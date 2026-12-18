@@ -711,7 +711,6 @@
   "Video frame pacing": "Синхронизация кадров",
   "Legacy mode": "Режим совместимости",
   "Enable legacy mode": "Включить режим совместимости",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Включает предыдущую версию встроенного движка. В этом режиме настройки игрового режима, синхронизации видео и синхронизации звука будут недоступны. Этот режим может улучшить совместимость со старыми устройствами или позволить попробовать конфигурации, которые не работают с текущей версией встроенного движка.",
   "Video synchronization": "Синхронизация видео",
   "Video frame rate": "Частота кадров видео",
   "Video resolution": "Разрешение видео",
@@ -799,5 +798,6 @@
   "- Ignores small stick movements within the selected radius.": "- Игнорирует небольшие движения стика в пределах выбранного радиуса.",
   "Left gamepad stick deadzone": "Мёртвая зона левого стика геймпада",
   "Right gamepad stick deadzone": "Мёртвая зона правого стика геймпада",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Игнорирует небольшие движения стика геймпада в пределах выбранного радиуса."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Игнорирует небольшие движения стика геймпада в пределах выбранного радиуса.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Включает предыдущую версию встроенного движка. В этом режиме настройки игрового режима, синхронизации видео и синхронизации звука будут недоступны. Этот режим может улучшить совместимость со старыми устройствами или позволить попробовать конфигурации, которые не работают с текущей версией встроенного движка."
 }

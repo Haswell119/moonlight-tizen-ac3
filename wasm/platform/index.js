@@ -9368,7 +9368,7 @@ function updateFramePacingSettingAvailability(engine) {
   var titleKey = nativeEngine ? 'Video synchronization' : 'Video frame pacing';
   var switchKey = nativeEngine ? 'Enable video synchronization' : 'Enable frame pacing';
   var descriptionKey = nativeEngine
-    ? 'When enabled, the video track attempts to stay synchronized with the audio clock.'
+    ? 'When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.'
     : 'Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.';
   $('#videoFramePacingOption > label').attr('data-i18n', titleKey).text(t(titleKey));
   $('#videoFramePacingOption .mdl-list__item-text-body')
@@ -11225,9 +11225,20 @@ function saveFullRange() {
 function saveLegacyMode() {
   setTimeout(function() {
     var enabled = $('#legacyModeSwitch').prop('checked') === true;
-    storeData('legacyMode', enabled, null).then(function() {
+    var saveOperations = [storeData('legacyMode', enabled, null)];
+
+    if (enabled) {
+      // Legacy mode cannot use Game Mode. Persist the disabled state as well
+      // as updating the hidden switch so the settings summary stays accurate.
+      document.querySelector('#gameModeBtn').MaterialSwitch.off();
+      saveOperations.push(storeData('gameMode', false, null));
+    }
+
+    Promise.all(saveOperations).then(function() {
       if (configSummarySnapshot && configSummarySnapshot.preferences) {
         configSummarySnapshot.preferences.legacyMode = enabled;
+        if (enabled) configSummarySnapshot.preferences.gameMode = false;
+        updateConfigSummaryBar(configSummarySnapshot);
       }
       updateLegacyModeSettingAvailability();
       updateAudioBackendSettings();

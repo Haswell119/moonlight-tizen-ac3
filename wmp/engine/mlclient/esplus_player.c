@@ -3053,6 +3053,11 @@ int esplus_game_mode_active(void)
 {
     return __atomic_load_n(&s_game_mode_active, __ATOMIC_ACQUIRE);
 }
+
+int esplus_legacy_mode_active(void)
+{
+    return __atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE);
+}
 #endif
 
 int esplus_opus_fallback_ready(void)

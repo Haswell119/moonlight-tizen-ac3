@@ -219,7 +219,7 @@ typedef struct ml_engine_session_config {
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
-  /* Reserved ABI slot retained for compatibility with older callers. */
+  /* Former reserved ABI slot: Legacy mode; older callers default to modern mode. */
   int32_t legacy_mode_enabled;
   /* Preserve the original ABI slot; Video Sync reuses the former reserved frame-pacing field. */
   int32_t reserved_frame_pacing_abi;

@@ -1883,10 +1883,8 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
     host._statusVerified = true;
   }, function(failedRefreshInfo) {
     if (isCurrentCycle()) {
-      if (failedRefreshInfo == -100) { // GS_CERT_MISMATCH: reachable host rejected the saved client certificate.
+      if (failedRefreshInfo == -100) { // GS_CERT_MISMATCH: refreshServerInfoAtAddress() already updated the shared host state.
         refreshServerInfoSucceeded = true;
-        host.paired = false;
-        host.online = true;
       } else {
         // A transport failure means the host cannot currently be confirmed
         // online. Preserve its pairing state because no credential decision

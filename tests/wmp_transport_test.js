@@ -136,7 +136,8 @@ assert.ok(engineApi.includes('g_sc.supportedVideoFormats = hdr ? VIDEO_FORMAT_AV
   'native WMP must negotiate AV1 Main8/Main10 and select Rec.2020 for either 10-bit HDR profile');
 assert.ok(videoEsplus.includes('else if (videoFormat & VIDEO_FORMAT_MASK_AV1)') &&
   videoEsplus.includes('mime = WMP_ESPLUS_VIDEO_MIME_AV1;') &&
-  esplusAdapter.includes('case WMP_ESPLUS_VIDEO_MIME_AV1') === false,
+  esplusAdapter.includes('*native_mime = (uint32_t)mime;') &&
+  esplusAdapter.includes('mime > WMP_ESPLUS_VIDEO_MIME_AV1'),
   'native WMP must pass negotiated AV1 through the existing ESPlus AV1 MIME registration path');
 
 assert.ok(!messagesJs.includes('framePacing: args[12]') &&

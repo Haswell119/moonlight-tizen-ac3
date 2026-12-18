@@ -1436,23 +1436,29 @@ NvHTTP.prototype = {
   },
 
   pair: function(randomNumber) {
-    return this.refreshServerInfo().then(function() {
-      if (this.paired && this.ppkstr) {
-        return true;
+    // Pairing is always a fresh authorization flow. Never present credentials
+    // retained from an earlier pairing, even if a public-key pin is available.
+    var urlAddr = formatAddressForUrl(this.address);
+    var publicServerInfoUrl = 'http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr();
+    return this._openUrlWithTimeout(publicServerInfoUrl, null).then(function(ret) {
+      var parsed = this._parseServerInfo(ret);
+      if (!parsed) {
+        return Promise.reject("Failed to parse server info from HTTP before pairing");
       }
       return sendMessage('pair', [
         this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
-      ]).then(function(ppkstr) {
-        this.ppkstr = ppkstr;
-        return sendMessage('openUrl', [
-          this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', this.ppkstr, false, 5000
-        ]).catch(function(error) {
-          throw error;
-        }.bind(this)).then(function(ret) {
-          $xml = this._parseXML(ret);
-          this.paired = $xml.find('paired').html() == '1';
-          return this.paired;
-        }.bind(this));
+      ]);
+    }.bind(this)).then(function(newPpkstr) {
+      // Replace the retained pin only with credentials generated for this pairing.
+      this.ppkstr = newPpkstr;
+      this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
+      return sendMessage('openUrl', [
+        this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', newPpkstr, false, 5000
+      ]).then(function(ret) {
+        $xml = this._parseXML(ret);
+        this.paired = $xml.find('paired').html() == '1';
+        if (this.paired && typeof saveHosts === 'function') saveHosts();
+        return this.paired;
       }.bind(this));
     }.bind(this));
   },

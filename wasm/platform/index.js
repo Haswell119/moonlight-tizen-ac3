@@ -12336,7 +12336,8 @@ function readStreamingSettingsSnapshot() {
     if (stored.dolbyChannelLayout51 == null && stored.dolbyChannelLayout != null) {
       var legacyLayout = String(stored.dolbyChannelLayout);
       defaults.dolbyChannelLayout51 =
-        ['Normal', 'Back', 'Discrete'].indexOf(legacyLayout) !== -1 ? legacyLayout : 'Discrete';
+        ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'].indexOf(legacyLayout) !== -1
+        ? legacyLayout : 'Stereo';
     }
     var missingKeys = Object.keys(defaults).filter(function(key) {
       return stored[key] == null;

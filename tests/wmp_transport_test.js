@@ -224,6 +224,7 @@ assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGame
 assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   esplusPlayer.includes('static int s_low_latency_enabled;') &&
   esplusPlayer.includes('static const int s_low_latency_modes[]') &&
+  esplusPlayer.includes('if (s_low_latency_enabled)') &&
   esplusPlayer.includes('ESPLUS_LOW_LATENCY_GAME_MASK') &&
   esplusPlayer.includes('ESPLUS_LOW_LATENCY_BASIC_MASK | ESPLUS_LOW_LATENCY_AUDIO') &&
   esplusPlayer.includes('ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_SYNC') &&

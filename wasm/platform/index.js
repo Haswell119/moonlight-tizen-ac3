@@ -8089,6 +8089,7 @@ function startGame(host, appID, appDetails, startupContext) {
       var hdrMode = streamSettings.hdrMode;
       var fullRange = streamSettings.fullRange;
       var gameMode = streamSettings.gameMode;
+      var videoSync = streamSettings.videoSync;
       var disableWarnings = streamSettings.disableWarnings;
       var performanceStats = streamSettings.performanceStats;
       var hostUsageStats = streamSettings.hostUsageStats;
@@ -8286,7 +8287,7 @@ function startGame(host, appID, appDetails, startupContext) {
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
             hostUsageStats,
-            streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
+            streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone, videoSync
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8369,7 +8370,7 @@ function startGame(host, appID, appDetails, startupContext) {
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
           hostUsageStats,
-          streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
+          streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone, videoSync
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -9346,7 +9347,7 @@ function updateFramePacingSettingAvailability(engine) {
   if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
     selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
   }
-  $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS');
+  $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS' || selectedEngine === 'ESPLUSPLAYER');
 }
 
 function saveStreamingEngine() {
@@ -12336,6 +12337,7 @@ function readStreamingSettingsSnapshot() {
       frameRate: String(values.frameRate || defaults.frameRate),
       bitrate: parseFloat(values.bitrate != null ? values.bitrate : defaults.bitrate) * 1000,
       framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0,
+      videoSync: boolValue(values.framePacing, true) ? 1 : 0,
       optimizeGames: boolValue(values.optimizeGames, false) ? 1 : 0,
       rumbleFeedback: boolValue(values.rumbleFeedback, true) ? 1 : 0,
       mouseEmulation: boolValue(values.mouseEmulation, false) ? 1 : 0,

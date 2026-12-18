@@ -711,7 +711,7 @@
   "Video frame pacing": "Ajuste de ritmo de quadros",
   "Legacy mode": "Modo legado",
   "Enable legacy mode": "Ativar modo legado",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Restaura a sincronização inicial e o comportamento originais de Nudge e Catchup do ESPlusPlayer. As opções modernas Modo de jogo, Sincronização de áudio e Sincronização de vídeo são desativadas.",
+  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Ativa a versão anterior do mecanismo nativo. Enquanto este modo estiver ativado, as configurações de Modo de jogo, sincronização de vídeo e sincronização de áudio não estarão disponíveis. Este modo pode melhorar a compatibilidade com dispositivos mais antigos ou permitir testar configurações que não funcionam com a versão atual do mecanismo nativo.",
   "Video synchronization": "Sincronização de vídeo",
   "Video frame rate": "Taxa de quadros de vídeo",
   "Video resolution": "Resolução de vídeo",

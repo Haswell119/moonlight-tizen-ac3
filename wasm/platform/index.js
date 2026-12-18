@@ -9347,6 +9347,16 @@ function updateFramePacingSettingAvailability(engine) {
   if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
     selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
   }
+  var nativeEngine = selectedEngine === 'ESPLUSPLAYER';
+  var titleKey = nativeEngine ? 'Video synchronization' : 'Video frame pacing';
+  var switchKey = nativeEngine ? 'Enable video synchronization' : 'Enable frame pacing';
+  var descriptionKey = nativeEngine
+    ? 'When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.'
+    : 'Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.';
+  $('#videoFramePacingOption > label').attr('data-i18n', titleKey).text(t(titleKey));
+  $('#videoFramePacingOption .mdl-list__item-text-body')
+    .attr('data-i18n', descriptionKey).text(t(descriptionKey));
+  $('#framePacingBtn .mdl-switch__label').attr('data-i18n', switchKey).text(t(switchKey));
   $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS' || selectedEngine === 'ESPLUSPLAYER');
 }
 

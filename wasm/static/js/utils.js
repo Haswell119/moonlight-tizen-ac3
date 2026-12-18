@@ -330,9 +330,13 @@ NvHTTP.prototype = {
       if (error == -101) { // GS_CLIENT_CERT_REJECTED
         // The host explicitly rejected this client's certificate. This is an
         // authorization result, not a connectivity failure.
+        var pairingStateChanged = this.paired !== false;
         this.paired = false;
         this.online = true;
         this._statusVerified = true;
+        if (pairingStateChanged && typeof saveHosts === 'function') {
+          saveHosts();
+        }
         console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host rejected this client certificate. Re-pairing is required!', this);
       } else if (error == -100) { // GS_CERT_MISMATCH
         // The server public-key pin changed. This proves reachability, but does

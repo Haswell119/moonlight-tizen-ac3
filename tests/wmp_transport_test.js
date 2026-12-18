@@ -568,6 +568,11 @@ wmpStartupProperties.forEach(function(name) {
   assert.ok(new RegExp('\\b' + name + '\\s*:').test(messagesJs),
     'messages.js must provide the WMP startup property "' + name + '"');
 });
+assert.ok(hostProtocol.includes("streamInfo.VideoHdrActive != lastSessionHdrActive") &&
+  hostProtocol.includes("lastSessionHdrActive = streamInfo.VideoHdrActive") &&
+  emssPlayer.includes("hdrActive != lastSessionHdrActive") &&
+  emssPlayer.includes("lastSessionHdrActive = hdrActive"),
+  'both native engines must republish session metadata when the HDR state changes after stream registration');
 assert.ok(messagesJs.includes("layoutContract.sessionId !== performanceStatsSessionId") &&
   messagesJs.includes("!performanceStatsLayoutContract") &&
   hostProtocol.includes("StatsLayoutMsg: {") &&

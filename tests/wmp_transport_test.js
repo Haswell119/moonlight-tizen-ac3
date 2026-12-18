@@ -562,9 +562,13 @@ assert.ok(messagesJs.includes("layoutContract.sessionId !== performanceStatsSess
   hostProtocol.includes("StatsLayoutMsg: {") &&
   hostProtocol.includes("request.SessionId.ToString(CultureInfo.InvariantCulture)") &&
   hostProtocol.includes('TryUInt(Arg(bundle, "sessionId"), out value.SessionId)') &&
-  hostProtocol.includes('StatsSessionInfoMsg: v1|') &&
-  emssPlayer.includes('StatsSessionInfoMsg: v1|') &&
-  messagesJs.includes("sessionInfoHeader[0] === 'v1'") &&
+  hostProtocol.includes('StatsSessionInfoMsg: v2|') &&
+  emssPlayer.includes('StatsSessionInfoMsg: v2|') &&
+  messagesJs.includes("sessionInfoHeader[0] === 'v1' || sessionInfoHeader[0] === 'v2'") &&
+  messagesJs.includes("hdrActive: sessionInfoHeader[0] === 'v2' && sessionInfoHeader[4] === '1'") &&
+  messagesJs.includes("setPerformanceStatsPill('hdr', performanceStatsSessionHdrActive)") &&
+  messagesJs.includes("slot.hdr, performanceStatsSessionHdrActive ? 'inline' : 'none'") &&
+  videoEsplus.includes('if (entry.hdr_active)') &&
   emssPlayer.includes("TryPublishPerformanceStatsLayout") &&
   emssPlayer.includes("m_StatsLayoutVideoReady.store(true") &&
   emssMain.includes("uint32_t statsSessionId"),

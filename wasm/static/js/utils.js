@@ -400,8 +400,7 @@ NvHTTP.prototype = {
       finishPoll();
     }.bind(this), function(error, reachableAddress) {
       if (error == -100) { // GS_CERT_MISMATCH: the host is reachable but no longer accepts the pinned client certificate.
-        this.paired = false;
-        this.online = true;
+        // refreshServerInfoAtAddress() already updated the shared pairing/online state.
         this._consecutivePollFailures = 0;
         if (reachableAddress) {
           var reachableUrlAddress = formatAddressForUrl(reachableAddress);

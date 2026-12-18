@@ -107,6 +107,7 @@ namespace MoonlightWmpHost
             public uint AudioInputCodec;
             public uint AverageFrameQueueDelayUs;
             public uint FrameQueueDelaySampleCount;
+            public uint VideoCodecFamily, VideoProfileIdc, VideoLevelIdc;
         }
 
         // Layout mirrors wmp/service/src/wmp_esplus_abi.h. Function pointers are

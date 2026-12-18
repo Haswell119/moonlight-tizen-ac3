@@ -810,16 +810,18 @@
               </ul>
             </div>
 
-            <div id="legacyModeOption" class="setting-option" style="display: none;">
-              <label data-i18n="Legacy mode">Legacy mode</label>
-              <span class="mdl-list__item-text-body" data-i18n="Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.">
-                Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.
-              </span>
-              <div id="legacyModeMenu">
-                <label id="legacyModeBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="legacyModeSwitch">
-                  <input type="checkbox" id="legacyModeSwitch" class="mdl-switch__input">
-                  <span class="mdl-switch__label" data-i18n="Enable legacy mode">Enable legacy mode</span>
-                </label>
+            <div id="legacyModeOption" class="setting-sub-options" style="display: none;">
+              <div class="setting-option">
+                <label data-i18n="Legacy mode">Legacy mode</label>
+                <span class="mdl-list__item-text-body" data-i18n="Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.">
+                  Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.
+                </span>
+                <div id="legacyModeMenu">
+                  <label id="legacyModeBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="legacyModeSwitch">
+                    <input type="checkbox" id="legacyModeSwitch" class="mdl-switch__input">
+                    <span class="mdl-switch__label" data-i18n="Enable legacy mode">Enable legacy mode</span>
+                  </label>
+                </div>
               </div>
             </div>
 

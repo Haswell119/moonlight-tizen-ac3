@@ -2370,9 +2370,10 @@ namespace MoonlightWmpHost
                             requestedAudioQuality != lastSessionRequestedAudioQuality ||
                             hostReportedAudioQuality != lastSessionHostReportedAudioQuality)
                         {
-                            string sessionInfo = "StatsSessionInfoMsg: v1|" +
+                            string sessionInfo = "StatsSessionInfoMsg: v2|" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
-                                (request.HostUsageStatsEnabled && captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
+                                (request.HostUsageStatsEnabled && captureTiming.Supported != 0 ? "1|0|" : "0|0|") +
+                                (streamInfo.VideoHdrActive != 0 ? "1\n" : "0\n") +
                                 FormatSessionInfo(request, streamInfo,
                                     requestedAudioQuality, hostReportedAudioQuality);
                             if (SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))

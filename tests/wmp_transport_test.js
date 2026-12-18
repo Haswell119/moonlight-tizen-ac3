@@ -136,7 +136,7 @@ assert.ok(!messagesJs.includes('framePacing: args[12]') &&
   engineApiHeader.includes('int32_t video_sync_enabled;') &&
   !engineApi.includes('frame_pacing_enabled') &&
   !engineApi.includes('VidEsplus_SetFramePacingEnabled'),
-  'the native WMP protocol and ABI must not consume the persisted EMSS frame-pacing preference');
+  'the native WMP ABI must reuse the reserved slot for VideoSync without implementing EMSS frame pacing');
 
 assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
   settingsJs.includes("$('#videoFramePacingOption').toggle(selectedEngine === 'EMSS' || selectedEngine === 'ESPLUSPLAYER')") &&
@@ -145,7 +145,7 @@ assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option"
   !videoEsplus.includes('frame_pacer') &&
   !videoEsplus.includes('VidEsplus_SetFramePacingEnabled') &&
   !videoEsplus.includes('video_transport_wait_for_presentation_locked'),
-  'frame pacing must be visible and navigable only for EMSS, and the native ESPlus transport must submit without pacing');
+  'the shared synchronization control must be visible for both engines while native ESPlus submission remains unpaced');
 
 assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
   settingsJs.includes("var framePacing = streamSettings.streamingEngine === 'EMSS' ? streamSettings.framePacing : 0;") &&
@@ -251,7 +251,8 @@ assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   engineApiCs.includes('public int ReservedLowLatencyMode;') &&
   engineApiCs.includes('public int VideoSyncEnabled;') &&
   engineApiCs.includes('public int AudioSyncEnabled;') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
+  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(') &&
+  engineApi.includes('game_mode, audio_sync_enabled, video_sync_enabled);') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
   'obsolete mask path removed while preserving the session-config ABI slot');

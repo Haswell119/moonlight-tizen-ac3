@@ -646,11 +646,12 @@ assert.ok(hostProtocol.includes('value.AudioSyncEnabled = 1;') &&
   !hostProtocol.includes('NudgeEnabled') &&
   !engineApiCs.includes('NudgeEnabled') &&
   !engineApiHeader.includes('nudge_enabled') &&
-  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", "nudge", 1)') &&
+  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", legacy_mode_enabled ? "nudge" : "off", 1)') &&
+  engineApi.includes('setenv("MLENGINE_CATCHUP_MS", legacy_mode_enabled ? "150" : "0", 1)') &&
   engineApi.includes('setenv("MLENGINE_AUDIO_SYNC", "0", 1)') &&
   !engineApi.includes('ml_engine_set_frame_pacing_enabled') &&
   !audioOpus.includes('audio_sync_update_locked'),
-  'the WMP ABI must keep correction policy internal while enabling ordinary NUDGE in the native engine');
+  'the WMP ABI must keep correction policy internal and enable NUDGE/Catchup only in Legacy mode');
 assert.ok(hostProtocol.includes('_statsEnabled = false;') &&
   hostProtocol.includes('request.PerformanceStats != 0 ? "1" : "0"') &&
   hostProtocol.includes('_engine.SetPerformanceStatsEnabled(0);') &&

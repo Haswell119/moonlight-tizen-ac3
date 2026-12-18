@@ -925,8 +925,10 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   MLT("WMP session config legacy_mode=%d game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
       legacy_mode_enabled, game_mode, audio_sync_enabled, video_sync_enabled);
 
-  /* Legacy mode explicitly restores startup synchronization, NUDGE and catch-up. */
-  setenv("MLENGINE_LATENCY_MODE", "nudge", 1);
+  /* Only Legacy mode configures the original startup synchronization,
+   * NUDGE and catch-up policy. Modern mode keeps all three disabled. */
+  setenv("MLENGINE_LATENCY_MODE", legacy_mode_enabled ? "nudge" : "off", 1);
+  setenv("MLENGINE_CATCHUP_MS", legacy_mode_enabled ? "150" : "0", 1);
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);

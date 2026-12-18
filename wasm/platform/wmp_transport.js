@@ -86,6 +86,8 @@
       hdr: !!payload.hdr,
       fullRange: !!payload.fullRange,
       gameMode: payload.gameMode === true,
+      audioSync: payload.audioSync === true,
+      videoSync: payload.videoSync !== false,
       debugMode: payload.debugMode === true
     };
   }

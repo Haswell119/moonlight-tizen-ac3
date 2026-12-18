@@ -17,6 +17,7 @@ const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclien
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
+const styleCss = fs.readFileSync(path.join(__dirname, '../wasm/static/css/style.css'), 'utf8');
 const navigationJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
@@ -131,49 +132,74 @@ assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
 assert.ok(!messagesJs.includes('framePacing: args[12]') &&
   !hostProtocol.includes('FramePacing') &&
   engineApiCs.includes('public int ReservedFramePacingAbi;') &&
-  engineApiCs.includes('public int ReservedFramePacing;') &&
+  engineApiCs.includes('public int VideoSyncEnabled;') &&
   engineApiHeader.includes('int32_t reserved_frame_pacing_abi;') &&
-  engineApiHeader.includes('int32_t reserved_frame_pacing;') &&
+  engineApiHeader.includes('int32_t video_sync_enabled;') &&
   !engineApi.includes('frame_pacing_enabled') &&
   !engineApi.includes('VidEsplus_SetFramePacingEnabled'),
-  'the native WMP protocol and ABI must not consume the persisted EMSS frame-pacing preference');
+  'the native WMP ABI must reuse the reserved slot for VideoSync without implementing EMSS frame pacing');
 
-assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
-  settingsJs.includes("$('#videoFramePacingOption').toggle(selectedEngine === 'EMSS')") &&
+assert.ok(settingsJs.includes("When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.") &&
+  settingsJs.includes("Allow audio synchronization support for optimal sound output") &&
+  !settingsJs.includes('When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.') &&
+  indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
+  settingsJs.includes("When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.") &&
+  settingsJs.includes("document.querySelector('#gameModeBtn').MaterialSwitch.off();") &&
+  settingsJs.includes("saveOperations.push(storeData('gameMode', false, null));") &&
+  settingsJs.includes('configSummarySnapshot.preferences.gameMode = false;') &&
+  settingsJs.includes('updateLegacyModeSettingAvailability(selectedEngine);') &&
   settingsJs.includes('updateFramePacingSettingAvailability(engine);') &&
   navigationJs.includes("document.getElementById('videoFramePacingOption').style.display === 'none'") &&
+  navigationJs.includes("document.getElementById('gameModeOption').style.display === 'none'") &&
+  navigationJs.includes("$('#legacyModeOption').is(':visible')") &&
+  navigationJs.includes("$('#audioSyncOption').is(':visible')") &&
+  /<div id="legacyModeOption" class="setting-sub-options" style="display: none;">\s*<div class="setting-option">/.test(indexHtml) &&
+  indexHtml.includes('id="gameModeOption" class="setting-option"') &&
+  styleCss.includes('#legacyModeBtn') &&
   !videoEsplus.includes('frame_pacer') &&
   !videoEsplus.includes('VidEsplus_SetFramePacingEnabled') &&
   !videoEsplus.includes('video_transport_wait_for_presentation_locked'),
-  'frame pacing must be visible and navigable only for EMSS, and the native ESPlus transport must submit without pacing');
+  'the shared synchronization control must be visible for both engines while native ESPlus submission remains unpaced');
 
 assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
   settingsJs.includes("var framePacing = streamSettings.streamingEngine === 'EMSS' ? streamSettings.framePacing : 0;") &&
   settingsJs.includes("framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0") &&
+  settingsJs.includes("videoSync: boolValue(values.framePacing, true) ? 1 : 0") &&
+  messagesJs.includes('videoSync: args[39] !== false') &&
+  messagesJs.includes("legacyMode: args[40] === true") &&
+  settingsJs.includes("legacyMode: engine === 'ESPLUSPLAYER' && boolValue(values.legacyMode, false) ? 1 : 0") &&
+  settingsJs.includes("legacyMode: false") &&
+  settingsJs.includes("storeData('legacyMode', enabled, null)") &&
+  hostProtocol.includes('TryBool(legacyMode, out value.LegacyModeEnabled)') &&
   messagesJs.includes('return Module.startStream(startStreamArgs);'),
-  'EMSS must retain persisted frame pacing, while native WMP must receive an ineffective zero value');
+  'the shared preference must retain its EMSS frame-pacing value and independently reach native ESPlus as VideoSync');
 assert.ok(messagesJs.includes("audioSync: args[21] === true || args[21] === 1 || args[21] === 'true'") &&
-  settingsJs.includes("var audioSyncAvailable = backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER';") &&
+  messagesJs.includes('videoSync: args[39] !== false') &&
+  settingsJs.includes("(backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER') &&") &&
+  settingsJs.includes("!(streamingEngine === 'ESPLUSPLAYER' && isLegacyModeEnabled())") &&
   settingsJs.includes("audioEnabled && audioSyncAvailable") &&
   messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
-  hostProtocol.includes('nativeConfig.ReservedLowLatencyMode = 0;') &&
+  hostProtocol.includes('nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;') &&
   hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
+  hostProtocol.includes('TryBool(videoSync, out value.VideoSyncEnabled)') &&
+  hostProtocol.includes('nativeConfig.VideoSyncEnabled = request.VideoSyncEnabled;') &&
   engineApi.includes('int game_mode = config->game_mode != 0;') &&
   engineApi.includes('int audio_sync_enabled = config->struct_size >=') &&
   engineApi.includes('offsetof(ml_engine_session_config, audio_sync_enabled) +') &&
-  engineApi.includes('offsetof(ml_engine_session_config, reserved_low_latency_mode)') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
-  engineApi.includes('game_mode, audio_sync_enabled);') &&
+  engineApi.includes('offsetof(ml_engine_session_config, legacy_mode_enabled)') &&
+  engineApi.includes('esplus_configure_player_options_for_next_player(') &&
+  engineApi.includes('game_mode, audio_sync_enabled, video_sync_enabled, legacy_mode_enabled);') &&
+  engineApi.includes('offsetof(ml_engine_session_config, video_sync_enabled) +') &&
   !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
   !hostProtocol.includes('request.LowLatencyMode') &&
   !hostProtocol.includes('LegacyLowLatencyMask') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
-  'Game Mode enables ESPlus low latency and AudioSync controls only its audio flag across the managed/native boundary');
+  'Legacy mode and the three independent modern ESPlus preferences cross the managed/native boundary');
 
-assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
+assert.ok(hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
   'WMP diagnostics must describe the native synchronization policy rather than the obsolete disabled-policy message');
 
@@ -221,31 +247,62 @@ assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGame
   !buildEngineScript.includes('engine_avoc'),
   'WMP Cloud Game Mode must no longer call or link the AVOC route');
 
+const ESPLUS_LOW_LATENCY_AUDIO = 0x0001;
+const ESPLUS_LOW_LATENCY_VIDEO = 0x0010;
+const ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100;
+const ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200;
+const ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000;
+function expectedEsplusMasks(legacyMode, gameMode, audioSync, videoSync) {
+  if (legacyMode) return [0x0000];
+  const mask = ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+    (gameMode ? ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
+    (audioSync ? ESPLUS_LOW_LATENCY_AUDIO : 0) |
+    (videoSync ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC);
+  return gameMode ? [mask, mask & ~ESPLUS_LOW_LATENCY_GAME_MODE] : [mask];
+}
+assert.deepStrictEqual(expectedEsplusMasks(true, true, true, true), [0x0000],
+  'Legacy mode must always submit exactly the zero mask');
+assert.deepStrictEqual(expectedEsplusMasks(false, true, true, true), [0x2211, 0x0211]);
+assert.deepStrictEqual(expectedEsplusMasks(false, false, true, true), [0x0211],
+  'modern negotiation must still run when Game Mode is off');
+assert.deepStrictEqual(expectedEsplusMasks(false, true, false, false), [0x2310, 0x0310]);
+for (const mask of expectedEsplusMasks(false, true, false, false)) {
+  assert.ok((mask & ESPLUS_LOW_LATENCY_VIDEO) !== 0 &&
+    (mask & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) !== 0,
+    'every modern candidate must retain 0x0010 and 0x0200');
+}
+assert.strictEqual((expectedEsplusMasks(false, true, true, true)[1] & ESPLUS_LOW_LATENCY_GAME_MODE), 0,
+  'a successful fallback without 0x2000 must report Game Mode inactive');
+assert.ok(esplusPlayer.includes('const int modern_mode = ESPLUS_LOW_LATENCY_VIDEO') &&
+  esplusPlayer.includes('s_low_latency_game_mode_enabled ? ESPLUS_LOW_LATENCY_GAME_MODE : 0') &&
+  esplusPlayer.includes('s_low_latency_audio_enabled ? ESPLUS_LOW_LATENCY_AUDIO : 0') &&
+  esplusPlayer.includes('s_low_latency_video_sync_enabled ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC') &&
+  esplusPlayer.includes('legacy_mode ? 0 : modern_mode') &&
+  esplusPlayer.includes('selected_mode & ESPLUS_LOW_LATENCY_GAME_MODE'),
+  'modern ESPlus masks must preserve mandatory flags, apply three independent preferences, and use zero only in Legacy mode');
+
 assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
-  esplusPlayer.includes('static int s_low_latency_enabled;') &&
-  esplusPlayer.includes('static const int s_low_latency_modes[]') &&
-  esplusPlayer.includes('if (s_low_latency_enabled)') &&
-  esplusPlayer.includes('ESPLUS_LOW_LATENCY_GAME_MASK') &&
-  esplusPlayer.includes('ESPLUS_LOW_LATENCY_BASIC_MASK | ESPLUS_LOW_LATENCY_AUDIO') &&
-  esplusPlayer.includes('ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_SYNC') &&
-  esplusPlayer.includes('if (!s_low_latency_audio_enabled)') &&
-  esplusPlayer.includes('mode &= ~ESPLUS_LOW_LATENCY_AUDIO;') &&
+  esplusPlayer.includes('static int s_legacy_mode_enabled;') &&
+  esplusPlayer.includes('esplus_apply_player_options(legacy_mode, &selected_mode, &raw_status)') &&
+  esplusPlayer.includes('mode_count = (!legacy_mode && s_low_latency_game_mode_enabled) ? 2u : 1u') &&
   esplusPlayer.includes('wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, &raw_status)') &&
   esplusPlayer.includes('phase=post_open_pre_prepare'),
-  'low-latency policy must negotiate named flag combinations and conditionally include audio on the shared ESPlus player after open');
+  'ESPlus must submit a single Legacy or modern mask and only retry modern Game Mode without 0x2000');
 
 assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
   !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
   !hostProtocol.includes('request.LowLatencyMode') &&
   engineApiHeader.includes('int32_t game_mode;') &&
-  engineApiHeader.includes('int32_t reserved_low_latency_mode;') &&
+  engineApiHeader.includes('int32_t legacy_mode_enabled;') &&
   engineApiHeader.includes('int32_t audio_sync_enabled;') &&
-  engineApiHeader.indexOf('int32_t reserved_frame_pacing;') < engineApiHeader.indexOf('int32_t audio_sync_enabled;') &&
+  engineApiHeader.indexOf('int32_t video_sync_enabled;') < engineApiHeader.indexOf('int32_t audio_sync_enabled;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
-  engineApiCs.includes('public int ReservedLowLatencyMode;') &&
+  engineApiCs.includes('public int LegacyModeEnabled;') &&
+  engineApiCs.includes('public int VideoSyncEnabled;') &&
   engineApiCs.includes('public int AudioSyncEnabled;') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
+  engineApi.includes('esplus_configure_player_options_for_next_player(') &&
+  engineApi.includes('game_mode, audio_sync_enabled, video_sync_enabled, legacy_mode_enabled);') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
   'obsolete mask path removed while preserving the session-config ABI slot');
@@ -341,17 +398,33 @@ assert.ok(idrSuccessBlock.includes('entry.generation == observed_generation') &&
   'only an IDR SUCCESS from the current, non-transitioning transport generation may clear recovery gates');
 assert.ok(esplusPlayer.includes('esplus_startup_sync_tick') &&
   esplusPlayer.includes('nudge_update') &&
+  esplusPlayer.includes('if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE))') &&
+  esplusPlayer.includes('if (__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE) &&') &&
   esplusPlayer.includes('CATCHUP_PENDING') &&
   esplusPlayer.includes('s_disable_preroll') &&
   esplusPlayer.includes('!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)') &&
   audioOpus.includes('AudEsplus_BeginCatchupSeek') &&
   videoEsplus.includes('VidEsplus_BeginSeek') &&
-  audioOpus.includes('if (esplus_low_latency_mode_active())') &&
-  videoEsplus.includes('if (esplus_low_latency_mode_active())') &&
+  audioOpus.includes('if (!esplus_legacy_mode_active())') &&
+  videoEsplus.includes('if (!esplus_legacy_mode_active())') &&
   videoEsplus.includes('esplus_startup_idr_accepted(entry.generation') &&
   !videoEsplus.includes('video_transport_wait_for_presentation_locked') &&
   !videoEsplus.includes('esplus_frame_pace'),
   'ordinary-preroll sync corrections remain isolated from video packet submission');
+for (const locale of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-BR', 'ru-RU']) {
+  const translations = JSON.parse(fs.readFileSync(path.join(__dirname, `../wasm/static/locales/${locale}.json`), 'utf8'));
+  assert.ok(translations['Legacy mode'] && translations['Enable legacy mode'] &&
+    translations['Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.'],
+    `Legacy mode labels and description must be translated in ${locale}`);
+}
+
+assert.ok(hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
+  hostProtocol.includes('_engine.GetLegacyModeActive() != 0') &&
+  engineApiCs.includes('ml_engine_legacy_mode_active') &&
+  engineApi.includes('int ml_engine_legacy_mode_active(void)') &&
+  esplusPlayer.includes('int esplus_legacy_mode_active(void)'),
+  'startup synchronization and Nudge reporting must depend on explicit Legacy state, not the accepted low-latency mask');
+
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
   messagesJs.includes("performanceStatsInitialPreference === true") &&
@@ -510,14 +583,15 @@ assert.ok(!settingsJs.includes('streamMenuFlushTest') &&
   !esplusAdapter.includes('wmp_esplus_adapter_flush_and_wait'),
   'the temporary ESPlus flush test controls and their execution path must be retired');
 
-assert.ok(hostProtocol.includes('_engine.GetLowLatencyModeActive() != 0') &&
+assert.ok(hostProtocol.includes('_engine.GetGameModeActive() != 0') &&
   hostProtocol.includes('GameModeStatus: ') &&
-  engineApiCs.includes('ml_engine_low_latency_mode_active') &&
-  engineApi.includes('int ml_engine_low_latency_mode_active(void)') &&
-  esplusPlayer.includes('int esplus_low_latency_mode_active(void)') &&
-  buildEngineScript.includes('ml_engine_low_latency_mode_active') &&
+  engineApiCs.includes('ml_engine_game_mode_active') &&
+  engineApi.includes('int ml_engine_game_mode_active(void)') &&
+  esplusPlayer.includes('int esplus_game_mode_active(void)') &&
+  esplusPlayer.includes('(selected_mode & ESPLUS_LOW_LATENCY_GAME_MODE) != 0') &&
+  buildEngineScript.includes('ml_engine_game_mode_active') &&
   messagesJs.includes("msg.indexOf('GameModeStatus: ') === 0"),
-  'the WMP overlay Game Mode indicator must use the low-latency state accepted by ESPlus, not the requested preference');
+  'the WMP overlay Game Mode indicator must use the GAME_MODE bit in the mask accepted by ESPlus');
 
 const earlyNativePreparationStart = settingsJs.indexOf('startupPreparation = startupPreparation.catch(async function(nativePreparationError)');
 const earlyNativePreparationEnd = settingsJs.indexOf('// App-card launches use the host state already maintained by background polling.', earlyNativePreparationStart);
@@ -552,6 +626,9 @@ assert.ok(nativePreparationCatch.includes("t('Could not initialize the native pl
   assert.deepStrictEqual([
     translations['5.1'], translations['5.1 (back)'], translations['7.1']
   ], expected, locale + ' must use descriptive translated surround labels');
+  assert.ok(translations['Legacy mode'] && translations['Enable legacy mode'] &&
+    translations['Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.'],
+    locale + ' must translate Legacy mode controls');
   assert.ok(translations['Startup Error'] &&
     translations['Could not initialize the native playback service.'],
     locale + ' must translate native WMP startup failures');
@@ -576,11 +653,12 @@ assert.ok(hostProtocol.includes('value.AudioSyncEnabled = 1;') &&
   !hostProtocol.includes('NudgeEnabled') &&
   !engineApiCs.includes('NudgeEnabled') &&
   !engineApiHeader.includes('nudge_enabled') &&
-  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", "nudge", 1)') &&
+  engineApi.includes('setenv("MLENGINE_LATENCY_MODE", legacy_mode_enabled ? "nudge" : "off", 1)') &&
+  engineApi.includes('setenv("MLENGINE_CATCHUP_MS", legacy_mode_enabled ? "150" : "0", 1)') &&
   engineApi.includes('setenv("MLENGINE_AUDIO_SYNC", "0", 1)') &&
   !engineApi.includes('ml_engine_set_frame_pacing_enabled') &&
   !audioOpus.includes('audio_sync_update_locked'),
-  'the WMP ABI must keep correction policy internal while enabling ordinary NUDGE in the native engine');
+  'the WMP ABI must keep correction policy internal and enable NUDGE/Catchup only in Legacy mode');
 assert.ok(hostProtocol.includes('_statsEnabled = false;') &&
   hostProtocol.includes('request.PerformanceStats != 0 ? "1" : "0"') &&
   hostProtocol.includes('_engine.SetPerformanceStatsEnabled(0);') &&
@@ -1531,7 +1609,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
     hostProtocol.includes('StartupSyncMsg: Synchronizing the stream startup...') &&
     hostProtocol.includes('StartupSyncDegradedMsg:') &&
-    hostProtocol.includes('bool startupSyncApplicable = !lowLatencyModeActive;') &&
+    hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
     hostProtocol.includes('_engine.VideoSyncStatus()') &&
     engineApiCs.includes('ml_engine_video_sync_status') &&
     engineApi.includes('int ml_engine_video_sync_status(void)') &&
@@ -1549,9 +1627,9 @@ vm.runInNewContext(source, transportContext);
     buildEngineScript.includes('nudge_obs.o') &&
     buildEngineScript.includes('nudge_obs_transport.o') &&
     hostProtocol.includes('WmpNudgeDiagnostic: v1|') &&
-    hostProtocol.includes('_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null') &&
+    hostProtocol.includes('_engine.GetLegacyModeActive() != 0 && _engine.GetNudgeDiagnostic != null') &&
     hostProtocol.includes(',\\"nudgeActive\\":') &&
-    hostProtocol.includes('(!lowLatencyModeActive ? "true" : "false")') &&
+    hostProtocol.includes('(legacyModeActive ? "true" : "false")') &&
     messagesJs.includes("layoutContract.nudgeActive === true") &&
     messagesJs.includes("layoutContract.engine === 'WMP' && typeof layoutContract.nudgeActive !== 'boolean'") &&
     messagesJs.includes("msg.indexOf('WmpNudgeDiagnostic: v1|') === 0") &&

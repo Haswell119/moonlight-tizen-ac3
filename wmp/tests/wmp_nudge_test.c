@@ -87,6 +87,11 @@ int wmp_esplus_adapter_seek(wmp_esplus_adapter_t *adapter,
 
 void LiRequestIdrFrame(void) {}
 
+static void enable_legacy_mode_for_test(void)
+{
+    __atomic_store_n(&s_legacy_mode_enabled, 1, __ATOMIC_RELEASE);
+}
+
 static void reset_test_state(void)
 {
     memset(&esplus_cfg, 0, sizeof(esplus_cfg));
@@ -105,6 +110,8 @@ static void reset_test_state(void)
     s_player_closing = 0;
     s_player_generation = 7;
     s_disable_preroll = 0;
+    /* Production defaults to modern mode; each legacy-policy test opts in. */
+    __atomic_store_n(&s_legacy_mode_enabled, 0, __ATOMIC_RELEASE);
     s_audio_enabled = 1;
     s_last_video_pts_ms = 0;
     s_last_video_t = 0;
@@ -170,6 +177,7 @@ static void reset_test_state(void)
 static void test_nudge_ramp_and_limits(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_base_n = NUDGE_BASE_TICKS;
     s_lead0 = 300;
     s_tick_prev_ms = 1000;
@@ -195,6 +203,7 @@ static void test_nudge_ramp_and_limits(void)
 static void test_startup_seek_and_async_callback(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_last_video_pts_ms = 3000;
     test_playing_ms = 1000;
 
@@ -219,6 +228,7 @@ static void test_startup_seek_and_async_callback(void)
 static void test_startup_requires_target_idr_and_clock_progress(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_last_video_pts_ms = 3000;
     test_playing_ms = 2800;
     esplus_stats.submitted = 1;
@@ -245,6 +255,7 @@ static void test_startup_requires_target_idr_and_clock_progress(void)
 static void test_startup_seek_synchronous_callback(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_last_video_pts_ms = 3000;
     test_playing_ms = 1000;
     test_seek_callback_synchronous = 1;
@@ -259,6 +270,7 @@ static void test_startup_seek_synchronous_callback(void)
 static void test_catchup_seek_and_callback(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_startup_sync_state = STARTUP_SYNCED;
     s_session_active = 1;
     s_last_video_pts_ms = 1000;
@@ -284,9 +296,11 @@ static void test_catchup_seek_and_callback(void)
     assert(s_base_n == 0 && s_corr_us == 0);
 }
 
-static void test_disable_preroll_is_hard_isolation(void)
+static void test_modern_mode_disables_legacy_sync_mechanisms(void)
 {
     reset_test_state();
+    /* Modern mode is the production default, even with DISABLE_PREROLL set. */
+    assert(__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE) == 0);
     s_disable_preroll = 1;
     s_session_active = 1;
     s_last_video_pts_ms = 5000;
@@ -307,6 +321,7 @@ static void test_disable_preroll_is_hard_isolation(void)
 static void test_seek_rejection_releases_both_barriers(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_last_video_pts_ms = 3000;
     test_playing_ms = 1000;
     test_seek_accepted = 0;
@@ -326,7 +341,7 @@ int main(void)
     test_startup_seek_synchronous_callback();
     test_startup_requires_target_idr_and_clock_progress();
     test_catchup_seek_and_callback();
-    test_disable_preroll_is_hard_isolation();
+    test_modern_mode_disables_legacy_sync_mechanisms();
     test_seek_rejection_releases_both_barriers();
     puts("NUDGE/startup/catch-up tests passed");
     return 0;

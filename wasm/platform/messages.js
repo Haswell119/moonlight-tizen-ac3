@@ -87,6 +87,8 @@ function startESPlusPlayerSession(args, sessionId) {
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
     audioSync: args[21] === true || args[21] === 1 || args[21] === 'true',
+    videoSync: args[39] !== false && args[39] !== 0 && args[39] !== 'false',
+    legacyMode: args[40] === true || args[40] === 1 || args[40] === 'true',
     audioPlaybackMode: args[35] || 'WMP_DIRECT',
     videoCodec: args[25],
     hdr: args[26],
@@ -163,7 +165,7 @@ const SyncFunctions = {
   audioConfig, opticalOutputEnabled, audioSync, audioJitter, playHostAudio, decryptHostAudio, videoCodec, hdrMode,
   fullRange, gameMode, disableWarnings, performanceStats, dolbyChannelLayout,
   selectHoldStreamMenu, mouseEmulationStick, persistedStreamingEngine, audioPlaybackMode, hostUsageStats,
-  leftStickDeadzonePercent, rightStickDeadzonePercent */
+  leftStickDeadzonePercent, rightStickDeadzonePercent, videoSyncEnabled */
   'startRequest': (...args) => {
     // Reset overlay state for every new session, including sessions started after
     // a previous stream set performanceStatsStreamTerminated.

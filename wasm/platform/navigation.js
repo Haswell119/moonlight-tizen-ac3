@@ -2182,7 +2182,7 @@ const Views = {
       'selectAudio',
       ...($('#forceSoftwareOpusOption').is(':visible') ? ['forceSoftwareOpusBtn'] : []),
       'selectAudioJitter',
-      'audioSyncBtn',
+      ...($('#audioSyncOption').is(':visible') ? ['audioSyncBtn'] : []),
       'playHostAudioBtn',
       'decryptHostAudioBtn'
     ]),
@@ -2361,9 +2361,11 @@ const Views = {
         ? [] : ['framePacingBtn']
     ).concat([
       'hdrModeBtn',
-      'fullRangeBtn',
-      'gameModeBtn'
-    ])),
+      'fullRangeBtn'
+    ]).concat(
+      document.getElementById('gameModeOption').style.display === 'none'
+        ? [] : ['gameModeBtn']
+    )),
     up: function() {
       this.view.prevOption();
       focusElement(this.view.current());
@@ -2526,6 +2528,7 @@ const Views = {
   AdvancedSettings: {
     view: new ListView(() => [
       'selectStreamingEngine',
+      ...($('#legacyModeOption').is(':visible') ? ['legacyModeBtn'] : []),
       'nudgeEnabledBtn',
       'forceVideoTextureBtn',
       'unlockAllFpsBtn',

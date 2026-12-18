@@ -75,9 +75,11 @@
   "All hosts have been deleted successfully.": "Tous les hôtes ont été supprimés.",
   "All saved host entries will be removed from Moonlight. To use these hosts again, you may need to add and pair them again. The host PCs and their files will not be affected.": "Toutes les entrées d’hôtes enregistrées seront supprimées de Moonlight. Pour utiliser de nouveau ces hôtes, vous devrez peut-être les ajouter et les associer à nouveau. Les PC hôtes et leurs fichiers ne seront pas affectés.",
   "Allow audio synchronization support for optimal sound output": "Lorsqu’elle est activée, cette option tente de maintenir la piste audio synchronisée avec la piste vidéo afin d’éviter tout décalage entre les deux. Il est recommandé de la laisser activée.",
+  "When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.": "Lorsqu’elle est activée, le moteur natif tente d’utiliser le mode audio à faible latence afin de maintenir le son synchronisé avec la vidéo. En cas de problème de sortie audio, vous pouvez essayer de désactiver cette option.",
   "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts": "Autoriser le déchiffrement de l’audio AES-CBC des hôtes de type Wolf ou Punktfunk",
   "Allow frame pacing to balance video latency and smoothness": "Activer la régularisation des images pour équilibrer latence et fluidité",
   "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.": "Activer la régularisation des images pour équilibrer latence et fluidité. Il est recommandé de laisser cette option activée.",
+  "When enabled, the video track attempts to stay synchronized with the audio clock.": "Lorsqu’elle est activée, la piste vidéo tente de rester synchronisée avec l’horloge audio.",
   "Allow game mode for optimal latency and performance while streaming": "Activer le mode Jeu pour optimiser la latence et les performances",
   "Allow gamepad rumble feedback support while streaming": "Activer les vibrations de la manette pendant la diffusion",
   "Allow gamepad to switch to mouse mode when holding the Start button": "Permettre à la manette de passer en mode souris en maintenant le bouton Start",
@@ -247,6 +249,8 @@
   "Enable NUDGE": "Activer NUDGE",
   "Enable audio sync": "Activer la synchronisation audio",
   "Enable frame pacing": "Activer la régularisation des images",
+  "Enable video synchronization": "Activer la synchronisation vidéo",
+  "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.": "Lorsqu’elle est activée, la piste vidéo tente de rester synchronisée avec l’horloge audio. Il est recommandé de laisser cette option désactivée avec le moteur natif.",
   "Enable full color range": "Activer la plage de couleurs complète",
   "Enable high dynamic range": "Activer la plage dynamique élevée",
   "Enable navigation sounds": "Activer les sons de navigation",
@@ -707,6 +711,9 @@
   "Video codec": "Codec vidéo",
   "Video drift:": "Dérive vidéo :",
   "Video frame pacing": "Régularisation des images vidéo",
+  "Legacy mode": "Mode hérité",
+  "Enable legacy mode": "Activer le mode hérité",
+  "Video synchronization": "Synchronisation vidéo",
   "Video frame rate": "Fréquence d’images vidéo",
   "Video resolution": "Résolution vidéo",
   "Video stream from %1$s stopped being received.": "Le flux vidéo de %1$s n’est plus reçu.",
@@ -793,5 +800,6 @@
   "- Ignores small stick movements within the selected radius.": "- Ignore les petits mouvements du stick qui restent dans le rayon sélectionné.",
   "Left gamepad stick deadzone": "Zone morte du stick gauche de la manette",
   "Right gamepad stick deadzone": "Zone morte du stick droit de la manette",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignore les petits mouvements du stick de la manette dans le rayon sélectionné."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignore les petits mouvements du stick de la manette dans le rayon sélectionné.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Active la version précédente du moteur natif. Lorsque ce mode est activé, les paramètres Mode Jeu, synchronisation vidéo et synchronisation audio ne sont pas disponibles. Ce mode peut améliorer la compatibilité avec les appareils plus anciens ou permettre d’essayer des configurations qui ne fonctionnent pas avec la version actuelle du moteur natif."
 }

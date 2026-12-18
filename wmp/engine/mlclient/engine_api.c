@@ -442,6 +442,14 @@ int ml_engine_low_latency_mode_active(void) {
   return esplus_low_latency_mode_active();
 }
 
+int ml_engine_game_mode_active(void) {
+  return esplus_game_mode_active();
+}
+
+int ml_engine_legacy_mode_active(void) {
+  return esplus_legacy_mode_active();
+}
+
 int ml_engine_video_sync_status(void) {
   return esplus_video_sync_status();
 }
@@ -800,9 +808,9 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               const char *gfe_version, const char *rtsp_url,
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
-                              int game_mode, int audio_sync_enabled) {
-  MLT("ml_engine_start_session game_mode=%d audio_sync_enabled=%d",
-      game_mode != 0, audio_sync_enabled != 0);
+                              int game_mode, int audio_sync_enabled, int video_sync_enabled, int legacy_mode_enabled) {
+  MLT("ml_engine_start_session legacy_mode=%d game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
+      legacy_mode_enabled != 0, game_mode != 0, audio_sync_enabled != 0, video_sync_enabled != 0);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
@@ -810,7 +818,12 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
       hdr, audio_config ? audio_config : "(null)", full_range, audio_enabled != 0);
   if (g_running) { MLT("ml_engine_start_session -> 0 (already streaming)"); return 0; }
   if (g_started) ml_engine_stop();
-  esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);
+  esplus_configure_player_options_for_next_player(
+      legacy_mode_enabled != 0, game_mode != 0,
+      audio_sync_enabled != 0, video_sync_enabled != 0);
+  /* Apply the requested correction policy for every public session entry point. */
+  setenv("MLENGINE_LATENCY_MODE", legacy_mode_enabled ? "nudge" : "off", 1);
+  setenv("MLENGINE_CATCHUP_MS", legacy_mode_enabled ? "150" : "0", 1);
   g_audio_enabled = audio_enabled != 0;
   mldiag_reset(NULL);   /* an early failure must not report the previous session */
   if (!host || !rikey_hex || strlen(rikey_hex) != 32)
@@ -881,7 +894,7 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *audio_config) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, 0, 1, 0, 1);
+                            audio_config, 0, 1, 0, 1, 1, 0);
 }
 
 int ml_engine_start_session_v2(const char *host, int width, int height, int fps, int bitrate_kbps,
@@ -892,31 +905,34 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
                                int game_mode) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, full_range, audio_enabled, game_mode, 1);
+                            audio_config, full_range, audio_enabled, game_mode, 1, 1, 0);
 }
 
 int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
-  /* GameMode enables the policy; AudioSync controls only its audio flag. */
+  /* Legacy is independent of the three modern ESPlus preferences. */
   int game_mode = config->game_mode != 0;
+  int legacy_mode_enabled = config->struct_size >=
+      (int32_t)(offsetof(ml_engine_session_config, legacy_mode_enabled) +
+                sizeof(config->legacy_mode_enabled))
+      ? config->legacy_mode_enabled != 0 : 0;
   int audio_sync_enabled = config->struct_size >=
       (int32_t)(offsetof(ml_engine_session_config, audio_sync_enabled) +
                 sizeof(config->audio_sync_enabled))
       ? config->audio_sync_enabled != 0 : 1;
-  MLT("WMP session config game_mode=%d audio_sync_enabled=%d",
-      game_mode, audio_sync_enabled);
+  int video_sync_enabled = config->struct_size >=
+      (int32_t)(offsetof(ml_engine_session_config, video_sync_enabled) +
+                sizeof(config->video_sync_enabled))
+      ? config->video_sync_enabled != 0 : 1;
+  MLT("WMP session config legacy_mode=%d game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
+      legacy_mode_enabled, game_mode, audio_sync_enabled, video_sync_enabled);
 
-  /* Normal preroll sessions retain the bounded legacy NUDGE policy.
-   * ESPlusPlayer gates it on the effective DisablePreroll state, not this
-   * requested preference, so a rejected low-latency activation falls back
-   * to the ordinary synchronization path. */
-  setenv("MLENGINE_LATENCY_MODE", "nudge", 1);
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);
   AudEsplus_SetAudioPlaybackMode(config->struct_size >=
-      (int32_t)offsetof(ml_engine_session_config, reserved_low_latency_mode)
+      (int32_t)offsetof(ml_engine_session_config, legacy_mode_enabled)
       ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
   ml_engine_set_dolby_passthrough_enabled(
       config->audio_enabled && config->dolby_passthrough_enabled);
@@ -928,5 +944,5 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
       config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
       config->rtsp_url, config->server_codec_mode_support, config->video_codec,
       config->hdr, config->audio_config, config->full_range, config->audio_enabled,
-      game_mode, audio_sync_enabled);
+      game_mode, audio_sync_enabled, video_sync_enabled, legacy_mode_enabled);
 }

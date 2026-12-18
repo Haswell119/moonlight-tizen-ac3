@@ -1326,6 +1326,7 @@ function attachListeners() {
   $('#hdrModeSwitch').on('click', saveHdrMode);
   $('#fullRangeSwitch').on('click', saveFullRange);
   $('#gameModeSwitch').on('click', saveGameMode);
+  $('#legacyModeSwitch').on('click', saveLegacyMode);
   $('#unlockAllFpsSwitch').on('click', saveUnlockAllFps);
   $('#optimizeBitrateSwitch').on('click', saveOptimizeBitrate);
   $('#disableWarningsSwitch').on('click', saveDisableWarnings);
@@ -8089,6 +8090,7 @@ function startGame(host, appID, appDetails, startupContext) {
       var hdrMode = streamSettings.hdrMode;
       var fullRange = streamSettings.fullRange;
       var gameMode = streamSettings.gameMode;
+      var videoSync = streamSettings.videoSync;
       var disableWarnings = streamSettings.disableWarnings;
       var performanceStats = streamSettings.performanceStats;
       var hostUsageStats = streamSettings.hostUsageStats;
@@ -8286,7 +8288,8 @@ function startGame(host, appID, appDetails, startupContext) {
             streamSettings.streamingEngine,
             streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
             hostUsageStats,
-            streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
+            streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone, videoSync,
+            streamSettings.legacyMode
           ]);
         }, async function(failedResumeApp) {
           await abortPreparedNativeService();
@@ -8369,7 +8372,8 @@ function startGame(host, appID, appDetails, startupContext) {
           streamSettings.streamingEngine,
           streamSettings.audioPlaybackMode || 'EMSS_OPUS_HARDWARE',
           hostUsageStats,
-          streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone
+          streamSettings.leftStickDeadzone, streamSettings.rightStickDeadzone, videoSync,
+          streamSettings.legacyMode
         ]);
       }, async function(failedLaunchApp) {
         await abortPreparedNativeService();
@@ -9341,12 +9345,36 @@ function cacheHostAppList(host, appList) {
   savePreviewApps();
 }
 
+function isLegacyModeEnabled() {
+  return $('#legacyModeSwitch').prop('checked') === true;
+}
+
+function updateLegacyModeSettingAvailability(engine) {
+  var selectedEngine = engine || $('#selectStreamingEngine').data('value') || 'EMSS';
+  var nativeEngine = selectedEngine === 'ESPLUSPLAYER';
+  var legacyMode = nativeEngine && isLegacyModeEnabled();
+  $('#legacyModeOption').toggle(nativeEngine);
+  $('#gameModeOption').toggle(!legacyMode);
+  $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS' ||
+    (nativeEngine && !legacyMode));
+}
+
 function updateFramePacingSettingAvailability(engine) {
   var selectedEngine = engine;
   if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
     selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
   }
-  $('#videoFramePacingOption').toggle(selectedEngine === 'EMSS');
+  var nativeEngine = selectedEngine === 'ESPLUSPLAYER';
+  var titleKey = nativeEngine ? 'Video synchronization' : 'Video frame pacing';
+  var switchKey = nativeEngine ? 'Enable video synchronization' : 'Enable frame pacing';
+  var descriptionKey = nativeEngine
+    ? 'When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.'
+    : 'Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.';
+  $('#videoFramePacingOption > label').attr('data-i18n', titleKey).text(t(titleKey));
+  $('#videoFramePacingOption .mdl-list__item-text-body')
+    .attr('data-i18n', descriptionKey).text(t(descriptionKey));
+  $('#framePacingBtn .mdl-switch__label').attr('data-i18n', switchKey).text(t(switchKey));
+  updateLegacyModeSettingAvailability(selectedEngine);
 }
 
 function saveStreamingEngine() {
@@ -9362,6 +9390,7 @@ function saveStreamingEngine() {
       snapshot.streamingEngine = chosenEngine;
       if (snapshot.preferences) snapshot.preferences.streamingEngine = chosenEngine;
       updateFramePacingSettingAvailability(chosenEngine);
+      updateLegacyModeSettingAvailability(chosenEngine);
       updateAudioPlaybackModeMenuAvailability();
       updateAudioBackendSettings();
     });
@@ -10773,7 +10802,8 @@ function updateAudioBackendSettings() {
     (preferences && preferences.audioBackend) || 'EMSS');
   var streamingEngine = String(configSummarySnapshot && configSummarySnapshot.streamingEngine ||
     (preferences && preferences.streamingEngine) || 'EMSS');
-  var audioSyncAvailable = backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER';
+  var audioSyncAvailable = (backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER') &&
+    !(streamingEngine === 'ESPLUSPLAYER' && isLegacyModeEnabled());
 
   updateAudioConfigMenuAvailability();
   $('#audioConfigOption').show();
@@ -10785,6 +10815,11 @@ function updateAudioBackendSettings() {
     $('#audioJitterOption').toggle(backend === 'WebAudio');
   }
   $('#audioSyncOption').toggle(audioSyncAvailable);
+  var audioSyncDescriptionKey = streamingEngine === 'ESPLUSPLAYER'
+    ? 'When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.'
+    : 'Allow audio synchronization support for optimal sound output';
+  $('#audioSyncOption .mdl-list__item-text-body')
+    .attr('data-i18n', audioSyncDescriptionKey).text(t(audioSyncDescriptionKey));
   $('#audioSyncNativeNote').hide();
 
   // Host channel negotiation is independent of Dolby and speaker-layout preferences.
@@ -11184,6 +11219,32 @@ function saveFullRange() {
     const chosenFullRange = $('#fullRangeSwitch').prop('checked');
     console.log('%c[index.js, saveFullRange]', 'color: green;', 'Saving full range state: ' + chosenFullRange);
     storeData('fullRange', chosenFullRange, null);
+  }, 100);
+}
+
+function saveLegacyMode() {
+  setTimeout(function() {
+    var enabled = $('#legacyModeSwitch').prop('checked') === true;
+    var saveOperations = [storeData('legacyMode', enabled, null)];
+
+    if (enabled) {
+      // Legacy mode cannot use Game Mode. Persist the disabled state as well
+      // as updating the hidden switch so the settings summary stays accurate.
+      document.querySelector('#gameModeBtn').MaterialSwitch.off();
+      saveOperations.push(storeData('gameMode', false, null));
+    }
+
+    Promise.all(saveOperations).then(function() {
+      if (configSummarySnapshot && configSummarySnapshot.preferences) {
+        configSummarySnapshot.preferences.legacyMode = enabled;
+        if (enabled) configSummarySnapshot.preferences.gameMode = false;
+        updateConfigSummaryBar(configSummarySnapshot);
+      }
+      updateLegacyModeSettingAvailability();
+      updateAudioBackendSettings();
+    }).catch(function(error) {
+      console.error('[index.js, saveLegacyMode] Could not save Legacy mode preference:', error);
+    });
   }, 100);
 }
 
@@ -12182,7 +12243,7 @@ var CONFIG_SUMMARY_PREFERENCE_KEYS = [
   'rumbleFeedback', 'mouseEmulation', 'mouseEmulationStick', 'selectHoldStreamMenu', 'flipABfaceButtons',
   'flipXYfaceButtons', 'audioPlaybackMode', 'audioConfig', 'ac3AudioMode', 'audioSync',
   'audioJitter', 'playHostAudio', 'decryptHostAudio', 'videoCodec',
-  'hdrMode', 'fullRange', 'gameMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
+  'hdrMode', 'fullRange', 'gameMode', 'legacyMode', 'disableWarnings', 'performanceStats', 'hostUsageStats',
   'dolbyChannelLayout', 'dolbyChannelLayoutStereo', 'dolbyChannelLayout51', 'streamingEngine', 'optimizeBitrate', 'showConfigSummaryBar', 'performanceStatsPosition', 'streamTransitionBackground', 'colorTheme', 'quitAppAfterDisconnect'
 ];
 
@@ -12249,7 +12310,7 @@ function readStreamingSettingsSnapshot() {
       flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
-      hdrMode: false, fullRange: false, gameMode: gameModeDefault,
+      hdrMode: false, fullRange: false, gameMode: gameModeDefault, legacyMode: false,
       disableWarnings: false, performanceStats: false, hostUsageStats: false,
       dolbyChannelLayout: 'Discrete',
       dolbyChannelLayoutStereo: 'Stereo',
@@ -12336,6 +12397,7 @@ function readStreamingSettingsSnapshot() {
       frameRate: String(values.frameRate || defaults.frameRate),
       bitrate: parseFloat(values.bitrate != null ? values.bitrate : defaults.bitrate) * 1000,
       framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0,
+      videoSync: boolValue(values.framePacing, true) ? 1 : 0,
       optimizeGames: boolValue(values.optimizeGames, false) ? 1 : 0,
       rumbleFeedback: boolValue(values.rumbleFeedback, true) ? 1 : 0,
       mouseEmulation: boolValue(values.mouseEmulation, false) ? 1 : 0,
@@ -12357,6 +12419,7 @@ function readStreamingSettingsSnapshot() {
       hdrMode: boolValue(values.hdrMode, false) ? 1 : 0,
       fullRange: boolValue(values.fullRange, false) ? 1 : 0,
       gameMode: boolValue(values.gameMode, gameModeDefault) ? 1 : 0,
+      legacyMode: engine === 'ESPLUSPLAYER' && boolValue(values.legacyMode, false) ? 1 : 0,
       disableWarnings: boolValue(values.disableWarnings, false) ? 1 : 0,
       performanceStats: boolValue(values.performanceStats, false) ? 1 : 0,
       hostUsageStats: boolValue(values.hostUsageStats, false) ? 1 : 0,
@@ -12443,6 +12506,7 @@ function loadUserDataCb() {
         .attr('data-value', engine).data('value', engine);
     }
     updateFramePacingSettingAvailability(engine);
+    updateLegacyModeSettingAvailability(engine);
     audioPlaybackSettingsLoadState.streamingEngine = true;
     completeAudioPlaybackSettingsLoad();
   });
@@ -12732,6 +12796,16 @@ function loadUserDataCb() {
     }
     audioPlaybackSettingsLoadState.ac3AudioMode = true;
     completeAudioPlaybackSettingsLoad();
+  });
+
+  console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored Legacy mode preference.');
+  getData('legacyMode', function(previousValue) {
+    var enabled = previousValue.legacyMode === true || previousValue.legacyMode === 'true' ||
+      previousValue.legacyMode === 1;
+    if (enabled) document.querySelector('#legacyModeBtn').MaterialSwitch.on();
+    else document.querySelector('#legacyModeBtn').MaterialSwitch.off();
+    updateLegacyModeSettingAvailability();
+    updateAudioBackendSettings();
   });
 
   console.log('%c[index.js, loadUserDataCb]', 'color: green;', 'Load stored audioSync preferences.');

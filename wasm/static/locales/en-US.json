@@ -75,9 +75,11 @@
   "All hosts have been deleted successfully.": "All hosts have been deleted successfully.",
   "All saved host entries will be removed from Moonlight. To use these hosts again, you may need to add and pair them again. The host PCs and their files will not be affected.": "All saved host entries will be removed from Moonlight. To use these hosts again, you may need to add and pair them again. The host PCs and their files will not be affected.",
   "Allow audio synchronization support for optimal sound output": "When enabled, it will try to keep the audio track synchronized with the video track to prevent them from drifting out of sync. It is recommended to leave it enabled.",
+  "When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.": "When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.",
   "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts": "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts",
   "Allow frame pacing to balance video latency and smoothness": "Allow frame pacing to balance video latency and smoothness",
   "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.": "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.",
+  "When enabled, the video track attempts to stay synchronized with the audio clock.": "When enabled, the video track attempts to stay synchronized with the audio clock.",
   "Allow game mode for optimal latency and performance while streaming": "Allow game mode for optimal latency and performance while streaming",
   "Allow gamepad rumble feedback support while streaming": "Allow gamepad rumble feedback support while streaming",
   "Allow gamepad to switch to mouse mode when holding the Start button": "Allow gamepad to switch to mouse mode when holding the Start button",
@@ -247,6 +249,8 @@
   "Enable NUDGE": "Enable NUDGE",
   "Enable audio sync": "Enable audio sync",
   "Enable frame pacing": "Enable frame pacing",
+  "Enable video synchronization": "Enable video synchronization",
+  "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.": "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.",
   "Enable full color range": "Enable full color range",
   "Enable high dynamic range": "Enable high dynamic range",
   "Enable navigation sounds": "Enable navigation sounds",
@@ -707,6 +711,9 @@
   "Video codec": "Video codec",
   "Video drift:": "Video drift:",
   "Video frame pacing": "Video frame pacing",
+  "Legacy mode": "Legacy mode",
+  "Enable legacy mode": "Enable legacy mode",
+  "Video synchronization": "Video synchronization",
   "Video frame rate": "Video frame rate",
   "Video resolution": "Video resolution",
   "Video stream from %1$s stopped being received.": "Video stream from %1$s stopped being received.",
@@ -793,5 +800,6 @@
   "- Ignores small stick movements within the selected radius.": "- Ignores small stick movements within the selected radius.",
   "Left gamepad stick deadzone": "Left gamepad stick deadzone",
   "Right gamepad stick deadzone": "Right gamepad stick deadzone",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine."
 }

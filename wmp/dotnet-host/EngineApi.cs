@@ -27,9 +27,9 @@ namespace MoonlightWmpHost
             public int DolbyPassthroughEnabled;
             public int PerformanceStatsEnabled, ConnectionWarningsEnabled;
             public int AudioPlaybackMode;
-            public int ReservedLowLatencyMode;
+            public int LegacyModeEnabled;
             public int ReservedFramePacingAbi;
-            public int ReservedFramePacing;
+            public int VideoSyncEnabled;
             public int AudioSyncEnabled;
         }
 
@@ -258,6 +258,12 @@ namespace MoonlightWmpHost
         internal delegate int LowLatencyModeActiveFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int GameModeActiveFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int LegacyModeActiveFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int VideoSyncStatusFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -352,6 +358,8 @@ namespace MoonlightWmpHost
         internal readonly GetCaptureTimingInfoFn GetCaptureTimingInfo;
         internal readonly GetEncryptionStatusFn GetEncryptionStatus;
         internal readonly LowLatencyModeActiveFn GetLowLatencyModeActive;
+        internal readonly GameModeActiveFn GetGameModeActive;
+        internal readonly LegacyModeActiveFn GetLegacyModeActive;
         internal readonly VideoSyncStatusFn VideoSyncStatus;
         internal readonly SetPerformanceStatsEnabledFn SetPerformanceStatsEnabled;
         internal readonly LastErrorFn LastError;
@@ -435,6 +443,10 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_get_encryption_status");
             GetLowLatencyModeActive = Bind<LowLatencyModeActiveFn>(
                 resolve, "ml_engine_low_latency_mode_active");
+            GetGameModeActive = Bind<GameModeActiveFn>(
+                resolve, "ml_engine_game_mode_active");
+            GetLegacyModeActive = Bind<LegacyModeActiveFn>(
+                resolve, "ml_engine_legacy_mode_active");
             VideoSyncStatus = Bind<VideoSyncStatusFn>(
                 resolve, "ml_engine_video_sync_status");
             SetPerformanceStatsEnabled = Bind<SetPerformanceStatsEnabledFn>(

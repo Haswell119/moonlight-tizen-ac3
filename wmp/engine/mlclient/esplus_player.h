@@ -29,7 +29,9 @@ enum {
 };
 
 int esplus_detect_abi_family(void);
-void esplus_configure_low_latency_mode_for_next_player(int enabled, int audio_sync_enabled);
+void esplus_configure_player_options_for_next_player(
+    int legacy_mode_enabled, int game_mode_enabled,
+    int audio_sync_enabled, int video_sync_enabled);
 int esplus_create_open(void);
 int esplus_set_video_info(const wmp_esplus_video_info_t *info);
 int esplus_set_audio_info(const wmp_esplus_audio_info_t *info);
@@ -115,6 +117,8 @@ wmp_esplus_submit_result_t esplus_submit_audio(
     esplus_audio_submit_diagnostic_t *diagnostic);
 uint64_t esplus_video_start_completed_mono_ms(void);
 int esplus_low_latency_mode_active(void);
+int esplus_game_mode_active(void);
+int esplus_legacy_mode_active(void);
 /* True only for the SET ABI whose synchronous input-payload copy was audited. */
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);

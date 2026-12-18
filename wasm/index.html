@@ -736,15 +736,15 @@
               </ul>
             </div>
             <div id="videoFramePacingOption" class="setting-option" style="display: none;">
-              <label data-i18n="Video frame pacing">Video frame pacing</label>
+              <label data-i18n="Video synchronization">Video synchronization</label>
               <span class="mdl-list__item-text-body" data-i18n="Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.">
                 Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.
               </span>
               <div id="videoFramePacingMenu">
                 <label id="framePacingBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="framePacingSwitch">
                   <input type="checkbox" id="framePacingSwitch" class="mdl-switch__input">
-                  <span class="mdl-switch__label" data-i18n="Enable frame pacing">
-                    Enable frame pacing
+                  <span class="mdl-switch__label" data-i18n="Enable video synchronization">
+                    Enable video synchronization
                   </span>
                 </label>
               </div>
@@ -777,7 +777,7 @@
                 </label>
               </div>
             </div>
-            <div class="setting-option">
+            <div id="gameModeOption" class="setting-option">
               <label data-i18n="Game mode">Game mode</label>
               <span class="mdl-list__item-text-body" data-i18n="- Enable it to get the fastest response to gameplay controls by minimizing input latency. Disable it if you prefer to let the TV apply its various picture enhancements, although this may slightly increase latency.">
                 - Enable it to get the fastest response to gameplay controls by minimizing input latency. Disable it if you prefer to let the TV apply its various picture enhancements, although this may slightly increase latency.
@@ -808,6 +808,20 @@
                 <li class="mdl-menu__item" data-value="EMSS">EMSS</li>
                 <li class="mdl-menu__item" data-value="ESPLUSPLAYER" data-i18n="Native engine">Native engine</li>
               </ul>
+              <div id="legacyModeOption" class="setting-sub-options" style="display: none;">
+                <div class="setting-option">
+                  <label data-i18n="Legacy mode">Legacy mode</label>
+                  <span class="mdl-list__item-text-body" data-i18n="Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.">
+                    Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.
+                  </span>
+                  <div id="legacyModeMenu">
+                    <label id="legacyModeBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="legacyModeSwitch">
+                      <input type="checkbox" id="legacyModeSwitch" class="mdl-switch__input">
+                      <span class="mdl-switch__label" data-i18n="Enable legacy mode">Enable legacy mode</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="setting-option">

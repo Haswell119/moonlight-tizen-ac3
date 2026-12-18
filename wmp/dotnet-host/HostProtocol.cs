@@ -215,6 +215,8 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int AudioSyncEnabled;
+            internal int VideoSyncEnabled;
+            internal int LegacyModeEnabled;
             internal int PerformanceStats;
             internal int GameMode;
             internal int DisableWarnings;
@@ -585,6 +587,24 @@ namespace MoonlightWmpHost
                 if (!String.IsNullOrEmpty(audioSync) &&
                     !TryBool(audioSync, out value.AudioSyncEnabled))
                     invalidField = "audioSync";
+            }
+
+            if (invalidField == null)
+            {
+                string legacyMode = Arg(bundle, "legacyMode");
+                value.LegacyModeEnabled = 0; // Older clients always use modern mode.
+                if (!String.IsNullOrEmpty(legacyMode) &&
+                    !TryBool(legacyMode, out value.LegacyModeEnabled))
+                    invalidField = "legacyMode";
+            }
+
+            if (invalidField == null)
+            {
+                string videoSync = Arg(bundle, "videoSync");
+                value.VideoSyncEnabled = 1; // Preserve synchronization for older clients.
+                if (!String.IsNullOrEmpty(videoSync) &&
+                    !TryBool(videoSync, out value.VideoSyncEnabled))
+                    invalidField = "videoSync";
             }
 
             if (invalidField == null)
@@ -1815,6 +1835,8 @@ namespace MoonlightWmpHost
                 ", hdr=" + DiagnosticArgument(bundle, "hdr", false) +
                 ", fullRange=" + DiagnosticArgument(bundle, "fullRange", false) +
                 ", gameMode=" + DiagnosticArgument(bundle, "gameMode", false) +
+                ", audioSync=" + DiagnosticArgument(bundle, "audioSync", false) +
+                ", videoSync=" + DiagnosticArgument(bundle, "videoSync", false) +
                 ", opticalOutputEnabled=" + DiagnosticArgument(bundle, "opticalOutputEnabled", false) +
                 ", audioPlaybackMode=" + DiagnosticArgument(bundle, "audioPlaybackMode", false) +
                 ", debugMode=" + DiagnosticArgument(bundle, "debugMode", false) +
@@ -2269,7 +2291,7 @@ namespace MoonlightWmpHost
 
                     // NUDGE diagnostics are sampled independently of the visible
                     // statistics rows and never change the native correction policy.
-                    if (_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null)
+                    if (_engine.GetLegacyModeActive != null && _engine.GetLegacyModeActive() != 0 && _engine.GetNudgeDiagnostic != null)
                     {
                         var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
                         nudgeDiagnostic.StructSize =
@@ -2479,8 +2501,9 @@ namespace MoonlightWmpHost
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
-                nativeConfig.ReservedLowLatencyMode = 0;
+                nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
+                nativeConfig.VideoSyncEnabled = request.VideoSyncEnabled;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));
@@ -2510,9 +2533,12 @@ namespace MoonlightWmpHost
                     return;
                 }
 
-                bool lowLatencyModeActive = _engine.GetLowLatencyModeActive() != 0;
+                bool gameModeActive = _engine.GetGameModeActive != null &&
+                    _engine.GetGameModeActive() != 0;
+                bool legacyModeActive = _engine.GetLegacyModeActive != null &&
+                    _engine.GetLegacyModeActive() != 0;
                 Event(appId, remotePort, "GameModeStatus: " +
-                    (lowLatencyModeActive ? "1" : "0"), null);
+                    (gameModeActive ? "1" : "0"), null);
 
                 if (DateTime.UtcNow >= startupDeadline)
                 {
@@ -2546,7 +2572,7 @@ namespace MoonlightWmpHost
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
-                bool startupSyncApplicable = !lowLatencyModeActive;
+                bool startupSyncApplicable = legacyModeActive;
                 bool startupSyncDegradedReported = false;
                 int lastStartupSyncStatus = -1;
                 if (startupSyncApplicable)
@@ -2772,7 +2798,7 @@ namespace MoonlightWmpHost
                             string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) +
                                 ",\"complete\":true,\"engine\":\"WMP\",\"nudgeActive\":" +
-                                (!lowLatencyModeActive ? "true" : "false") +
+                                (legacyModeActive ? "true" : "false") +
                                 ",\"audioEnabled\":" +
                                 (layoutAudioEnabled ? "true" : "false") +
                                 ",\"slowOpusActive\":false" +

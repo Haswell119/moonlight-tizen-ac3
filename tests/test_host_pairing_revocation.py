@@ -93,6 +93,19 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertIn("} else if (!host.paired) {", indicator)
         self.assertIn("indicator.textContent = 'lock';", indicator)
 
+    def test_pairing_never_uses_previously_saved_credentials(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        self.assertNotIn("this.refreshServerInfo()", pair)
+        self.assertNotIn("if (this.paired && this.ppkstr)", pair)
+        self.assertIn("this._openUrlWithTimeout(publicServerInfoUrl, null)", pair)
+        self.assertIn("this.ppkstr = newPpkstr;", pair)
+        self.assertIn("newPpkstr, false, 5000", pair)
+        self.assertLess(pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)"),
+                        pair.index("sendMessage('pair'"))
+        self.assertLess(pair.index("sendMessage('pair'"),
+                        pair.index("this.ppkstr = newPpkstr;"))
 
 if __name__ == "__main__":
     unittest.main()

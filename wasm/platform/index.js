@@ -10815,6 +10815,11 @@ function updateAudioBackendSettings() {
     $('#audioJitterOption').toggle(backend === 'WebAudio');
   }
   $('#audioSyncOption').toggle(audioSyncAvailable);
+  var audioSyncDescriptionKey = streamingEngine === 'ESPLUSPLAYER'
+    ? 'When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.'
+    : 'Allow audio synchronization support for optimal sound output';
+  $('#audioSyncOption .mdl-list__item-text-body')
+    .attr('data-i18n', audioSyncDescriptionKey).text(t(audioSyncDescriptionKey));
   $('#audioSyncNativeNote').hide();
 
   // Host channel negotiation is independent of Dolby and speaker-layout preferences.

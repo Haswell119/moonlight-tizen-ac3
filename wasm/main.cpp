@@ -526,9 +526,10 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     m_ConnectionThread = 0;
   }
 
-  // Invalidate callbacks from the previous stream before waiting for its
-  // teardown worker or preparing the next connection attempt.
-  m_ConnectionGeneration.store(0, std::memory_order_release);
+  // Assign an application-owned generation because the restored legacy Common C
+  // listener callback does not expose a connection-generation identifier.
+  // The previous connection worker is reaped above before this value advances.
+  m_ConnectionGeneration.fetch_add(1, std::memory_order_acq_rel);
   m_ConnectionEstablished.store(false, std::memory_order_release);
   m_StatsLayoutSessionId = statsSessionId;
   m_HostUsageStatsEnabled = hostUsageStatsEnabled;

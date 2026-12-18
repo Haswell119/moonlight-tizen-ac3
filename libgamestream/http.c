@@ -32,16 +32,19 @@
 extern X509 *g_Cert;
 extern EVP_PKEY *g_PrivateKey;
 
-/* libcurl performs each request synchronously on the calling thread. Keep
- * peer-alert classification thread-local so concurrent requests cannot
- * contaminate one another's result. */
-static __thread int g_tls_client_certificate_rejected = 0;
-
+/* The request-local flag is passed through CURLOPT_SSL_CTX_DATA and attached
+ * to the SSL_CTX, keeping concurrent TLS handshakes fully independent. */
 static void ssl_info_callback(const SSL* ssl, int where, int ret)
 {
   const char* alert_description;
+  SSL_CTX* ctx;
+  int* client_certificate_rejected;
 
   if ((where & SSL_CB_READ) == 0 || (where & SSL_CB_ALERT) == 0) return;
+
+  ctx = SSL_get_SSL_CTX(ssl);
+  client_certificate_rejected = ctx != NULL ? (int*)SSL_CTX_get_app_data(ctx) : NULL;
+  if (client_certificate_rejected == NULL) return;
 
   alert_description = SSL_alert_desc_string_long(ret);
   if (alert_description == NULL) return;
@@ -54,7 +57,7 @@ static void ssl_info_callback(const SSL* ssl, int where, int ret)
       strcmp(alert_description, "unknown CA") == 0 ||
       strcmp(alert_description, "access denied") == 0 ||
       strcmp(alert_description, "certificate required") == 0) {
-    g_tls_client_certificate_rejected = 1;
+    *client_certificate_rejected = 1;
   }
 }
 
@@ -78,6 +81,7 @@ static CURLcode sslctx_function(CURL * curl, void * sslctx, void * parm)
 {
     SSL_CTX* ctx = (SSL_CTX*)sslctx;
 
+    SSL_CTX_set_app_data(ctx, parm);
     SSL_CTX_set_info_callback(ctx, ssl_info_callback);
 
     if(!SSL_CTX_use_certificate(ctx, g_Cert))
@@ -174,6 +178,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   char* resolve_string = NULL;
   struct curl_slist *resolve_list = NULL;
   char curl_error_buffer[CURL_ERROR_SIZE] = {0};
+  int tls_client_certificate_rejected = 0;
 
   if (context == NULL) {
     http_reset_cancel();
@@ -202,6 +207,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     }
   }
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
+  curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, &tls_client_certificate_rejected);
   if (context == NULL) {
     // Preserve the legacy isolation behavior for ordinary Moonlight requests.
     curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
@@ -281,8 +287,6 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     data->size = 0;
   }
 
-  /* Clear the per-thread signal immediately before this request's TLS work. */
-  g_tls_client_certificate_rejected = 0;
   CURLcode res = curl_easy_perform(curl);
 
   /* Sunshine's HTTPS /serverinfo failure response is an explicit second
@@ -299,7 +303,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     /* This is a server public-key pin mismatch, not client authorization
      * revocation. Keep it separate from GS_CLIENT_CERT_REJECTED. */
     ret = GS_CERT_MISMATCH;
-  } else if (g_tls_client_certificate_rejected || sunshine_certificate_rejection) {
+  } else if (tls_client_certificate_rejected || sunshine_certificate_rejection) {
     ret = GS_CLIENT_CERT_REJECTED;
   } else if (res != CURLE_OK) {
     ret = GS_FAILED;

@@ -711,7 +711,6 @@
   "Video frame pacing": "Sincronización de fotogramas de vídeo",
   "Legacy mode": "Modo heredado",
   "Enable legacy mode": "Activar modo heredado",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Activa la versión anterior del motor nativo. Mientras este modo esté activado, no estarán disponibles los ajustes de Modo de juego, sincronización de vídeo ni sincronización de audio. Este modo puede mejorar la compatibilidad con dispositivos antiguos o permitir probar configuraciones que no funcionan con la versión actual del motor nativo.",
   "Video synchronization": "Sincronización de vídeo",
   "Video frame rate": "Frecuencia de fotogramas",
   "Video resolution": "Resolución de vídeo",
@@ -799,5 +798,6 @@
   "- Ignores small stick movements within the selected radius.": "- Ignora los pequeños movimientos del stick que quedan dentro del radio seleccionado.",
   "Left gamepad stick deadzone": "Zona muerta de la palanca izquierda",
   "Right gamepad stick deadzone": "Zona muerta de la palanca derecha",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignora los pequeños movimientos de la palanca del gamepad dentro del radio seleccionado."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignora los pequeños movimientos de la palanca del gamepad dentro del radio seleccionado.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Activa la versión anterior del motor nativo. Mientras este modo esté activado, no estarán disponibles los ajustes de Modo de juego, sincronización de vídeo ni sincronización de audio. Este modo puede mejorar la compatibilidad con dispositivos antiguos o permitir probar configuraciones que no funcionan con la versión actual del motor nativo."
 }

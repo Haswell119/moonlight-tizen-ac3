@@ -215,8 +215,8 @@ typedef struct ml_engine_session_config {
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
-  /* Reserved ABI slot; ignored. Game Mode controls ESPlus negotiation. */
-  int32_t reserved_low_latency_mode;
+  /* Reuses the existing ABI slot; controls the ESPLUS_LOW_LATENCY_AUDIO flag. */
+  int32_t audio_sync_enabled;
   /* Reserved ABI slots retained to preserve the established session-config layout. */
   int32_t reserved_frame_pacing_abi;
   int32_t reserved_frame_pacing;

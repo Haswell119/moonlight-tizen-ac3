@@ -821,6 +821,9 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
   esplus_configure_player_options_for_next_player(
       legacy_mode_enabled != 0, game_mode != 0,
       audio_sync_enabled != 0, video_sync_enabled != 0);
+  /* Apply the requested correction policy for every public session entry point. */
+  setenv("MLENGINE_LATENCY_MODE", legacy_mode_enabled ? "nudge" : "off", 1);
+  setenv("MLENGINE_CATCHUP_MS", legacy_mode_enabled ? "150" : "0", 1);
   g_audio_enabled = audio_enabled != 0;
   mldiag_reset(NULL);   /* an early failure must not report the previous session */
   if (!host || !rikey_hex || strlen(rikey_hex) != 32)
@@ -925,10 +928,6 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   MLT("WMP session config legacy_mode=%d game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
       legacy_mode_enabled, game_mode, audio_sync_enabled, video_sync_enabled);
 
-  /* Only Legacy mode configures the original startup synchronization,
-   * NUDGE and catch-up policy. Modern mode keeps all three disabled. */
-  setenv("MLENGINE_LATENCY_MODE", legacy_mode_enabled ? "nudge" : "off", 1);
-  setenv("MLENGINE_CATCHUP_MS", legacy_mode_enabled ? "150" : "0", 1);
   setenv("MLENGINE_DIAGNOSTICS", config->debug_mode ? "1" : "0", 1);
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);

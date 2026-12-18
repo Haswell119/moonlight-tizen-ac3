@@ -711,7 +711,6 @@
   "Video frame pacing": "Video-Frame-Pacing",
   "Legacy mode": "Legacy-Modus",
   "Enable legacy mode": "Legacy-Modus aktivieren",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Aktiviert die vorherige Version des nativen Motors. Die Einstellungen für Spielmodus, Videosynchronisierung und Audiosynchronisierung sind in diesem Modus nicht verfügbar. Dieser Modus kann die Kompatibilität mit älteren Geräten verbessern oder beim Ausprobieren von Einstellungen helfen, die mit der aktuellen Version des nativen Motors nicht funktionieren.",
   "Video synchronization": "Videosynchronisierung",
   "Video frame rate": "Video-Bildrate",
   "Video resolution": "Videoauflösung",
@@ -799,5 +798,6 @@
   "- Ignores small stick movements within the selected radius.": "- Ignoriert kleine Stickbewegungen innerhalb des ausgewählten Radius.",
   "Left gamepad stick deadzone": "Totzone des linken Gamepad-Sticks",
   "Right gamepad stick deadzone": "Totzone des rechten Gamepad-Sticks",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignoriert kleine Bewegungen des Gamepad-Sticks innerhalb des ausgewählten Radius."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignoriert kleine Bewegungen des Gamepad-Sticks innerhalb des ausgewählten Radius.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Aktiviert die vorherige Version des nativen Motors. Die Einstellungen für Spielmodus, Videosynchronisierung und Audiosynchronisierung sind in diesem Modus nicht verfügbar. Dieser Modus kann die Kompatibilität mit älteren Geräten verbessern oder beim Ausprobieren von Einstellungen helfen, die mit der aktuellen Version des nativen Motors nicht funktionieren."
 }

@@ -742,8 +742,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     : "Selecting the latency mode to: LATENCY_MODE_LOW");
 
   const bool gameModeActive =
-    selectedLatencyMode == EmssLatencyMode::kUltraLow ||
-    selectedLatencyMode == EmssLatencyMode::kLow;
+    selectedLatencyMode == EmssLatencyMode::kUltraLow;
   PostToJs(std::string("GameModeStatus: ") + (gameModeActive ? "1" : "0"));
 
   // VideoTexture has been removed; all sessions use the MediaElement renderer.

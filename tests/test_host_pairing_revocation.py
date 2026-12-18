@@ -18,6 +18,8 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertIn("this.paired = false;", rejected_branch)
         self.assertIn("this.online = true;", rejected_branch)
         self.assertIn("this._statusVerified = true;", rejected_branch)
+        self.assertIn("if (pairingStateChanged && typeof saveHosts === 'function')", rejected_branch)
+        self.assertIn("saveHosts();", rejected_branch)
         self.assertNotIn("this.online = false;", rejected_branch)
 
     def test_server_public_key_mismatch_does_not_revoke_client_pairing(self):

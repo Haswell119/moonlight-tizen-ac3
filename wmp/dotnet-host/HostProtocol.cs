@@ -1625,8 +1625,12 @@ namespace MoonlightWmpHost
                     stream.VideoProfileIdc.ToString(CultureInfo.InvariantCulture);
                 codec = "H.264 " + profile;
                 if (stream.VideoLevelIdc != 0)
-                    codec += " L" + (stream.VideoLevelIdc / 10).ToString(CultureInfo.InvariantCulture) + "." +
-                        (stream.VideoLevelIdc % 10).ToString(CultureInfo.InvariantCulture);
+                {
+                    string level = stream.VideoLevelIdc == 11 && (stream.VideoConstraintFlags & 0x10u) != 0
+                        ? "1b" : (stream.VideoLevelIdc / 10).ToString(CultureInfo.InvariantCulture) + "." +
+                          (stream.VideoLevelIdc % 10).ToString(CultureInfo.InvariantCulture);
+                    codec += " L" + level;
+                }
             }
             else if (stream.VideoCodecFamily == 2)
             {

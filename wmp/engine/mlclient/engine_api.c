@@ -509,12 +509,16 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   if (!out || out->struct_size < (int32_t)sizeof *out) return GS_INVALID;
 
   out->encryption_status = LiGetEncryptionStatus();
-  out->video_hdr_active = LiGetCurrentHostDisplayHdrMode() ? 1u : 0u;
+  out->video_hdr_active = __atomic_load_n(&esplus_stats.video_hdr_active, __ATOMIC_RELAXED);
   out->video_format = __atomic_load_n(&esplus_stats.video_format, __ATOMIC_RELAXED);
   out->video_width = __atomic_load_n(&esplus_stats.video_width, __ATOMIC_RELAXED);
   out->video_height = __atomic_load_n(&esplus_stats.video_height, __ATOMIC_RELAXED);
   out->video_fps = __atomic_load_n(&esplus_stats.video_fps, __ATOMIC_RELAXED);
   out->h264_level_idc = __atomic_load_n(&esplus_stats.h264_level_idc, __ATOMIC_RELAXED);
+  out->video_codec_family = __atomic_load_n(&esplus_stats.video_codec_family, __ATOMIC_RELAXED);
+  out->video_profile_idc = __atomic_load_n(&esplus_stats.video_profile_idc, __ATOMIC_RELAXED);
+  out->video_level_idc = __atomic_load_n(&esplus_stats.video_level_idc, __ATOMIC_RELAXED);
+  out->video_constraint_flags = __atomic_load_n(&esplus_stats.video_constraint_flags, __ATOMIC_RELAXED);
   /* Report the output format successfully registered with ESPlusPlayer. */
   out->audio_codec = __atomic_load_n(&esplus_stats.audio_codec, __ATOMIC_RELAXED);
   out->audio_channels = __atomic_load_n(&esplus_stats.audio_channels, __ATOMIC_RELAXED);
@@ -854,15 +858,15 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
   g_sc.packetSize = 1392;   /* LAN packet size used by GameStream clients (fewer packets, less FEC overhead at high bitrates) */
   if (video_codec && !strcmp(video_codec, "HEVC"))
     g_sc.supportedVideoFormats = hdr ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265;
-  else {
-    if (video_codec && !strcmp(video_codec, "AV1")) {
-      fprintf(stderr, "[ml] AV1 not supported by the video sink, using H264\n");
-      MLT("start_session: AV1 -> H264 fallback");
-    }
+  else if (video_codec && !strcmp(video_codec, "AV1"))
+    g_sc.supportedVideoFormats = hdr ? VIDEO_FORMAT_AV1_MAIN10 : VIDEO_FORMAT_AV1_MAIN8;
+  else
     g_sc.supportedVideoFormats = VIDEO_FORMAT_H264;
-  }
-  int hevc = g_sc.supportedVideoFormats & VIDEO_FORMAT_MASK_H265;
-  g_sc.colorSpace = (hdr && hevc) ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;
+
+  /* Select Rec.2020 for the negotiated 10-bit HDR profiles, including AV1. */
+  int hdrFormat = g_sc.supportedVideoFormats &
+      (VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_AV1_MAIN10);
+  g_sc.colorSpace = hdrFormat ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;
   g_sc.colorRange = full_range ? COLOR_RANGE_FULL : COLOR_RANGE_LIMITED;
   MLT("start_session: colorSpace=%d colorRange=%d", g_sc.colorSpace, g_sc.colorRange);
   /* Disabled audio must not advertise the configured multichannel layout to the host. */

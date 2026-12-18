@@ -341,7 +341,7 @@ class MoonlightInstance {
   bool m_OpticalOutputEnabled {false};
   std::string m_AudioPlaybackMode {"EMSS_OPUS_HARDWARE"};
   int m_AudioConfig;
-  std::string m_DolbyChannelLayout {"Back"};
+  std::string m_DolbyChannelLayout {"Stereo"};
   std::atomic<uint64_t> m_AudioBytesReceived {0};
   std::atomic<uint64_t> m_AudioBytesOutput {0};
   AudioTimingHistogram m_EmssAudioCallbackTiming;

@@ -327,9 +327,23 @@ NvHTTP.prototype = {
       }
       return parsed;
     }.bind(this), function(error) {
-      if (error == -100) { // GS_CERT_MISMATCH
-        // Do not fall back to HTTP after a certificate mismatch. The endpoint must be re-paired before unauthenticated server metadata can be accepted.
-        console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: Certificate mismatch. Please re-pair the host!', this);
+      if (error == -101) { // GS_CLIENT_CERT_REJECTED
+        // The host explicitly rejected this client's certificate. This is an
+        // authorization result, not a connectivity failure.
+        var pairingStateChanged = this.paired !== false;
+        this.paired = false;
+        this.online = true;
+        this._statusVerified = true;
+        if (pairingStateChanged && typeof saveHosts === 'function') {
+          saveHosts();
+        }
+        console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host rejected this client certificate. Re-pairing is required!', this);
+      } else if (error == -100) { // GS_CERT_MISMATCH
+        // The server public-key pin changed. This proves reachability, but does
+        // not prove that the server revoked this client's pairing credentials.
+        this.online = true;
+        this._statusVerified = true;
+        console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host certificate no longer matches the pinned server key.', this);
       }
       return Promise.reject(error);
     }.bind(this));
@@ -392,10 +406,23 @@ NvHTTP.prototype = {
       this._consecutivePollFailures = 0;
       this.online = true;
       finishPoll();
-    }.bind(this), function() {
-      if (++this._consecutivePollFailures >= 2) {
+    }.bind(this), function(error, reachableAddress) {
+      if (error == -101 || error == -100) {
+        // refreshServerInfoAtAddress() already updated the shared reachability
+        // state. Only -101 changes paired=false; -100 is a server-key pin
+        // mismatch and must not be mistaken for client-certificate revocation.
+        this._consecutivePollFailures = 0;
+        if (reachableAddress) {
+          var reachableUrlAddress = formatAddressForUrl(reachableAddress);
+          this.address = reachableAddress;
+          this._baseUrlHttps = 'https://' + reachableUrlAddress + ':' + this.httpsPort;
+          this._baseUrlHttp = 'http://' + reachableUrlAddress + ':' + this.httpPort;
+        }
+      } else {
+        // A single failed connectivity check is enough to mark this host offline.
+        // Keep its app-list cache: a transient outage does not make that data stale.
+        this._consecutivePollFailures++;
         this.online = false;
-        this._memCachedApplist = null;
       }
       finishPoll();
     }.bind(this));
@@ -437,16 +464,28 @@ NvHTTP.prototype = {
     addCandidate(this.externalIP);
     addCandidate(this.userEnteredAddress);
 
+    // A rejected client certificate is an authorization result. A server-key
+    // pin mismatch is a separate security condition and must not clear pairing.
+    var rejectedClientCertificateAddress = null;
+    var serverCertificateMismatchAddress = null;
     var tryNext = function(index) {
       if (index >= candidates.length) {
-        console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
-        onFailure();
+        if (rejectedClientCertificateAddress) {
+          onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED
+        } else if (serverCertificateMismatchAddress) {
+          onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH
+        } else {
+          console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
+          onFailure();
+        }
         return;
       }
       var addr = candidates[index];
       this.refreshServerInfoAtAddress(addr).then(function() {
         onSuccess(addr);
-      }.bind(this), function() {
+      }.bind(this), function(error) {
+        if (error == -101) rejectedClientCertificateAddress = addr;
+        else if (error == -100) serverCertificateMismatchAddress = addr;
         tryNext.call(this, index + 1);
       }.bind(this));
     }.bind(this);
@@ -1397,23 +1436,29 @@ NvHTTP.prototype = {
   },
 
   pair: function(randomNumber) {
-    return this.refreshServerInfo().then(function() {
-      if (this.paired && this.ppkstr) {
-        return true;
+    // Pairing is always a fresh authorization flow. Never present credentials
+    // retained from an earlier pairing, even if a public-key pin is available.
+    var urlAddr = formatAddressForUrl(this.address);
+    var publicServerInfoUrl = 'http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr();
+    return this._openUrlWithTimeout(publicServerInfoUrl, null).then(function(ret) {
+      var parsed = this._parseServerInfo(ret);
+      if (!parsed) {
+        return Promise.reject("Failed to parse server info from HTTP before pairing");
       }
       return sendMessage('pair', [
         this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
-      ]).then(function(ppkstr) {
-        this.ppkstr = ppkstr;
-        return sendMessage('openUrl', [
-          this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', this.ppkstr, false, 5000
-        ]).catch(function(error) {
-          throw error;
-        }.bind(this)).then(function(ret) {
-          $xml = this._parseXML(ret);
-          this.paired = $xml.find('paired').html() == '1';
-          return this.paired;
-        }.bind(this));
+      ]);
+    }.bind(this)).then(function(newPpkstr) {
+      // Replace the retained pin only with credentials generated for this pairing.
+      this.ppkstr = newPpkstr;
+      this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
+      return sendMessage('openUrl', [
+        this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', newPpkstr, false, 5000
+      ]).then(function(ret) {
+        $xml = this._parseXML(ret);
+        this.paired = $xml.find('paired').html() == '1';
+        if (this.paired && typeof saveHosts === 'function') saveHosts();
+        return this.paired;
       }.bind(this));
     }.bind(this));
   },

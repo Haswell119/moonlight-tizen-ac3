@@ -21,6 +21,7 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 - **Statistics Overlay:** Fixed an issue that caused the host-client latency graph to be displayed when data was unavailable because the host did not provide it.
 - **Start of streams:** The startup process has been optimized and accelerated by eliminating redundant background network queries and, in the case of the native engine, delegating responsibility for credentials to the appropriate location.
 - **Black screen with the EMSS Engine:** Fixed an issue that could cause an aborted stream to continue playing in the player due to an incorrect format, resulting in a completely black screen. This abnormal situation is now detected, and the player correctly returns to the interface, displaying an error dialog.
+- **Host pairing states:** Now, when a device's credentials are revoked on the host side, that state is correctly identified and displayed on the card as “unpaired” instead of “disconnected,” as was previously the case.
 
 ## v1.3.5
 

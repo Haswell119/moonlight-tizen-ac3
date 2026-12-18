@@ -61,7 +61,12 @@ static uint32_t s_VideoFormat = 0;
 static uint32_t s_Width = 0;
 static uint32_t s_Height = 0;
 static uint32_t s_Framerate = 0;
-// Packed SPS codec identifier: profile_idc, constraint flags, level_idc.
+// Normalized codec descriptor populated only from the received SPS/Sequence Header.
+static std::atomic<uint32_t> s_VideoCodecFamily{0}; // 1=H.264, 2=HEVC, 3=AV1
+static std::atomic<uint32_t> s_VideoProfileIdc{0};
+static std::atomic<uint32_t> s_VideoLevelIdc{0};
+static std::atomic<uint32_t> s_VideoBitDepth{0};
+// Retained for the H.264 SPS constraint flags used to identify level 1b.
 static std::atomic<uint32_t> s_H264CodecId{0};
 
 static std::vector<unsigned char> s_DecodeBuffer;
@@ -1536,16 +1541,24 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   uint8_t levelIdc = 0;
   std::string hevcCodecString;
   std::string av1CodecString;
-  if ((s_VideoFormat & VIDEO_FORMAT_H264) &&
-      !ExtractH264SpsCodecParameters(decodeUnit, profileIdc, constraintFlags, levelIdc)) {
+
+  // Parse all supported sequence headers from the received IDR. Negotiated
+  // videoFormat remains relevant to track registration, but never selects the
+  // codec identity later shown by the statistics overlay.
+  const bool hasH264Sps = ExtractH264SpsCodecParameters(
+    decodeUnit, profileIdc, constraintFlags, levelIdc);
+  const bool hasHevcSps = ExtractHevcSpsCodecString(decodeUnit, hevcCodecString);
+  const bool hasAv1SequenceHeader =
+    ExtractAv1SequenceHeaderCodecString(decodeUnit, av1CodecString);
+
+  if ((s_VideoFormat & VIDEO_FORMAT_H264) && !hasH264Sps) {
     ClLogMessage("Unable to extract profile_idc, constraint flags and level_idc from the first H.264 SPS\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
     return nullptr;
   }
 
-  if ((s_VideoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) &&
-      !ExtractHevcSpsCodecString(decodeUnit, hevcCodecString)) {
+  if ((s_VideoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) && !hasHevcSps) {
     ClLogMessage("Unable to extract profile_tier_level from the first HEVC SPS\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
@@ -1553,7 +1566,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   }
 
   if ((s_VideoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) &&
-      !ExtractAv1SequenceHeaderCodecString(decodeUnit, av1CodecString)) {
+      !hasAv1SequenceHeader) {
     ClLogMessage("Unable to extract codec parameters from the AV1 Sequence Header OBU\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
@@ -1578,12 +1591,43 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     return nullptr;
   }
 
-  if (s_VideoFormat & VIDEO_FORMAT_H264) {
+  // Publish only the descriptor parsed from the actual sequence header.
+  if (hasH264Sps) {
     const uint32_t codecId =
       (static_cast<uint32_t>(profileIdc) << 16) |
       (static_cast<uint32_t>(constraintFlags) << 8) |
       static_cast<uint32_t>(levelIdc);
     s_H264CodecId.store(codecId, std::memory_order_release);
+    s_VideoCodecFamily.store(1, std::memory_order_release);
+    s_VideoProfileIdc.store(profileIdc, std::memory_order_release);
+    s_VideoLevelIdc.store(levelIdc, std::memory_order_release);
+  } else if (hasHevcSps) {
+    unsigned int profile = 0, level = 0;
+    char tier = 0;
+    if (std::sscanf(hevcCodecString.c_str(), "hev1.%*[^.].%*[^.].%c%u",
+                    &tier, &level) == 2) {
+      const size_t firstDot = hevcCodecString.find('.');
+      const size_t secondDot = hevcCodecString.find('.', firstDot + 1);
+      if (firstDot != std::string::npos && secondDot != std::string::npos) {
+        std::string profileToken = hevcCodecString.substr(firstDot + 1, secondDot - firstDot - 1);
+        const char* profileStart = profileToken.c_str();
+        if (*profileStart >= 'A' && *profileStart <= 'C') ++profileStart;
+        profile = static_cast<unsigned int>(std::strtoul(profileStart, nullptr, 10));
+        s_VideoCodecFamily.store(2, std::memory_order_release);
+        s_VideoProfileIdc.store(profile, std::memory_order_release);
+        s_VideoLevelIdc.store(level, std::memory_order_release);
+      }
+    }
+  } else if (hasAv1SequenceHeader) {
+    unsigned int profile = 0, level = 0, depth = 0;
+    char tier = 0;
+    if (std::sscanf(av1CodecString.c_str(), "av01.%u.%u%c.%u",
+                    &profile, &level, &tier, &depth) == 4) {
+      s_VideoCodecFamily.store(3, std::memory_order_release);
+      s_VideoProfileIdc.store(profile, std::memory_order_release);
+      s_VideoLevelIdc.store(level, std::memory_order_release);
+      s_VideoBitDepth.store(depth, std::memory_order_release);
+    }
   }
   if (!LiPublishVideoBootstrapFrame(frameHandle, decodeUnit)) {
     LiDiscardVideoFrame(frameHandle);
@@ -1637,6 +1681,10 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
   // Set the video format, video resolution and video frame rate based on the input parameters
   s_VideoFormat = videoFormat;
   s_H264CodecId.store(0, std::memory_order_release);
+  s_VideoCodecFamily.store(0, std::memory_order_release);
+  s_VideoProfileIdc.store(0, std::memory_order_release);
+  s_VideoLevelIdc.store(0, std::memory_order_release);
+  s_VideoBitDepth.store(0, std::memory_order_release);
   s_Width = width;
   s_Height = height;
   s_Framerate = redrawRate;
@@ -2264,40 +2312,52 @@ void MoonlightInstance::FormatVideoSessionInfo(char* output, int length) {
 
   std::string videoCodecStorage;
   const char* videoCodec = "UNKNOWN";
-  switch (s_VideoFormat) {
-    case VIDEO_FORMAT_H264: {
-      videoCodecStorage = "H.264";
-      const uint32_t codecId = s_H264CodecId.load(std::memory_order_acquire);
-      if (codecId != 0) {
-        const uint8_t constraintFlags = static_cast<uint8_t>((codecId >> 8) & 0xFF);
-        const uint8_t levelIdc = static_cast<uint8_t>(codecId & 0xFF);
-        const char* levelName = GetH264LevelName(levelIdc, constraintFlags);
-        if (levelName != nullptr) {
-          videoCodecStorage += " L";
-          videoCodecStorage += levelName;
-        } else {
-          char unknownLevel[32];
-          snprintf(unknownLevel, sizeof(unknownLevel), " (level_idc 0x%02X)", levelIdc);
-          videoCodecStorage += unknownLevel;
-        }
-      }
-      videoCodec = videoCodecStorage.c_str();
-      break;
+  const uint32_t family = s_VideoCodecFamily.load(std::memory_order_acquire);
+  const uint32_t profile = s_VideoProfileIdc.load(std::memory_order_acquire);
+  const uint32_t level = s_VideoLevelIdc.load(std::memory_order_acquire);
+  const uint32_t bitDepth = s_VideoBitDepth.load(std::memory_order_acquire);
+  if (family == 1) {
+    const uint32_t codecId = s_H264CodecId.load(std::memory_order_acquire);
+    const uint8_t constraints = static_cast<uint8_t>((codecId >> 8) & 0xFF);
+    const char* profileName = profile == 66 ? "Baseline" : profile == 77 ? "Main" :
+      profile == 88 ? "Extended" : profile == 100 ? "High" :
+      profile == 110 ? "High 10" : profile == 122 ? "High 4:2:2" :
+      profile == 244 ? "High 4:4:4" : nullptr;
+    videoCodecStorage = "H.264 ";
+    videoCodecStorage += profileName ? profileName : "Profile " + std::to_string(profile);
+    if (level) {
+      const char* levelName = GetH264LevelName(static_cast<uint8_t>(level), constraints);
+      videoCodecStorage += " L";
+      videoCodecStorage += levelName ? levelName : std::to_string(level);
     }
-    case VIDEO_FORMAT_H265:
-      videoCodec = "HEVC";
-      break;
-    case VIDEO_FORMAT_H265_MAIN10:
-      videoCodec = LiGetCurrentHostDisplayHdrMode() ? "HEVC 10-bit HDR" : "HEVC 10-bit SDR";
-      break;
-    case VIDEO_FORMAT_AV1_MAIN8:
-      videoCodec = "AV1";
-      break;
-    case VIDEO_FORMAT_AV1_MAIN10:
-      videoCodec = LiGetCurrentHostDisplayHdrMode() ? "AV1 10-bit HDR" : "AV1 10-bit SDR";
-      break;
-    default:
-      break;
+    videoCodec = videoCodecStorage.c_str();
+  } else if (family == 2) {
+    const char* profileName = profile == 1 ? "Main" : profile == 2 ? "Main 10" :
+      profile == 3 ? "Main Still Picture" : nullptr;
+    videoCodecStorage = "HEVC ";
+    videoCodecStorage += profileName ? profileName : "Profile " + std::to_string(profile);
+    if (level) {
+      videoCodecStorage += " L";
+      videoCodecStorage += std::to_string(level / 30);
+      videoCodecStorage += ".";
+      videoCodecStorage += std::to_string((level % 30) / 3);
+    }
+    videoCodec = videoCodecStorage.c_str();
+  } else if (family == 3) {
+    const char* profileName = profile == 0 ? "Main" : profile == 1 ? "High" :
+      profile == 2 ? "Professional" : nullptr;
+    videoCodecStorage = "AV1 ";
+    videoCodecStorage += profileName ? profileName : "Profile " + std::to_string(profile);
+    if (level) {
+      videoCodecStorage += " L";
+      videoCodecStorage += std::to_string(level);
+    }
+    if (bitDepth) {
+      videoCodecStorage += " ";
+      videoCodecStorage += std::to_string(bitDepth);
+      videoCodecStorage += "-bit";
+    }
+    videoCodec = videoCodecStorage.c_str();
   }
   append("Video stream: %ux%u (Codec: %s)\n",
     s_Width, s_Height, videoCodec);
@@ -2568,10 +2628,11 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       const bool captureTimingSupported = instance->m_HostUsageStatsEnabled &&
         LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
       const std::string sessionInfoMessage =
-        std::string("StatsSessionInfoMsg: v1|") +
+        std::string("StatsSessionInfoMsg: v2|") +
         std::to_string(instance->m_StatsLayoutSessionId) + "|" +
         (captureTimingSupported ? "1|" : "0|") +
-        (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1\n" : "0\n") +
+        (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1|" : "0|") +
+        (LiGetCurrentHostDisplayHdrMode() ? "1\n" : "0\n") +
         sessionInfo;
       if (!postIfCurrent(sessionInfoMessage)) continue;
       instance->m_PerformanceStatsSessionInfoSent.store(true, std::memory_order_relaxed);

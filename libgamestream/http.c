@@ -32,6 +32,35 @@
 extern X509 *g_Cert;
 extern EVP_PKEY *g_PrivateKey;
 
+/* The request-local flag is passed through CURLOPT_SSL_CTX_DATA and attached
+ * to the SSL_CTX, keeping concurrent TLS handshakes fully independent. */
+static void ssl_info_callback(const SSL* ssl, int where, int ret)
+{
+  const char* alert_description;
+  SSL_CTX* ctx;
+  int* client_certificate_rejected;
+
+  if ((where & SSL_CB_READ) == 0 || (where & SSL_CB_ALERT) == 0) return;
+
+  ctx = SSL_get_SSL_CTX(ssl);
+  client_certificate_rejected = ctx != NULL ? (int*)SSL_CTX_get_app_data(ctx) : NULL;
+  if (client_certificate_rejected == NULL) return;
+
+  alert_description = SSL_alert_desc_string_long(ret);
+  if (alert_description == NULL) return;
+
+  if (strcmp(alert_description, "bad certificate") == 0 ||
+      strcmp(alert_description, "unsupported certificate") == 0 ||
+      strcmp(alert_description, "certificate revoked") == 0 ||
+      strcmp(alert_description, "certificate expired") == 0 ||
+      strcmp(alert_description, "certificate unknown") == 0 ||
+      strcmp(alert_description, "unknown CA") == 0 ||
+      strcmp(alert_description, "access denied") == 0 ||
+      strcmp(alert_description, "certificate required") == 0) {
+    *client_certificate_rejected = 1;
+  }
+}
+
 static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp)
 {
   size_t realsize = size * nmemb;
@@ -51,7 +80,10 @@ static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp
 static CURLcode sslctx_function(CURL * curl, void * sslctx, void * parm)
 {
     SSL_CTX* ctx = (SSL_CTX*)sslctx;
-    
+
+    SSL_CTX_set_app_data(ctx, parm);
+    SSL_CTX_set_info_callback(ctx, ssl_info_callback);
+
     if(!SSL_CTX_use_certificate(ctx, g_Cert))
         printf("SSL_CTX_use_certificate problem\n");
     
@@ -66,6 +98,7 @@ volatile int g_CancelHttpRequest = 0;
 struct _HTTP_REQUEST_CONTEXT {
   pthread_mutex_t mutex;
   int cancelled;
+  int tls_client_certificate_rejected;
   CURL* curl;
 };
 
@@ -146,6 +179,10 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   char* resolve_string = NULL;
   struct curl_slist *resolve_list = NULL;
   char curl_error_buffer[CURL_ERROR_SIZE] = {0};
+  int one_shot_tls_client_certificate_rejected = 0;
+  int* tls_client_certificate_rejected = context != NULL
+      ? &context->tls_client_certificate_rejected
+      : &one_shot_tls_client_certificate_rejected;
 
   if (context == NULL) {
     http_reset_cancel();
@@ -164,7 +201,9 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curl_error_buffer);
   curl_easy_setopt(curl, CURLOPT_CAINFO, "/curl/ca-bundle.crt");
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _write_curl);
-  curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+  /* Read error response bodies so explicit GameStream authorization failures
+   * can be distinguished from generic HTTP errors below. */
+  curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, _progress_callback);
   if (context != NULL) {
@@ -173,7 +212,9 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
       curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout_ms);
     }
   }
+  *tls_client_certificate_rejected = 0;
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
+  curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, tls_client_certificate_rejected);
   if (context == NULL) {
     // Preserve the legacy isolation behavior for ordinary Moonlight requests.
     curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
@@ -254,10 +295,32 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   }
 
   CURLcode res = curl_easy_perform(curl);
+  long http_response_code = 0;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_response_code);
+
+  /* Sunshine's HTTPS /serverinfo failure response is an explicit second
+   * confirmation. Its plain HTTP /serverinfo deliberately reports PairStatus=0
+   * for every client and therefore cannot confirm a revocation. */
+  const int is_serverinfo_request =
+      strncmp(url, "https://", 8) == 0 && strstr(url, "/serverinfo") != NULL;
+  const int has_certificate_verification_failure =
+      data->memory != NULL &&
+      strstr(data->memory, "Certificate verification failed") != NULL;
+  const int sunshine_certificate_rejection =
+      is_serverinfo_request &&
+      has_certificate_verification_failure &&
+      (strstr(data->memory, "status_code=\"401\"") != NULL ||
+       http_response_code == 401);
 
   if (res == CURLE_SSL_PINNEDPUBKEYNOTMATCH) {
+    /* This is a server public-key pin mismatch, not client authorization
+     * revocation. Keep it separate from GS_CLIENT_CERT_REJECTED. */
     ret = GS_CERT_MISMATCH;
+  } else if (*tls_client_certificate_rejected || sunshine_certificate_rejection) {
+    ret = GS_CLIENT_CERT_REJECTED;
   } else if (res != CURLE_OK) {
+    ret = GS_FAILED;
+  } else if (http_response_code >= 400) {
     ret = GS_FAILED;
   } else if (data->memory == NULL) {
     ret = GS_OUT_OF_MEMORY;

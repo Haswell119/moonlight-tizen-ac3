@@ -445,8 +445,7 @@ static void *video_transport_consumer(void *unused)
                              observed_transitioning, observed_paused, observed_stopping);
                 }
             }
-            if (entry.hdr_active &&
-                (__atomic_load_n(&esplus_stats.video_format, __ATOMIC_RELAXED) & VIDEO_FORMAT_H265_MAIN10))
+            if (entry.hdr_active)
                 __atomic_store_n(&esplus_stats.video_hdr_active, 1, __ATOMIC_RELAXED);
             if (entry.collect_stats) {
                 __atomic_fetch_add(&esplus_stats.video_frames_rendered, 1, __ATOMIC_RELAXED);
@@ -1042,6 +1041,11 @@ void VidEsplus_ResetAfterPlayerRebuild(void)
     __atomic_store_n(&esplus_stats.video_width, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_height, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_fps, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_codec_family, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_profile_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_level_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_constraint_flags, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.h264_level_idc, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&s_video_rebuild_reset_pending, 1, __ATOMIC_RELEASE);
     /* Keep the feeder paused until the replacement player has its streams registered and prepare requested. */
     MLT_DIAG("video overlay and stream metadata restored after ESPlus player rebuild");
@@ -1074,23 +1078,66 @@ static void record_host_latency(uint32_t latency)
         &esplus_stats.host_latency_window_max, &current, latency, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
 }
 
-static void capture_h264_level(const uint8_t *data, size_t length)
+static int codec_bits_read(const uint8_t *data, size_t length, size_t *bit,
+                           unsigned count, uint32_t *value)
+{
+    unsigned i;
+    uint32_t result = 0;
+    if (!data || !bit || !value || count > 32 ||
+        *bit > length * 8 || count > length * 8 - *bit) return 0;
+    for (i = 0; i < count; ++i, ++*bit)
+        result = (result << 1) | ((data[*bit / 8] >> (7 - (*bit % 8))) & 1);
+    *value = result;
+    return 1;
+}
+
+static void capture_video_sps(const uint8_t *data, size_t length)
 {
     size_t i;
-    if (!data || length < 7) return;
+    if (!data || length < 7 ||
+        __atomic_load_n(&esplus_stats.video_codec_family, __ATOMIC_RELAXED) != 0) return;
     for (i = 0; i + 6 < length; ++i) {
-        size_t nal;
-        if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1)
-            nal = i + 3;
-        else if (i + 7 < length && data[i] == 0 && data[i + 1] == 0 &&
-                 data[i + 2] == 0 && data[i + 3] == 1)
-            nal = i + 4;
-        else
-            continue;
+        size_t nal, rbsp_len = 0, bit = 0, j;
+        uint8_t nal_type;
+        uint8_t rbsp[512];
+        uint32_t profile = 0, level = 0, ignored = 0;
+        if (data[i] != 0 || data[i + 1] != 0) continue;
+        if (data[i + 2] == 1) nal = i + 3;
+        else if (i + 3 < length && data[i + 2] == 0 && data[i + 3] == 1) nal = i + 4;
+        else continue;
+        if (nal >= length) continue;
+        nal_type = (uint8_t)((data[nal] >> 1) & 0x3f);
         if ((data[nal] & 0x1f) == 7 && nal + 3 < length) {
+            __atomic_store_n(&esplus_stats.video_codec_family, 1, __ATOMIC_RELAXED);
+            __atomic_store_n(&esplus_stats.video_profile_idc, data[nal + 1], __ATOMIC_RELAXED);
+            __atomic_store_n(&esplus_stats.video_level_idc, data[nal + 3], __ATOMIC_RELAXED);
+            __atomic_store_n(&esplus_stats.video_constraint_flags, data[nal + 2], __ATOMIC_RELAXED);
             __atomic_store_n(&esplus_stats.h264_level_idc, data[nal + 3], __ATOMIC_RELAXED);
             return;
         }
+        if (nal_type != 33 || nal + 2 >= length) continue;
+        /* Remove emulation-prevention bytes from the HEVC SPS RBSP. */
+        for (j = nal + 2; j < length && rbsp_len < sizeof(rbsp); ++j) {
+            if (j >= nal + 4 && data[j] == 3 && data[j - 1] == 0 && data[j - 2] == 0)
+                continue;
+            rbsp[rbsp_len++] = data[j];
+        }
+        /* sps_video_parameter_set_id, max_sub_layers_minus1, temporal nesting,
+         * then general_profile_tier_level.profile_idc and level_idc. */
+        if (!codec_bits_read(rbsp, rbsp_len, &bit, 4, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 3, &ignored) || ignored > 6 ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 1, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 2, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 1, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 5, &profile) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 32, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 32, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 16, &ignored) ||
+            !codec_bits_read(rbsp, rbsp_len, &bit, 8, &level) || !profile || !level) return;
+        __atomic_store_n(&esplus_stats.video_codec_family, 2, __ATOMIC_RELAXED);
+        __atomic_store_n(&esplus_stats.video_profile_idc, profile, __ATOMIC_RELAXED);
+        __atomic_store_n(&esplus_stats.video_level_idc, level, __ATOMIC_RELAXED);
+        return;
     }
 }
 
@@ -1337,6 +1384,10 @@ static int VidDecSetup_(int videoFormat, int width, int height,
     __atomic_store_n(&esplus_stats.video_height, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_fps, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.h264_level_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_codec_family, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_profile_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_level_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_constraint_flags, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_bytes_received, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_codec, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_channels, 0, __ATOMIC_RELAXED);
@@ -1666,9 +1717,8 @@ static int VidDecSubmit(PDECODE_UNIT du)
      * arrive in the initial IDR before performance-stat collection is enabled,
      * so inspect video access units independently of collect_stats.
      */
-    if ((s_video_format & VIDEO_FORMAT_MASK_H264) &&
-        __atomic_load_n(&esplus_stats.h264_level_idc, __ATOMIC_RELAXED) == 0)
-        capture_h264_level(payload->data, offset);
+    if (__atomic_load_n(&esplus_stats.video_codec_family, __ATOMIC_RELAXED) == 0)
+        capture_video_sps(payload->data, offset);
     if (collect_stats && __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE)) {
         uint64_t decode_end_us = LiGetMicroseconds();
         if (du->enqueueTimeUs >= du->receiveTimeUs)

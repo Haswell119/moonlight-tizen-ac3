@@ -135,10 +135,12 @@ typedef struct ml_engine_stream_info {
   uint32_t audio_fec_recovered, audio_fec_failed, audio_fec_out_of_order;
   float video_fps_total;
   int32_t encryption_status;
-  uint32_t video_hdr_active; /* 1 only after ESPlus accepts an HDR-active HEVC Main10 packet. */
+  uint32_t video_hdr_active; /* 1 after ESPlus accepts a frame marked HDR-active by the host. */
   uint32_t audio_input_codec; /* Original compressed input: 1=OPUS, 2=AC-3, 3=E-AC-3. */
   uint32_t average_frame_queue_delay_us;
   uint32_t frame_queue_delay_sample_count;
+  /* SPS-derived codec metadata: 1=H.264, 2=HEVC; zero until parsed. */
+  uint32_t video_codec_family, video_profile_idc, video_level_idc, video_constraint_flags;
 } ml_engine_stream_info;
 int ml_engine_get_stream_info(ml_engine_stream_info *out);
 

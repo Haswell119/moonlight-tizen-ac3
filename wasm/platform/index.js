@@ -1883,11 +1883,18 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
     host._statusVerified = true;
   }, function(failedRefreshInfo) {
     if (isCurrentCycle()) {
-      // A failed status refresh means the host cannot currently be confirmed
-      // online. Mark it offline without changing its persisted pairing state.
-      host.online = false;
+      if (failedRefreshInfo == -101 || failedRefreshInfo == -100) {
+        // The host is reachable. -101 is an explicit client-certificate
+        // rejection; -100 is only a server public-key pin mismatch.
+        refreshServerInfoSucceeded = true;
+      } else {
+        // A transport failure means the host cannot currently be confirmed
+        // online. Preserve its pairing state because no credential decision
+        // could be obtained from the host.
+        host.online = false;
+        console.warn('%c[index.js, beginBackgroundPollingOfHost]', 'color: orange;', 'Server info refresh failed; marking host offline while preserving its pairing state:', failedRefreshInfo, host.hostname, host.address);
+      }
       host._statusVerified = true;
-      console.warn('%c[index.js, beginBackgroundPollingOfHost]', 'color: orange;', 'Server info refresh failed; marking host offline while preserving its pairing state:', failedRefreshInfo, host.hostname, host.address);
     }
   }).then(function() {
     host._backgroundStatusRefreshCount = Math.max(0, (host._backgroundStatusRefreshCount || 1) - 1);
@@ -1913,11 +1920,16 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
           returnedHost._statusVerified = true;
           updateHostStatusIndicator(returnedHost);
 
-          // If the host shown in Apps goes offline, return to Hosts.
-          if (!returnedHost.online &&
+          // Leave Apps only when the host whose app list is visible becomes
+          // unreachable or revokes this client's authorization. Other hosts may
+          // update their own status without changing the current view.
+          if ((!returnedHost.online || !returnedHost.paired) &&
               api === returnedHost &&
               $('#game-grid').is(':visible') &&
               $('#hosts-carousel-viewport').is(':hidden')) {
+            // A revoked authorization makes the cached app list untrustworthy.
+            // A connectivity failure alone must preserve it for the next visit.
+            if (!returnedHost.paired) returnedHost._memCachedApplist = null;
             showHostsMode(true);
             Navigation.change(Views.Hosts);
             Navigation.start();
@@ -10903,10 +10915,10 @@ function updateDolbyAudioAdvancedSettings() {
   const savedLayout = preferences && (
     preferences.dolbyChannelLayout51 ||
     (availableLayouts.indexOf(preferences.dolbyChannelLayout) !== -1
-      ? preferences.dolbyChannelLayout : 'Discrete')
+      ? preferences.dolbyChannelLayout : 'Stereo')
   );
-  const effectiveLayout = layoutVisible && availableLayouts.indexOf(savedLayout) !== -1
-    ? savedLayout : 'Discrete';
+  const effectiveLayout = availableLayouts.indexOf(savedLayout) !== -1
+    ? savedLayout : 'Stereo';
   $('.dolbyChannelLayoutMenu li[data-value="7_1"]')
     .show()
     .attr('aria-hidden', 'false');
@@ -10924,7 +10936,7 @@ function updateDolbyAudioAdvancedSettings() {
 function saveDolbyChannelLayout() {
   const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'];
-  const value = String($(this).data('value') || 'Discrete');
+  const value = String($(this).data('value') || 'Stereo');
   if (availableLayouts.indexOf(value) === -1 ||
       !$('#dolbyChannelLayoutOption').is(':visible')) return;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
@@ -12265,7 +12277,7 @@ function applyPersistedPreferenceToSnapshot(key, value) {
   var activeLayout = configSummarySnapshot.audioConfig === 'Stereo'
     ? preferences.dolbyChannelLayoutStereo : preferences.dolbyChannelLayout51;
   preferences.dolbyChannelLayout = activeLayout ||
-    (configSummarySnapshot.audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
+    'Stereo';
   configSummarySnapshot.dolbyChannelLayout = preferences.dolbyChannelLayout;
 }
 
@@ -12312,9 +12324,10 @@ function readStreamingSettingsSnapshot() {
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault, legacyMode: false,
       disableWarnings: false, performanceStats: false, hostUsageStats: false,
-      dolbyChannelLayout: 'Discrete',
+      dolbyChannelLayout: 'Stereo',
+      // A fresh installation starts with a stereo speaker layout.
       dolbyChannelLayoutStereo: 'Stereo',
-      dolbyChannelLayout51: 'Discrete',
+      dolbyChannelLayout51: 'Stereo',
       streamingEngine: 'EMSS', optimizeBitrate: true,
       performanceStatsPosition: 'top-left', streamTransitionBackground: true,
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
@@ -12323,7 +12336,8 @@ function readStreamingSettingsSnapshot() {
     if (stored.dolbyChannelLayout51 == null && stored.dolbyChannelLayout != null) {
       var legacyLayout = String(stored.dolbyChannelLayout);
       defaults.dolbyChannelLayout51 =
-        ['Normal', 'Back', 'Discrete'].indexOf(legacyLayout) !== -1 ? legacyLayout : 'Discrete';
+        ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'].indexOf(legacyLayout) !== -1
+        ? legacyLayout : 'Stereo';
     }
     var missingKeys = Object.keys(defaults).filter(function(key) {
       return stored[key] == null;
@@ -12388,7 +12402,7 @@ function readStreamingSettingsSnapshot() {
     var activeDolbyChannelLayout = audioConfig === 'Stereo'
       ? values.dolbyChannelLayoutStereo : values.dolbyChannelLayout51;
     values.dolbyChannelLayout = activeDolbyChannelLayout ||
-      (audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
+      'Stereo';
     var snapshot = {
       preferences: values,
       resolution: resolution,

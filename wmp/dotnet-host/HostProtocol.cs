@@ -1612,24 +1612,37 @@ namespace MoonlightWmpHost
                                                 int requestedAudioQuality, int hostReportedAudioQuality)
         {
             var text = new System.Text.StringBuilder(256);
-            string codec;
-            if ((stream.VideoFormat & 0x000Fu) != 0)
+            string codec = "UNKNOWN";
+            if (stream.VideoCodecFamily == 1)
             {
-                codec = "H.264";
-                if (stream.H264LevelIdc != 0)
-                    codec += " L" + (stream.H264LevelIdc / 10).ToString(CultureInfo.InvariantCulture) + "." +
-                        (stream.H264LevelIdc % 10).ToString(CultureInfo.InvariantCulture);
+                string profile = stream.VideoProfileIdc == 66 ? "Baseline" :
+                    stream.VideoProfileIdc == 77 ? "Main" :
+                    stream.VideoProfileIdc == 88 ? "Extended" :
+                    stream.VideoProfileIdc == 100 ? "High" :
+                    stream.VideoProfileIdc == 110 ? "High 10" :
+                    stream.VideoProfileIdc == 122 ? "High 4:2:2" :
+                    stream.VideoProfileIdc == 244 ? "High 4:4:4" : "Profile " +
+                    stream.VideoProfileIdc.ToString(CultureInfo.InvariantCulture);
+                codec = "H.264 " + profile;
+                if (stream.VideoLevelIdc != 0)
+                {
+                    string level = stream.VideoLevelIdc == 11 && (stream.VideoConstraintFlags & 0x10u) != 0
+                        ? "1b" : (stream.VideoLevelIdc / 10).ToString(CultureInfo.InvariantCulture) + "." +
+                          (stream.VideoLevelIdc % 10).ToString(CultureInfo.InvariantCulture);
+                    codec += " L" + level;
+                }
             }
-            else if ((stream.VideoFormat & 0x0F00u) != 0)
-                codec = stream.VideoHdrActive != 0
-                    ? "HEVC 10-bit HDR"
-                    : ((stream.VideoFormat & 0xAA00u) != 0 ? "HEVC 10-bit SDR" : "HEVC");
-            else if ((stream.VideoFormat & 0xF000u) != 0)
-                codec = (stream.VideoFormat & 0xAA00u) != 0
-                    ? (stream.VideoHdrActive != 0 ? "AV1 10-bit HDR" : "AV1 10-bit SDR")
-                    : "AV1";
-            else
-                codec = "UNKNOWN";
+            else if (stream.VideoCodecFamily == 2)
+            {
+                string profile = stream.VideoProfileIdc == 1 ? "Main" :
+                    stream.VideoProfileIdc == 2 ? "Main 10" :
+                    stream.VideoProfileIdc == 3 ? "Main Still Picture" :
+                    "Profile " + stream.VideoProfileIdc.ToString(CultureInfo.InvariantCulture);
+                codec = "HEVC " + profile;
+                if (stream.VideoLevelIdc != 0)
+                    codec += " L" + (stream.VideoLevelIdc / 30).ToString(CultureInfo.InvariantCulture) + "." +
+                        ((stream.VideoLevelIdc % 30) / 3).ToString(CultureInfo.InvariantCulture);
+            }
 
             text.Append("Video stream: ")
                 .Append(stream.VideoWidth.ToString(CultureInfo.InvariantCulture)).Append('x')
@@ -2357,9 +2370,10 @@ namespace MoonlightWmpHost
                             requestedAudioQuality != lastSessionRequestedAudioQuality ||
                             hostReportedAudioQuality != lastSessionHostReportedAudioQuality)
                         {
-                            string sessionInfo = "StatsSessionInfoMsg: v1|" +
+                            string sessionInfo = "StatsSessionInfoMsg: v2|" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
-                                (request.HostUsageStatsEnabled && captureTiming.Supported != 0 ? "1|0\n" : "0|0\n") +
+                                (request.HostUsageStatsEnabled && captureTiming.Supported != 0 ? "1|0|" : "0|0|") +
+                                (streamInfo.VideoHdrActive != 0 ? "1\n" : "0\n") +
                                 FormatSessionInfo(request, streamInfo,
                                     requestedAudioQuality, hostReportedAudioQuality);
                             if (SendStatsEventIfEnabled(appId, remotePort, sessionInfo, null))

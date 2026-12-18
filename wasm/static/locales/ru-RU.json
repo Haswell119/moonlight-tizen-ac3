@@ -251,6 +251,7 @@
   "Enable audio sync": "Включить синхронизацию звука",
   "Enable frame pacing": "Включить синхронизацию кадров",
   "Enable video synchronization": "Включить синхронизацию видео",
+  "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.": "При включении видеодорожка пытается синхронизироваться с аудиочасами. При использовании встроенного движка рекомендуется оставить эту настройку выключенной.",
   "Enable full color range": "Включить полный цветовой диапазон",
   "Enable high dynamic range": "Включить расширенный динамический диапазон",
   "Enable navigation sounds": "Включить звуки навигации",

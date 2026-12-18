@@ -147,7 +147,7 @@ static int s_low_latency_video_sync_enabled;
 static volatile int s_game_mode_active;
 /*
  * ESPlus player-option flags, matching the TV binding and Vibelight definitions.
- * Modern mode always requests VIDEO, DISABLE_PREROLL, and DISABLE_VIDEO_QUALITY;
+ * Modern mode always requests VIDEO and DISABLE_PREROLL;
  * Game Mode, AudioSync, and VideoSync contribute only their explicitly configured
  * bits. If Game Mode is refused, the sole fallback removes GAME_MODE and preserves
  * every other bit.
@@ -193,7 +193,6 @@ static wmp_esplus_call_result_t esplus_apply_player_options(int legacy_mode,
     wmp_esplus_call_result_t result;
     const int modern_mode = ESPLUS_LOW_LATENCY_VIDEO |
         ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
-        ESPLUS_LOW_LATENCY_DISABLE_VIDEO_QUALITY |
         (s_low_latency_game_mode_enabled ? ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
         (s_low_latency_audio_enabled ? ESPLUS_LOW_LATENCY_AUDIO : 0) |
         (s_low_latency_video_sync_enabled ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC);

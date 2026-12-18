@@ -165,6 +165,8 @@ int ml_engine_video_sync_status(void);
 int ml_engine_low_latency_mode_active(void);
 /* True only when the ESPlus-accepted low-latency mask contains GAME_MODE. */
 int ml_engine_game_mode_active(void);
+/* True when the current ESPlus session explicitly selected Legacy mode. */
+int ml_engine_legacy_mode_active(void);
 /* Debug-only SET ABI validation: A=video, B=audio, C=sequential A/V, D=parallel A/V, E=repeated A/V. */
 /* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual
  * depth >= 1 second, 4=failed or not initialized. */

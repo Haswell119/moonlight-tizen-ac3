@@ -215,6 +215,7 @@ namespace MoonlightWmpHost
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
             internal int AudioSyncEnabled;
+            internal int VideoSyncEnabled;
             internal int PerformanceStats;
             internal int GameMode;
             internal int DisableWarnings;
@@ -585,6 +586,15 @@ namespace MoonlightWmpHost
                 if (!String.IsNullOrEmpty(audioSync) &&
                     !TryBool(audioSync, out value.AudioSyncEnabled))
                     invalidField = "audioSync";
+            }
+
+            if (invalidField == null)
+            {
+                string videoSync = Arg(bundle, "videoSync");
+                value.VideoSyncEnabled = 1; // Preserve synchronization for older clients.
+                if (!String.IsNullOrEmpty(videoSync) &&
+                    !TryBool(videoSync, out value.VideoSyncEnabled))
+                    invalidField = "videoSync";
             }
 
             if (invalidField == null)
@@ -2481,6 +2491,7 @@ namespace MoonlightWmpHost
                 nativeConfig.GameMode = request.GameMode;
                 nativeConfig.ReservedLowLatencyMode = 0;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
+                nativeConfig.VideoSyncEnabled = request.VideoSyncEnabled;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));
@@ -2510,9 +2521,10 @@ namespace MoonlightWmpHost
                     return;
                 }
 
-                bool lowLatencyModeActive = _engine.GetLowLatencyModeActive() != 0;
+                bool gameModeActive = _engine.GetGameModeActive != null &&
+                    _engine.GetGameModeActive() != 0;
                 Event(appId, remotePort, "GameModeStatus: " +
-                    (lowLatencyModeActive ? "1" : "0"), null);
+                    (gameModeActive ? "1" : "0"), null);
 
                 if (DateTime.UtcNow >= startupDeadline)
                 {

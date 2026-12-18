@@ -25,26 +25,25 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertIn("if (error == -100) certificateMismatchAddress = addr;", UTILS)
         self.assertIn("onFailure(-100, certificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
 
-    def test_poll_marks_revoked_credentials_unpaired_without_offlining_host(self):
+    def test_poll_does_not_duplicate_centralized_pairing_state_update(self):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
         mismatch = poll.index("if (error == -100)")
         offline = poll.index("else if (++this._consecutivePollFailures >= 2)")
         mismatch_branch = poll[mismatch:offline]
-        self.assertIn("this.paired = false;", mismatch_branch)
-        self.assertIn("this.online = true;", mismatch_branch)
+        self.assertNotIn("this.paired =", mismatch_branch)
+        self.assertNotIn("this.online =", mismatch_branch)
         self.assertIn("this._consecutivePollFailures = 0;", mismatch_branch)
-        self.assertNotIn("this.online = false;", mismatch_branch)
 
-    def test_initial_background_refresh_also_recognizes_revocation(self):
+    def test_initial_background_refresh_relies_on_centralized_host_state(self):
         start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")
         end = PLATFORM.index("}).then(function() {", start)
         initial_refresh = PLATFORM[start:end]
         self.assertIn("if (failedRefreshInfo == -100)", initial_refresh)
-        self.assertIn("host.paired = false;", initial_refresh)
-        self.assertIn("host.online = true;", initial_refresh)
         self.assertIn("refreshServerInfoSucceeded = true;", initial_refresh)
+        self.assertNotIn("host.paired =", initial_refresh)
+        self.assertNotIn("host.online =", initial_refresh)
 
     def test_existing_indicator_renders_unpaired_as_lock_and_offline_as_power_off(self):
         start = PLATFORM.index("function updateHostStatusIndicator(host)")

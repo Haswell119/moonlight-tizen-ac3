@@ -27,9 +27,10 @@ namespace MoonlightWmpHost
             public int DolbyPassthroughEnabled;
             public int PerformanceStatsEnabled, ConnectionWarningsEnabled;
             public int AudioPlaybackMode;
-            public int AudioSyncEnabled;
+            public int ReservedLowLatencyMode;
             public int ReservedFramePacingAbi;
             public int ReservedFramePacing;
+            public int AudioSyncEnabled;
         }
 
         [StructLayout(LayoutKind.Sequential)]

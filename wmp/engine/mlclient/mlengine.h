@@ -215,11 +215,13 @@ typedef struct ml_engine_session_config {
   int32_t connection_warnings_enabled;
   /* Appended for ABI compatibility: older callers default to direct mode. */
   int32_t audio_playback_mode;
-  /* Reuses the existing ABI slot; controls the ESPLUS_LOW_LATENCY_AUDIO flag. */
-  int32_t audio_sync_enabled;
+  /* Reserved ABI slot retained for compatibility with older callers. */
+  int32_t reserved_low_latency_mode;
   /* Reserved ABI slots retained to preserve the established session-config layout. */
   int32_t reserved_frame_pacing_abi;
   int32_t reserved_frame_pacing;
+  /* Appended field: older callers without it retain the previous audio mask. */
+  int32_t audio_sync_enabled;
 
 } ml_engine_session_config;
 int ml_engine_start_session_config(const ml_engine_session_config *config);

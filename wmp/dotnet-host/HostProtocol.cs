@@ -2479,6 +2479,7 @@ namespace MoonlightWmpHost
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
+                nativeConfig.ReservedLowLatencyMode = 0;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 

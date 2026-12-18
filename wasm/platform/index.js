@@ -10771,6 +10771,9 @@ function updateAudioBackendSettings() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   var backend = String(configSummarySnapshot && configSummarySnapshot.audioBackend ||
     (preferences && preferences.audioBackend) || 'EMSS');
+  var streamingEngine = String(configSummarySnapshot && configSummarySnapshot.streamingEngine ||
+    (preferences && preferences.streamingEngine) || 'EMSS');
+  var audioSyncAvailable = backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER';
 
   updateAudioConfigMenuAvailability();
   $('#audioConfigOption').show();
@@ -10778,13 +10781,11 @@ function updateAudioBackendSettings() {
 
   if (backend === 'EMSS') {
     $('#audioJitterOption').hide();
-    $('#audioSyncOption').show();
-    $('#audioSyncNativeNote').hide();
   } else {
-    $('#audioSyncOption').hide();
-    $('#audioSyncNativeNote').hide();
     $('#audioJitterOption').toggle(backend === 'WebAudio');
   }
+  $('#audioSyncOption').toggle(audioSyncAvailable);
+  $('#audioSyncNativeNote').hide();
 
   // Host channel negotiation is independent of Dolby and speaker-layout preferences.
   var pulseAudioSelected = configSummarySnapshot &&
@@ -10792,7 +10793,7 @@ function updateAudioBackendSettings() {
   setAudioButtonEnabled('#selectAudio', audioEnabled && !pulseAudioSelected);
   setAudioSwitchEnabled('#ac3AudioModeBtn', '#ac3AudioModeSwitch', audioEnabled);
   setAudioSwitchEnabled('#audioSyncBtn', '#audioSyncSwitch',
-    audioEnabled && backend === 'EMSS');
+    audioEnabled && audioSyncAvailable);
   setAudioSliderEnabled('#jitterSlider', audioEnabled && backend === 'WebAudio');
   setAudioButtonEnabled('#selectAudioJitter', audioEnabled && backend === 'WebAudio');
   setAudioSwitchEnabled('#decryptHostAudioBtn', '#decryptHostAudioSwitch', audioEnabled);

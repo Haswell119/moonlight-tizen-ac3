@@ -27,6 +27,8 @@ typedef struct {
   volatile uint32_t playing_ms;     /* UINT32_MAX when playback clock unavailable */
   volatile uint32_t fps_submitted;  /* accepted video packets/sec, independent of player clock */
   volatile uint32_t video_format, video_width, video_height, video_fps, h264_level_idc;
+  /* Codec identity/profile/level are parsed from the received SPS, never negotiated metadata. */
+  volatile uint32_t video_codec_family, video_profile_idc, video_level_idc;
   volatile uint32_t video_hdr_active;
   volatile uint32_t audio_codec, audio_channels, audio_sample_rate;
   volatile uint32_t audio_input_channels, audio_transcode_latency_us;

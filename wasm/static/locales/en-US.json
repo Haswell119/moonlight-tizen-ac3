@@ -250,6 +250,7 @@
   "Enable audio sync": "Enable audio sync",
   "Enable frame pacing": "Enable frame pacing",
   "Enable video synchronization": "Enable video synchronization",
+  "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.": "When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.",
   "Enable full color range": "Enable full color range",
   "Enable high dynamic range": "Enable high dynamic range",
   "Enable navigation sounds": "Enable navigation sounds",

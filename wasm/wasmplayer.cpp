@@ -2628,10 +2628,11 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       const bool captureTimingSupported = instance->m_HostUsageStatsEnabled &&
         LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
       const std::string sessionInfoMessage =
-        std::string("StatsSessionInfoMsg: v1|") +
+        std::string("StatsSessionInfoMsg: v2|") +
         std::to_string(instance->m_StatsLayoutSessionId) + "|" +
         (captureTimingSupported ? "1|" : "0|") +
-        (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1\n" : "0\n") +
+        (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1|" : "0|") +
+        (LiGetCurrentHostDisplayHdrMode() ? "1\n" : "0\n") +
         sessionInfo;
       if (!postIfCurrent(sessionInfoMessage)) continue;
       instance->m_PerformanceStatsSessionInfoSent.store(true, std::memory_order_relaxed);

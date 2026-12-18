@@ -2502,6 +2502,7 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
                 nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
+                nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
                 nativeConfig.VideoSyncEnabled = request.VideoSyncEnabled;
                 nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;

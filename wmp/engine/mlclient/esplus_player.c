@@ -630,8 +630,8 @@ int esplus_video_ready(void)
     uint64_t now_ms = esplus_mono_ms();
     int ready = 0;
 
-    /* DisablePreroll has its own validated startup path and bypasses every
-     * legacy synchronization state and correction gate. */
+    /* Modern mode bypasses Legacy synchronization and correction gates.
+     * ESPlus-accepted DisablePreroll separately controls prepare and feed readiness. */
     if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE)) {
         pthread_mutex_lock(&s_lock);
         ready = s_pl != NULL &&

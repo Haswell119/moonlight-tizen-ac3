@@ -2502,10 +2502,8 @@ namespace MoonlightWmpHost
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
                 nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
-                nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
                 nativeConfig.VideoSyncEnabled = request.VideoSyncEnabled;
-                nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));

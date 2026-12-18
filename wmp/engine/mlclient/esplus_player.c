@@ -142,18 +142,15 @@ static wmp_esplus_api_t s_api;
 static wmp_esplus_adapter_t s_adapter;
 static int s_low_latency_enabled;
 static int s_low_latency_audio_enabled;
+static int s_low_latency_video_sync_enabled;
+static volatile int s_game_mode_active;
 /*
  * ESPlus low-latency flags, matching the TV binding and Vibelight definitions.
  * Vibelight's default policy tries Game Mode first, then ordinary low latency
- * with optional audio, and finally video + unsynchronised rendering without
- * disabling preroll. AudioSync controls only the audio flag. A refused mask
- * is not retained by ESPlus, so each attempt is independent.
+ * with optional audio, and finally video without disabling preroll. AudioSync
+ * and VideoSync independently control their corresponding mask bits. A refused
+ * mask is not retained by ESPlus, so each attempt is independent.
  */
-static const int s_low_latency_modes[] = {
-    ESPLUS_LOW_LATENCY_GAME_MASK,
-    ESPLUS_LOW_LATENCY_BASIC_MASK | ESPLUS_LOW_LATENCY_AUDIO,
-    ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_SYNC
-};
 
 /* Render a mask as its named flags; never expose opaque combined numbers in logs. */
 static void esplus_format_low_latency_flags(int mode, char *buffer, size_t buffer_size)
@@ -191,18 +188,27 @@ static wmp_esplus_call_result_t esplus_apply_low_latency_policy(int *selected_mo
                                                                  int *selected_raw_status)
 {
     wmp_esplus_call_result_t result;
+    const int sync_flags = s_low_latency_video_sync_enabled
+        ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC;
+    const int audio_flags = s_low_latency_audio_enabled
+        ? ESPLUS_LOW_LATENCY_AUDIO : 0;
+    const int modes[] = {
+        ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+            sync_flags | ESPLUS_LOW_LATENCY_GAME_MODE | audio_flags,
+        ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+            sync_flags | audio_flags,
+        ESPLUS_LOW_LATENCY_VIDEO | sync_flags | audio_flags
+    };
     size_t i;
 
     if (selected_mode) *selected_mode = 0;
     if (selected_raw_status) *selected_raw_status = INT_MIN;
 
-    for (i = 0; i < sizeof(s_low_latency_modes) / sizeof(s_low_latency_modes[0]); ++i) {
+    for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
         int raw_status = INT_MIN;
-        int mode = s_low_latency_modes[i];
+        int mode = modes[i];
         char mode_flags[192];
 
-        if (!s_low_latency_audio_enabled)
-            mode &= ~ESPLUS_LOW_LATENCY_AUDIO;
         esplus_format_low_latency_flags(mode, mode_flags, sizeof(mode_flags));
         result = wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, &raw_status);
         MLT_DIAG("ESPlus low-latency attempt=%lu flags=[%s] call_status=%d raw=%d",
@@ -230,14 +236,16 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void esplus_configure_low_latency_mode_for_next_player(int enabled, int audio_sync_enabled)
+void esplus_configure_low_latency_mode_for_next_player(
+    int game_mode_enabled, int audio_sync_enabled, int video_sync_enabled)
 {
     pthread_mutex_lock(&s_lock);
-    s_low_latency_enabled = enabled != 0;
+    s_low_latency_enabled = game_mode_enabled != 0;
     s_low_latency_audio_enabled = audio_sync_enabled != 0;
+    s_low_latency_video_sync_enabled = video_sync_enabled != 0;
     pthread_mutex_unlock(&s_lock);
-    MLT_DIAG("ESPlus low-latency session configuration enabled=%d audio_sync_enabled=%d",
-             enabled != 0, audio_sync_enabled != 0);
+    MLT_DIAG("ESPlus low-latency session configuration game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
+             game_mode_enabled != 0, audio_sync_enabled != 0, video_sync_enabled != 0);
 }
 
 /*
@@ -2038,6 +2046,7 @@ int esplus_create_open(void)
     __atomic_store_n(&s_video_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_audio_ready, !s_audio_enabled, __ATOMIC_RELEASE);
     __atomic_store_n(&s_disable_preroll, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_game_mode_active, 0, __ATOMIC_RELEASE);
     s_prepare_failed = s_start_failed = 0;
     s_prepare_requested = 0;
     __atomic_store_n(&s_prepare_started, 0, __ATOMIC_RELEASE);
@@ -2143,6 +2152,9 @@ int esplus_create_open(void)
         MLT_DIAG("ESPlus low-latency apply phase=post_open_pre_prepare abi=%s selected_flags=[%s] call_status=%d raw=%d expected_player_state=Idle_or_StreamReady observed_player_state=not_exposed",
                  wmp_esplus_family_name(s_api.selected_family),
                  selected_flags, (int)low_latency.status, raw_status);
+        __atomic_store_n(&s_game_mode_active,
+            low_latency.status == WMP_ESPLUS_CALL_SUCCESS &&
+            (selected_mode & ESPLUS_LOW_LATENCY_GAME_MODE) != 0, __ATOMIC_RELEASE);
         if (low_latency.status == WMP_ESPLUS_CALL_SUCCESS &&
             (selected_mode & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) != 0) {
             __atomic_store_n(&s_disable_preroll, 1, __ATOMIC_RELEASE);
@@ -2155,7 +2167,8 @@ int esplus_create_open(void)
                          (int)low_latency.status, raw_status);
         }
     } else {
-        MLT("ESPlus low-latency disabled for session (mask=0)");
+        __atomic_store_n(&s_game_mode_active, 0, __ATOMIC_RELEASE);
+        MLT("ESPlus low-latency disabled for session (Game Mode preference off)");
     }
     esplus_native_calls_enable();
     pthread_mutex_unlock(&s_lock);
@@ -3029,6 +3042,11 @@ uint64_t esplus_video_start_completed_mono_ms(void)
 int esplus_low_latency_mode_active(void)
 {
     return __atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE);
+}
+
+int esplus_game_mode_active(void)
+{
+    return __atomic_load_n(&s_game_mode_active, __ATOMIC_ACQUIRE);
 }
 #endif
 

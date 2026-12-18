@@ -2553,6 +2553,8 @@ void MoonlightInstance::FormatVideoStats(VIDEO_STATS& stats, char* output, int l
 void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
   MoonlightInstance* instance = static_cast<MoonlightInstance*>(context);
   uint32_t lastGeneration = UINT32_MAX;
+  bool sessionHdrStatePublished = false;
+  bool lastSessionHdrActive = false;
 
   for (;;) {
     PerformanceStatsSnapshot snapshot{};
@@ -2598,6 +2600,8 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
     // Reset cumulative FEC baselines on each enable/disable transition.
     if (lastGeneration != snapshot.generation) {
       lastGeneration = snapshot.generation;
+      sessionHdrStatePublished = false;
+      lastSessionHdrActive = false;
       s_AudioFecStatsBaselineValid = false;
       s_AudioFecWindowStats = {};
     }
@@ -2620,22 +2624,29 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
       : 0.0f;
 
     if (!snapshotIsCurrent()) continue;
-    if (!instance->m_PerformanceStatsSessionInfoSent.load(std::memory_order_relaxed) &&
-        instance->m_StatsLayoutVideoReady.load(std::memory_order_acquire)) {
-      char sessionInfo[1024] = {};
-      FormatVideoSessionInfo(sessionInfo, sizeof(sessionInfo));
-      CAPTURE_TIMING_INFO captureTimingInfo = {};
-      const bool captureTimingSupported = instance->m_HostUsageStatsEnabled &&
-        LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
-      const std::string sessionInfoMessage =
-        std::string("StatsSessionInfoMsg: v2|") +
-        std::to_string(instance->m_StatsLayoutSessionId) + "|" +
-        (captureTimingSupported ? "1|" : "0|") +
-        (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1|" : "0|") +
-        (LiGetCurrentHostDisplayHdrMode() ? "1\n" : "0\n") +
-        sessionInfo;
-      if (!postIfCurrent(sessionInfoMessage)) continue;
-      instance->m_PerformanceStatsSessionInfoSent.store(true, std::memory_order_relaxed);
+    if (instance->m_StatsLayoutVideoReady.load(std::memory_order_acquire)) {
+      const bool hdrActive = LiGetCurrentHostDisplayHdrMode();
+      const bool sessionInfoSent =
+        instance->m_PerformanceStatsSessionInfoSent.load(std::memory_order_relaxed);
+      if (!sessionInfoSent || !sessionHdrStatePublished ||
+          hdrActive != lastSessionHdrActive) {
+        char sessionInfo[1024] = {};
+        FormatVideoSessionInfo(sessionInfo, sizeof(sessionInfo));
+        CAPTURE_TIMING_INFO captureTimingInfo = {};
+        const bool captureTimingSupported = instance->m_HostUsageStatsEnabled &&
+          LiGetCaptureTimingInfo(&captureTimingInfo) && captureTimingInfo.supported;
+        const std::string sessionInfoMessage =
+          std::string("StatsSessionInfoMsg: v2|") +
+          std::to_string(instance->m_StatsLayoutSessionId) + "|" +
+          (captureTimingSupported ? "1|" : "0|") +
+          (instance->m_SlowOpusDecoderActive.load(std::memory_order_relaxed) ? "1|" : "0|") +
+          (hdrActive ? "1\n" : "0\n") +
+          sessionInfo;
+        if (!postIfCurrent(sessionInfoMessage)) continue;
+        instance->m_PerformanceStatsSessionInfoSent.store(true, std::memory_order_relaxed);
+        lastSessionHdrActive = hdrActive;
+        sessionHdrStatePublished = true;
+      }
     }
 
     std::fill(s_StatString.begin(), s_StatString.end(), '\0');

@@ -78,7 +78,7 @@
   "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts": "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts",
   "Allow frame pacing to balance video latency and smoothness": "Allow frame pacing to balance video latency and smoothness",
   "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.": "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.",
-  "When enabled, it attempts to keep the video track synchronized with the audio clock.": "When enabled, it attempts to keep the video track synchronized with the audio clock.",
+  "When enabled, the video track attempts to stay synchronized with the audio clock.": "When enabled, the video track attempts to stay synchronized with the audio clock.",
   "Allow game mode for optimal latency and performance while streaming": "Allow game mode for optimal latency and performance while streaming",
   "Allow gamepad rumble feedback support while streaming": "Allow gamepad rumble feedback support while streaming",
   "Allow gamepad to switch to mouse mode when holding the Start button": "Allow gamepad to switch to mouse mode when holding the Start button",

@@ -32,6 +32,32 @@
 extern X509 *g_Cert;
 extern EVP_PKEY *g_PrivateKey;
 
+/* libcurl performs each request synchronously on the calling thread. Keep
+ * peer-alert classification thread-local so concurrent requests cannot
+ * contaminate one another's result. */
+static __thread int g_tls_client_certificate_rejected = 0;
+
+static void ssl_info_callback(const SSL* ssl, int where, int ret)
+{
+  const char* alert_description;
+
+  if ((where & SSL_CB_READ) == 0 || (where & SSL_CB_ALERT) == 0) return;
+
+  alert_description = SSL_alert_desc_string_long(ret);
+  if (alert_description == NULL) return;
+
+  if (strcmp(alert_description, "bad certificate") == 0 ||
+      strcmp(alert_description, "unsupported certificate") == 0 ||
+      strcmp(alert_description, "certificate revoked") == 0 ||
+      strcmp(alert_description, "certificate expired") == 0 ||
+      strcmp(alert_description, "certificate unknown") == 0 ||
+      strcmp(alert_description, "unknown CA") == 0 ||
+      strcmp(alert_description, "access denied") == 0 ||
+      strcmp(alert_description, "certificate required") == 0) {
+    g_tls_client_certificate_rejected = 1;
+  }
+}
+
 static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp)
 {
   size_t realsize = size * nmemb;
@@ -51,7 +77,9 @@ static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp
 static CURLcode sslctx_function(CURL * curl, void * sslctx, void * parm)
 {
     SSL_CTX* ctx = (SSL_CTX*)sslctx;
-    
+
+    SSL_CTX_set_info_callback(ctx, ssl_info_callback);
+
     if(!SSL_CTX_use_certificate(ctx, g_Cert))
         printf("SSL_CTX_use_certificate problem\n");
     
@@ -253,10 +281,26 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     data->size = 0;
   }
 
+  /* Clear the per-thread signal immediately before this request's TLS work. */
+  g_tls_client_certificate_rejected = 0;
   CURLcode res = curl_easy_perform(curl);
 
+  /* Sunshine's HTTPS /serverinfo failure response is an explicit second
+   * confirmation. Its plain HTTP /serverinfo deliberately reports PairStatus=0
+   * for every client and therefore cannot confirm a revocation. */
+  const int is_serverinfo_request = strstr(url, "/serverinfo") != NULL;
+  const int sunshine_certificate_rejection =
+      is_serverinfo_request &&
+      data->memory != NULL &&
+      strstr(data->memory, "status_code=\"401\"") != NULL &&
+      strstr(data->memory, "Certificate verification failed") != NULL;
+
   if (res == CURLE_SSL_PINNEDPUBKEYNOTMATCH) {
+    /* This is a server public-key pin mismatch, not client authorization
+     * revocation. Keep it separate from GS_CLIENT_CERT_REJECTED. */
     ret = GS_CERT_MISMATCH;
+  } else if (g_tls_client_certificate_rejected || sunshine_certificate_rejection) {
+    ret = GS_CLIENT_CERT_REJECTED;
   } else if (res != CURLE_OK) {
     ret = GS_FAILED;
   } else if (data->memory == NULL) {

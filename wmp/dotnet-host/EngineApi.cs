@@ -261,6 +261,9 @@ namespace MoonlightWmpHost
         internal delegate int GameModeActiveFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int LegacyModeActiveFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int VideoSyncStatusFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -356,6 +359,7 @@ namespace MoonlightWmpHost
         internal readonly GetEncryptionStatusFn GetEncryptionStatus;
         internal readonly LowLatencyModeActiveFn GetLowLatencyModeActive;
         internal readonly GameModeActiveFn GetGameModeActive;
+        internal readonly LegacyModeActiveFn GetLegacyModeActive;
         internal readonly VideoSyncStatusFn VideoSyncStatus;
         internal readonly SetPerformanceStatsEnabledFn SetPerformanceStatsEnabled;
         internal readonly LastErrorFn LastError;
@@ -441,6 +445,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_low_latency_mode_active");
             GetGameModeActive = Bind<GameModeActiveFn>(
                 resolve, "ml_engine_game_mode_active");
+            GetLegacyModeActive = Bind<LegacyModeActiveFn>(
+                resolve, "ml_engine_legacy_mode_active");
             VideoSyncStatus = Bind<VideoSyncStatusFn>(
                 resolve, "ml_engine_video_sync_status");
             SetPerformanceStatsEnabled = Bind<SetPerformanceStatsEnabledFn>(

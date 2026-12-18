@@ -139,7 +139,8 @@ assert.ok(!messagesJs.includes('framePacing: args[12]') &&
   !engineApi.includes('VidEsplus_SetFramePacingEnabled'),
   'the native WMP ABI must reuse the reserved slot for VideoSync without implementing EMSS frame pacing');
 
-assert.ok(settingsJs.includes("When enabled, the video track attempts to stay synchronized with the audio clock.") &&
+assert.ok(settingsJs.includes("When enabled, the native engine attempts to use low-latency audio mode to keep sound synchronized with video. If you experience audio output issues, you can try disabling this option.") &&
+  settingsJs.includes("Allow audio synchronization support for optimal sound output") &&
   !settingsJs.includes('When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.') &&
   indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
   settingsJs.includes('updateLegacyModeSettingAvailability(selectedEngine);') &&

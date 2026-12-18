@@ -9368,7 +9368,7 @@ function updateFramePacingSettingAvailability(engine) {
   var titleKey = nativeEngine ? 'Video synchronization' : 'Video frame pacing';
   var switchKey = nativeEngine ? 'Enable video synchronization' : 'Enable frame pacing';
   var descriptionKey = nativeEngine
-    ? 'When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.'
+    ? 'When enabled, it attempts to keep the video track synchronized with the audio clock.'
     : 'Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.';
   $('#videoFramePacingOption > label').attr('data-i18n', titleKey).text(t(titleKey));
   $('#videoFramePacingOption .mdl-list__item-text-body')

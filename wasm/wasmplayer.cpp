@@ -1672,6 +1672,10 @@ int MoonlightInstance::VidDecSetup(int videoFormat, int width, int height, int r
   // Set the video format, video resolution and video frame rate based on the input parameters
   s_VideoFormat = videoFormat;
   s_H264CodecId.store(0, std::memory_order_release);
+  s_VideoCodecFamily.store(0, std::memory_order_release);
+  s_VideoProfileIdc.store(0, std::memory_order_release);
+  s_VideoLevelIdc.store(0, std::memory_order_release);
+  s_VideoBitDepth.store(0, std::memory_order_release);
   s_Width = width;
   s_Height = height;
   s_Framerate = redrawRate;

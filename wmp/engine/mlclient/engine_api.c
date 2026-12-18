@@ -446,6 +446,10 @@ int ml_engine_game_mode_active(void) {
   return esplus_game_mode_active();
 }
 
+int ml_engine_legacy_mode_active(void) {
+  return esplus_legacy_mode_active();
+}
+
 int ml_engine_video_sync_status(void) {
   return esplus_video_sync_status();
 }

@@ -1883,7 +1883,9 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
     host._statusVerified = true;
   }, function(failedRefreshInfo) {
     if (isCurrentCycle()) {
-      if (failedRefreshInfo == -100) { // GS_CERT_MISMATCH: refreshServerInfoAtAddress() already updated the shared host state.
+      if (failedRefreshInfo == -101 || failedRefreshInfo == -100) {
+        // The host is reachable. -101 is an explicit client-certificate
+        // rejection; -100 is only a server public-key pin mismatch.
         refreshServerInfoSucceeded = true;
       } else {
         // A transport failure means the host cannot currently be confirmed

@@ -88,6 +88,7 @@ function startESPlusPlayerSession(args, sessionId) {
     opticalOutputEnabled: !!args[20],
     audioSync: args[21] === true || args[21] === 1 || args[21] === 'true',
     videoSync: args[39] !== false && args[39] !== 0 && args[39] !== 'false',
+    legacyMode: args[40] === true || args[40] === 1 || args[40] === 'true',
     audioPlaybackMode: args[35] || 'WMP_DIRECT',
     videoCodec: args[25],
     hdr: args[26],

@@ -163,6 +163,8 @@ int ml_engine_video_ready(void);
  * 3=DEGRADED and still converging, 4=inactive/not initialized. */
 int ml_engine_video_sync_status(void);
 int ml_engine_low_latency_mode_active(void);
+/* True only when the ESPlus-accepted low-latency mask contains GAME_MODE. */
+int ml_engine_game_mode_active(void);
 /* Debug-only SET ABI validation: A=video, B=audio, C=sequential A/V, D=parallel A/V, E=repeated A/V. */
 /* 0=syncing, 1=ready, 2=preliminary native seek pending, 3=ready with residual
  * depth >= 1 second, 4=failed or not initialized. */
@@ -219,7 +221,7 @@ typedef struct ml_engine_session_config {
   int32_t reserved_low_latency_mode;
   /* Reserved ABI slots retained to preserve the established session-config layout. */
   int32_t reserved_frame_pacing_abi;
-  int32_t reserved_frame_pacing;
+  int32_t video_sync_enabled;
   /* Appended field: older callers without it retain the previous audio mask. */
   int32_t audio_sync_enabled;
 

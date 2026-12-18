@@ -2170,10 +2170,6 @@ int esplus_create_open(void)
                          wmp_esplus_family_name(s_api.selected_family),
                          (int)low_latency.status, raw_status);
         }
-    } else {
-        __atomic_store_n(&s_game_mode_active, 0, __ATOMIC_RELEASE);
-        MLT("ESPlus legacy player options selected; startup synchronization remains enabled");
-    }
     esplus_native_calls_enable();
     pthread_mutex_unlock(&s_lock);
     return 1;

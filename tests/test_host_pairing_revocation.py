@@ -36,7 +36,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         http = (ROOT / "libgamestream/http.c").read_text(encoding="utf-8")
         errors = (ROOT / "libgamestream/errors.h").read_text(encoding="utf-8")
         self.assertIn("SSL_CTX_set_info_callback(ctx, ssl_info_callback);", http)
-        self.assertIn("g_tls_client_certificate_rejected", http)
+        self.assertIn("tls_client_certificate_rejected", http)
         self.assertIn('strstr(data->memory, "Certificate verification failed")', http)
         self.assertIn("#define GS_CLIENT_CERT_REJECTED -101", errors)
 
@@ -61,7 +61,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
-        failure = poll[poll.index("} else {", poll.index("if (error == -100)")):]
+        failure = poll[poll.index("} else {", poll.index("if (error == -101 || error == -100)")):]
         self.assertIn("this._consecutivePollFailures++;", failure)
         self.assertIn("this.online = false;", failure)
         self.assertNotIn("this._memCachedApplist = null;", failure)

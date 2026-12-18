@@ -445,8 +445,7 @@ static void *video_transport_consumer(void *unused)
                              observed_transitioning, observed_paused, observed_stopping);
                 }
             }
-            if (entry.hdr_active &&
-                (__atomic_load_n(&esplus_stats.video_format, __ATOMIC_RELAXED) & VIDEO_FORMAT_H265_MAIN10))
+            if (entry.hdr_active)
                 __atomic_store_n(&esplus_stats.video_hdr_active, 1, __ATOMIC_RELAXED);
             if (entry.collect_stats) {
                 __atomic_fetch_add(&esplus_stats.video_frames_rendered, 1, __ATOMIC_RELAXED);

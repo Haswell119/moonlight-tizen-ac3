@@ -98,6 +98,7 @@ volatile int g_CancelHttpRequest = 0;
 struct _HTTP_REQUEST_CONTEXT {
   pthread_mutex_t mutex;
   int cancelled;
+  int tls_client_certificate_rejected;
   CURL* curl;
 };
 
@@ -178,7 +179,10 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   char* resolve_string = NULL;
   struct curl_slist *resolve_list = NULL;
   char curl_error_buffer[CURL_ERROR_SIZE] = {0};
-  int tls_client_certificate_rejected = 0;
+  int one_shot_tls_client_certificate_rejected = 0;
+  int* tls_client_certificate_rejected = context != NULL
+      ? &context->tls_client_certificate_rejected
+      : &one_shot_tls_client_certificate_rejected;
 
   if (context == NULL) {
     http_reset_cancel();
@@ -206,8 +210,9 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
       curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout_ms);
     }
   }
+  *tls_client_certificate_rejected = 0;
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
-  curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, &tls_client_certificate_rejected);
+  curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, tls_client_certificate_rejected);
   if (context == NULL) {
     // Preserve the legacy isolation behavior for ordinary Moonlight requests.
     curl_easy_setopt(curl, CURLOPT_SSL_SESSIONID_CACHE, 0L);
@@ -303,7 +308,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     /* This is a server public-key pin mismatch, not client authorization
      * revocation. Keep it separate from GS_CLIENT_CERT_REJECTED. */
     ret = GS_CERT_MISMATCH;
-  } else if (tls_client_certificate_rejected || sunshine_certificate_rejection) {
+  } else if (*tls_client_certificate_rejected || sunshine_certificate_rejection) {
     ret = GS_CLIENT_CERT_REJECTED;
   } else if (res != CURLE_OK) {
     ret = GS_FAILED;

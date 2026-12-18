@@ -1600,8 +1600,10 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
       const size_t firstDot = hevcCodecString.find('.');
       const size_t secondDot = hevcCodecString.find('.', firstDot + 1);
       if (firstDot != std::string::npos && secondDot != std::string::npos) {
-        profile = static_cast<unsigned int>(std::strtoul(
-          hevcCodecString.substr(firstDot + 1, secondDot - firstDot - 1).c_str(), nullptr, 10));
+        std::string profileToken = hevcCodecString.substr(firstDot + 1, secondDot - firstDot - 1);
+        const char* profileStart = profileToken.c_str();
+        if (*profileStart >= 'A' && *profileStart <= 'C') ++profileStart;
+        profile = static_cast<unsigned int>(std::strtoul(profileStart, nullptr, 10));
         s_VideoCodecFamily.store(2, std::memory_order_release);
         s_VideoProfileIdc.store(profile, std::memory_order_release);
         s_VideoLevelIdc.store(level, std::memory_order_release);

@@ -916,7 +916,7 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
   setenv("MLENGINE_AUDIO_SYNC", "0", 1);
   setenv("MLENGINE_AUDIO_SYNC_DIAGNOSTICS", "0", 1);
   AudEsplus_SetAudioPlaybackMode(config->struct_size >=
-      (int32_t)offsetof(ml_engine_session_config, audio_sync_enabled)
+      (int32_t)offsetof(ml_engine_session_config, reserved_low_latency_mode)
       ? config->audio_playback_mode : ML_ENGINE_AUDIO_PLAYBACK_DIRECT);
   ml_engine_set_dolby_passthrough_enabled(
       config->audio_enabled && config->dolby_passthrough_enabled);

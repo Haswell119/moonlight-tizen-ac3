@@ -509,7 +509,7 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   if (!out || out->struct_size < (int32_t)sizeof *out) return GS_INVALID;
 
   out->encryption_status = LiGetEncryptionStatus();
-  out->video_hdr_active = LiGetCurrentHostDisplayHdrMode() ? 1u : 0u;
+  out->video_hdr_active = __atomic_load_n(&esplus_stats.video_hdr_active, __ATOMIC_RELAXED);
   out->video_format = __atomic_load_n(&esplus_stats.video_format, __ATOMIC_RELAXED);
   out->video_width = __atomic_load_n(&esplus_stats.video_width, __ATOMIC_RELAXED);
   out->video_height = __atomic_load_n(&esplus_stats.video_height, __ATOMIC_RELAXED);

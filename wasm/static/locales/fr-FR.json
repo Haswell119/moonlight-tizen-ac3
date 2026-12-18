@@ -711,7 +711,7 @@
   "Video frame pacing": "Régularisation des images vidéo",
   "Legacy mode": "Mode hérité",
   "Enable legacy mode": "Activer le mode hérité",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Rétablit la synchronisation initiale ainsi que le comportement Nudge et Catchup d’origine d’ESPlusPlayer. Les options modernes Mode Jeu, synchronisation audio et synchronisation vidéo sont désactivées.",
+  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Active la version précédente du moteur natif. Lorsque ce mode est activé, les paramètres Mode Jeu, synchronisation vidéo et synchronisation audio ne sont pas disponibles. Ce mode peut améliorer la compatibilité avec les appareils plus anciens ou permettre d’essayer des configurations qui ne fonctionnent pas avec la version actuelle du moteur natif.",
   "Video synchronization": "Synchronisation vidéo",
   "Video frame rate": "Fréquence d’images vidéo",
   "Video resolution": "Résolution vidéo",

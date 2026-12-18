@@ -64,71 +64,6 @@ static uint32_t s_Framerate = 0;
 // Packed SPS codec identifier: profile_idc, constraint flags, level_idc.
 static std::atomic<uint32_t> s_H264CodecId{0};
 
-// TEMPORARY H.264 MIME compatibility experiment:
-// Select the advertised level from the requested resolution/FPS, as the
-// previous implementation did. SPS parsing remains intact and is still used
-// to validate and retain the actual bitstream parameters.
-struct H264LevelLimit {
-  uint8_t levelIdc;
-  uint32_t maxFrameSizeMbs;
-  uint32_t maxMacroblocksPerSecond;
-  const char* name;
-};
-
-static constexpr H264LevelLimit kH264LevelLimits[] = {
-  { 10, 99, 1485, "1.0" },
-  { 11, 396, 3000, "1.1" },
-  { 12, 396, 6000, "1.2" },
-  { 13, 396, 11880, "1.3" },
-  { 20, 396, 11880, "2.0" },
-  { 21, 792, 19800, "2.1" },
-  { 22, 1620, 20250, "2.2" },
-  { 30, 1620, 40500, "3.0" },
-  { 31, 3600, 108000, "3.1" },
-  { 32, 5120, 216000, "3.2" },
-  { 40, 8192, 245760, "4.0" },
-  { 41, 8192, 245760, "4.1" },
-  { 42, 8704, 522240, "4.2" },
-  { 50, 22080, 589824, "5.0" },
-  { 51, 36864, 983040, "5.1" },
-  { 52, 36864, 2073600, "5.2" },
-  { 60, 139264, 4177920, "6.0" },
-  { 61, 139264, 8355840, "6.1" },
-  { 62, 139264, 16711680, "6.2" },
-};
-
-static const H264LevelLimit* SelectH264Level(int width, int height, int frameRate) {
-  if (width <= 0 || height <= 0 || frameRate <= 0) {
-    return nullptr;
-  }
-
-  const uint64_t widthMbs = (static_cast<uint64_t>(width) + 15) / 16;
-  const uint64_t heightMbs = (static_cast<uint64_t>(height) + 15) / 16;
-  const uint64_t frameSizeMbs = widthMbs * heightMbs;
-  const uint64_t maxUint64 = std::numeric_limits<uint64_t>::max();
-  if (frameSizeMbs > maxUint64 / static_cast<uint64_t>(frameRate)) {
-    return nullptr;
-  }
-  const uint64_t macroblocksPerSecond = frameSizeMbs * static_cast<uint64_t>(frameRate);
-
-  for (const auto& level : kH264LevelLimits) {
-    // Keep automatic selection in the practical TV range used previously.
-    if (level.levelIdc < 31 || level.levelIdc > 52) {
-      continue;
-    }
-
-    const uint64_t maxDimensionSquared = static_cast<uint64_t>(level.maxFrameSizeMbs) * 8;
-    if (frameSizeMbs <= level.maxFrameSizeMbs &&
-        widthMbs * widthMbs <= maxDimensionSquared &&
-        heightMbs * heightMbs <= maxDimensionSquared &&
-        macroblocksPerSecond <= level.maxMacroblocksPerSecond) {
-      return &level;
-    }
-  }
-
-  return nullptr;
-}
-
 static std::vector<unsigned char> s_DecodeBuffer;
 
 // HDR SEI messages persist within a HEVC coded video sequence. Track them so
@@ -960,27 +895,11 @@ int MoonlightInstance::StartupEmssVideoTrack(
       (videoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) ? "HEVC" :
       (videoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) ? "AV1" : "unknown";
 
-    const H264LevelLimit* selectedH264Level = nullptr;
-    uint8_t advertisedH264LevelIdc = h264LevelIdc;
     if (isH264) {
       if (h264LevelIdc == 0) {
         ClLogMessage("The first H.264 IDR did not provide a valid SPS codec identifier\n");
         return -1;
       }
-
-      selectedH264Level = SelectH264Level(width, height, redrawRate);
-      if (selectedH264Level == nullptr) {
-        ClLogMessage(
-          "H.264 dimensions or frame rate exceed the temporary MIME level table (%dx%d at %d FPS)\n",
-          width, height, redrawRate);
-        return -1;
-      }
-
-      advertisedH264LevelIdc = selectedH264Level->levelIdc;
-      ClLogMessage(
-        "H.264 SPS codec identifier: %02X%02X%02X; temporary MIME uses fixed High Profile Level %s from resolution/FPS table (%dx%d at %d FPS)\n",
-        h264ProfileIdc, h264ConstraintFlags, h264LevelIdc,
-        selectedH264Level->name, width, height, redrawRate);
     } else if (videoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) {
       if (hevcCodecString.empty()) {
         ClLogMessage("The first HEVC IDR did not provide a valid SPS profile_tier_level\n");
@@ -1122,16 +1041,15 @@ int MoonlightInstance::StartupEmssVideoTrack(
       }
     }
 
-    std::vector<uint8_t> levelAttempts = { advertisedH264LevelIdc };
+    std::vector<uint8_t> levelAttempts = { h264LevelIdc };
     if (isH264) {
-      // If registration rejects the table-selected level, retain the existing
-      // lower-level fallback sequence relative to that selected level.
+      // Standard H.264 level_idc values, ordered from highest to lowest.
       static constexpr uint8_t kH264LevelsDescending[] = {
         0x3E, 0x3D, 0x3C, 0x34, 0x33, 0x32, 0x2A, 0x29, 0x28,
         0x20, 0x1F, 0x1E, 0x16, 0x15, 0x14, 0x0D, 0x0C, 0x0B, 0x0A
       };
       for (const uint8_t candidate : kH264LevelsDescending) {
-        if (candidate < advertisedH264LevelIdc) {
+        if (candidate < h264LevelIdc) {
           levelAttempts.push_back(candidate);
         }
       }
@@ -1143,8 +1061,8 @@ int MoonlightInstance::StartupEmssVideoTrack(
     int lastAttemptFramerate = redrawRate;
     bool trackAdded = false;
 
-    // First attempt uses the temporary resolution/FPS-derived MIME level and
-    // requested FPS. After rejection, try lower table levels before lowering FPS.
+    // First attempt is always the exact SPS codec identifier and requested FPS.
+    // After rejection, try every lower level at that FPS before lowering FPS.
     for (const int attemptFramerate : framerateAttempts) {
       const size_t levelsToTry = isH264 ? levelAttempts.size() : 1;
       for (size_t levelIndex = 0; levelIndex < levelsToTry; ++levelIndex) {
@@ -1152,11 +1070,9 @@ int MoonlightInstance::StartupEmssVideoTrack(
         std::string attemptMimeType;
         if (isH264) {
           char codecString[64];
-          // Match the previous table-based MIME declaration: fixed High
-          // Profile with zero constraint flags, and a resolution/FPS-derived level.
           std::snprintf(codecString, sizeof(codecString),
-            "video/mp4; codecs=\"avc1.6400%02X\"",
-            attemptLevel);
+            "video/mp4; codecs=\"avc1.%02X%02X%02X\"",
+            h264ProfileIdc, h264ConstraintFlags, attemptLevel);
           attemptMimeType = codecString;
         } else {
           attemptMimeType = baseMimeType;

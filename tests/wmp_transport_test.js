@@ -158,9 +158,12 @@ assert.ok(messagesJs.includes("audioSync: args[21] === true || args[21] === 1 ||
   messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
+  hostProtocol.includes('nativeConfig.ReservedLowLatencyMode = 0;') &&
   hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
   engineApi.includes('int game_mode = config->game_mode != 0;') &&
   engineApi.includes('int audio_sync_enabled = config->struct_size >=') &&
+  engineApi.includes('offsetof(ml_engine_session_config, audio_sync_enabled) +') &&
+  engineApi.includes('offsetof(ml_engine_session_config, reserved_low_latency_mode)') &&
   engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
   engineApi.includes('game_mode, audio_sync_enabled);') &&
   !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
@@ -235,8 +238,11 @@ assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
   !hostProtocol.includes('request.LowLatencyMode') &&
   engineApiHeader.includes('int32_t game_mode;') &&
+  engineApiHeader.includes('int32_t reserved_low_latency_mode;') &&
   engineApiHeader.includes('int32_t audio_sync_enabled;') &&
+  engineApiHeader.indexOf('int32_t reserved_frame_pacing;') < engineApiHeader.indexOf('int32_t audio_sync_enabled;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
+  engineApiCs.includes('public int ReservedLowLatencyMode;') &&
   engineApiCs.includes('public int AudioSyncEnabled;') &&
   engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
   !engineApi.includes('int low_latency_mode') &&

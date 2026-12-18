@@ -3694,6 +3694,7 @@ function handleMessage(msg) {
           performanceStatsPendingSessionInfo.captureTimingSupported;
         window._slowOpusDecoderActive = performanceStatsPendingSessionInfo.slowOpusActive;
         performanceStatsSlowOpusStatusReady = true;
+        performanceStatsSessionHdrActive = performanceStatsPendingSessionInfo.hdrActive;
         performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
         performanceStatsPendingSessionInfo = null;
         var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');

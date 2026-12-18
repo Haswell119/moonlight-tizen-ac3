@@ -2257,6 +2257,7 @@ namespace MoonlightWmpHost
             string lastSessionInfoMessage = null;
             int lastSessionRequestedAudioQuality = Int32.MinValue;
             int lastSessionHostReportedAudioQuality = Int32.MinValue;
+            int lastSessionHdrActive = -1;
             WaitHandle[] waitHandles = new WaitHandle[] { stop, StatsStateChanged };
             while (true)
             {
@@ -2368,7 +2369,8 @@ namespace MoonlightWmpHost
                         int hostReportedAudioQuality = _engine.GetHostReportedAudioQuality();
                         if (lastSessionInfoMessage == null ||
                             requestedAudioQuality != lastSessionRequestedAudioQuality ||
-                            hostReportedAudioQuality != lastSessionHostReportedAudioQuality)
+                            hostReportedAudioQuality != lastSessionHostReportedAudioQuality ||
+                            streamInfo.VideoHdrActive != lastSessionHdrActive)
                         {
                             string sessionInfo = "StatsSessionInfoMsg: v2|" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) + "|" +
@@ -2381,6 +2383,7 @@ namespace MoonlightWmpHost
                                 lastSessionInfoMessage = sessionInfo;
                                 lastSessionRequestedAudioQuality = requestedAudioQuality;
                                 lastSessionHostReportedAudioQuality = hostReportedAudioQuality;
+                                lastSessionHdrActive = streamInfo.VideoHdrActive;
                             }
                         }
                     }

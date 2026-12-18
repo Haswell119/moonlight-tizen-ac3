@@ -328,7 +328,13 @@ NvHTTP.prototype = {
       return parsed;
     }.bind(this), function(error) {
       if (error == -100) { // GS_CERT_MISMATCH
-        // Do not fall back to HTTP after a certificate mismatch. The endpoint must be re-paired before unauthenticated server metadata can be accepted.
+        // The host answered but rejected the pinned client certificate. This
+        // explicitly revokes the pairing state; it is not a connectivity failure.
+        this.paired = false;
+        this.online = true;
+        this._statusVerified = true;
+        // Do not fall back to HTTP after a certificate mismatch. The endpoint
+        // must be re-paired before unauthenticated server metadata is accepted.
         console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: Certificate mismatch. Please re-pair the host!', this);
       }
       return Promise.reject(error);

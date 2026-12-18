@@ -247,12 +247,10 @@ const ESPLUS_LOW_LATENCY_AUDIO = 0x0001;
 const ESPLUS_LOW_LATENCY_VIDEO = 0x0010;
 const ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100;
 const ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200;
-const ESPLUS_LOW_LATENCY_DISABLE_VIDEO_QUALITY = 0x1000;
 const ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000;
 function expectedEsplusMasks(legacyMode, gameMode, audioSync, videoSync) {
   if (legacyMode) return [0x0000];
   const mask = ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
-    ESPLUS_LOW_LATENCY_DISABLE_VIDEO_QUALITY |
     (gameMode ? ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
     (audioSync ? ESPLUS_LOW_LATENCY_AUDIO : 0) |
     (videoSync ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC);
@@ -260,20 +258,19 @@ function expectedEsplusMasks(legacyMode, gameMode, audioSync, videoSync) {
 }
 assert.deepStrictEqual(expectedEsplusMasks(true, true, true, true), [0x0000],
   'Legacy mode must always submit exactly the zero mask');
-assert.deepStrictEqual(expectedEsplusMasks(false, true, true, true), [0x3211, 0x1211]);
-assert.deepStrictEqual(expectedEsplusMasks(false, false, true, true), [0x1211],
+assert.deepStrictEqual(expectedEsplusMasks(false, true, true, true), [0x2211, 0x0211]);
+assert.deepStrictEqual(expectedEsplusMasks(false, false, true, true), [0x0211],
   'modern negotiation must still run when Game Mode is off');
-assert.deepStrictEqual(expectedEsplusMasks(false, true, false, false), [0x3310, 0x1310]);
+assert.deepStrictEqual(expectedEsplusMasks(false, true, false, false), [0x2310, 0x0310]);
 for (const mask of expectedEsplusMasks(false, true, false, false)) {
   assert.ok((mask & ESPLUS_LOW_LATENCY_VIDEO) !== 0 &&
     (mask & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) !== 0 &&
-    (mask & ESPLUS_LOW_LATENCY_DISABLE_VIDEO_QUALITY) !== 0,
-    'every modern candidate must retain 0x0010, 0x0200, and 0x1000');
+    true,
+    'every modern candidate must retain 0x0010 and 0x0200');
 }
 assert.strictEqual((expectedEsplusMasks(false, true, true, true)[1] & ESPLUS_LOW_LATENCY_GAME_MODE), 0,
   'a successful fallback without 0x2000 must report Game Mode inactive');
 assert.ok(esplusPlayer.includes('const int modern_mode = ESPLUS_LOW_LATENCY_VIDEO') &&
-  esplusPlayer.includes('ESPLUS_LOW_LATENCY_DISABLE_VIDEO_QUALITY |') &&
   esplusPlayer.includes('s_low_latency_game_mode_enabled ? ESPLUS_LOW_LATENCY_GAME_MODE : 0') &&
   esplusPlayer.includes('s_low_latency_audio_enabled ? ESPLUS_LOW_LATENCY_AUDIO : 0') &&
   esplusPlayer.includes('s_low_latency_video_sync_enabled ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC') &&

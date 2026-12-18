@@ -2903,7 +2903,7 @@ static wmp_esplus_submit_result_t esplus_submit_internal(
     }
 
     if (packet->type == WMP_ESPLUS_STREAM_VIDEO &&
-        !__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE) &&
         __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
         esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE &&
         !__atomic_load_n(&s_native_seek_in_flight, __ATOMIC_ACQUIRE)) {

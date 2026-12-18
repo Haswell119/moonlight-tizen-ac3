@@ -149,7 +149,7 @@ assert.ok(settingsJs.includes("When enabled, the native engine attempts to use l
   navigationJs.includes("document.getElementById('gameModeOption').style.display === 'none'") &&
   navigationJs.includes("$('#legacyModeOption').is(':visible')") &&
   navigationJs.includes("$('#audioSyncOption').is(':visible')") &&
-  /<div id="legacyModeOption" class="setting-sub-options" style="display: none;">\\s*<div class="setting-option">/.test(indexHtml) &&
+  /<div id="legacyModeOption" class="setting-sub-options" style="display: none;">\s*<div class="setting-option">/.test(indexHtml) &&
   indexHtml.includes('id="gameModeOption" class="setting-option"') &&
   styleCss.includes('#legacyModeBtn') &&
   !videoEsplus.includes('frame_pacer') &&

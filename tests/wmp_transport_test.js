@@ -129,6 +129,16 @@ assert.ok(engineApi.includes('decoded_rendered_delta=%lld') &&
   engineApi.includes('(long long)combined_decoded - (long long)combined_rendered'),
   'persistent pipeline telemetry must expose the signed decoded/rendered interval delta');
 
+assert.ok(engineApi.includes('g_sc.supportedVideoFormats = hdr ? VIDEO_FORMAT_AV1_MAIN10 : VIDEO_FORMAT_AV1_MAIN8;') &&
+  !engineApi.includes('AV1 not supported by the video sink') &&
+  engineApi.includes('(VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_AV1_MAIN10)') &&
+  engineApi.includes('g_sc.colorSpace = hdrFormat ? COLORSPACE_REC_2020 : COLORSPACE_REC_709;'),
+  'native WMP must negotiate AV1 Main8/Main10 and select Rec.2020 for either 10-bit HDR profile');
+assert.ok(videoEsplus.includes('else if (videoFormat & VIDEO_FORMAT_MASK_AV1)') &&
+  videoEsplus.includes('mime = WMP_ESPLUS_VIDEO_MIME_AV1;') &&
+  esplusAdapter.includes('case WMP_ESPLUS_VIDEO_MIME_AV1') === false,
+  'native WMP must pass negotiated AV1 through the existing ESPlus AV1 MIME registration path');
+
 assert.ok(!messagesJs.includes('framePacing: args[12]') &&
   !hostProtocol.includes('FramePacing') &&
   engineApiCs.includes('public int ReservedFramePacingAbi;') &&

@@ -1042,6 +1042,10 @@ void VidEsplus_ResetAfterPlayerRebuild(void)
     __atomic_store_n(&esplus_stats.video_width, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_height, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_fps, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_codec_family, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_profile_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_level_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.h264_level_idc, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&s_video_rebuild_reset_pending, 1, __ATOMIC_RELEASE);
     /* Keep the feeder paused until the replacement player has its streams registered and prepare requested. */
     MLT_DIAG("video overlay and stream metadata restored after ESPlus player rebuild");

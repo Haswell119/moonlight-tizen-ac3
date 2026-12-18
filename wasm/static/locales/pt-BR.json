@@ -711,7 +711,6 @@
   "Video frame pacing": "Ajuste de ritmo de quadros",
   "Legacy mode": "Modo legado",
   "Enable legacy mode": "Ativar modo legado",
-  "Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.": "Ativa a versão anterior do mecanismo nativo. Enquanto este modo estiver ativado, as configurações de Modo de jogo, sincronização de vídeo e sincronização de áudio não estarão disponíveis. Este modo pode melhorar a compatibilidade com dispositivos mais antigos ou permitir testar configurações que não funcionam com a versão atual do mecanismo nativo.",
   "Video synchronization": "Sincronização de vídeo",
   "Video frame rate": "Taxa de quadros de vídeo",
   "Video resolution": "Resolução de vídeo",
@@ -799,5 +798,6 @@
   "- Ignores small stick movements within the selected radius.": "- Ignora pequenos movimentos do analógico que permanecem dentro do raio selecionado.",
   "Left gamepad stick deadzone": "Zona morta do analógico esquerdo do gamepad",
   "Right gamepad stick deadzone": "Zona morta do analógico direito do gamepad",
-  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignora pequenos movimentos do analógico do gamepad dentro do raio selecionado."
+  "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignora pequenos movimentos do analógico do gamepad dentro do raio selecionado.",
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Ativa a versão anterior do mecanismo nativo. Enquanto este modo estiver ativado, as configurações de Modo de jogo, sincronização de vídeo e sincronização de áudio não estarão disponíveis. Este modo pode melhorar a compatibilidade com dispositivos mais antigos ou permitir testar configurações que não funcionam com a versão atual do mecanismo nativo."
 }

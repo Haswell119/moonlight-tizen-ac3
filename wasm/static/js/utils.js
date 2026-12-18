@@ -392,8 +392,18 @@ NvHTTP.prototype = {
       this._consecutivePollFailures = 0;
       this.online = true;
       finishPoll();
-    }.bind(this), function() {
-      if (++this._consecutivePollFailures >= 2) {
+    }.bind(this), function(error, reachableAddress) {
+      if (error == -100) { // GS_CERT_MISMATCH: the host is reachable but no longer accepts the pinned client certificate.
+        this.paired = false;
+        this.online = true;
+        this._consecutivePollFailures = 0;
+        if (reachableAddress) {
+          var reachableUrlAddress = formatAddressForUrl(reachableAddress);
+          this.address = reachableAddress;
+          this._baseUrlHttps = 'https://' + reachableUrlAddress + ':' + this.httpsPort;
+          this._baseUrlHttp = 'http://' + reachableUrlAddress + ':' + this.httpPort;
+        }
+      } else if (++this._consecutivePollFailures >= 2) {
         this.online = false;
         this._memCachedApplist = null;
       }
@@ -437,16 +447,26 @@ NvHTTP.prototype = {
     addCandidate(this.externalIP);
     addCandidate(this.userEnteredAddress);
 
+    // A certificate mismatch proves that a server answered at this address,
+    // but rejected the credentials currently pinned by this client. Remember
+    // it while trying the remaining addresses: a successful candidate still
+    // takes precedence, otherwise report the reachable-but-unpaired state.
+    var certificateMismatchAddress = null;
     var tryNext = function(index) {
       if (index >= candidates.length) {
-        console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
-        onFailure();
+        if (certificateMismatchAddress) {
+          onFailure(-100, certificateMismatchAddress); // GS_CERT_MISMATCH
+        } else {
+          console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
+          onFailure();
+        }
         return;
       }
       var addr = candidates[index];
       this.refreshServerInfoAtAddress(addr).then(function() {
         onSuccess(addr);
-      }.bind(this), function() {
+      }.bind(this), function(error) {
+        if (error == -100) certificateMismatchAddress = addr;
         tryNext.call(this, index + 1);
       }.bind(this));
     }.bind(this);

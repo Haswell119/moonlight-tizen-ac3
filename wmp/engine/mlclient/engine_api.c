@@ -518,6 +518,7 @@ int ml_engine_get_stream_info(ml_engine_stream_info *out) {
   out->video_codec_family = __atomic_load_n(&esplus_stats.video_codec_family, __ATOMIC_RELAXED);
   out->video_profile_idc = __atomic_load_n(&esplus_stats.video_profile_idc, __ATOMIC_RELAXED);
   out->video_level_idc = __atomic_load_n(&esplus_stats.video_level_idc, __ATOMIC_RELAXED);
+  out->video_constraint_flags = __atomic_load_n(&esplus_stats.video_constraint_flags, __ATOMIC_RELAXED);
   /* Report the output format successfully registered with ESPlusPlayer. */
   out->audio_codec = __atomic_load_n(&esplus_stats.audio_codec, __ATOMIC_RELAXED);
   out->audio_channels = __atomic_load_n(&esplus_stats.audio_channels, __ATOMIC_RELAXED);

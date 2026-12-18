@@ -140,7 +140,7 @@ assert.ok(!messagesJs.includes('framePacing: args[12]') &&
   'the native WMP ABI must reuse the reserved slot for VideoSync without implementing EMSS frame pacing');
 
 assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
-  settingsJs.includes("$('#videoFramePacingOption').toggle(selectedEngine === 'EMSS' || selectedEngine === 'ESPLUSPLAYER')") &&
+  settingsJs.includes('updateLegacyModeSettingAvailability(selectedEngine);') &&
   settingsJs.includes('updateFramePacingSettingAvailability(engine);') &&
   navigationJs.includes("document.getElementById('videoFramePacingOption').style.display === 'none'") &&
   navigationJs.includes("document.getElementById('gameModeOption').style.display === 'none'") &&
@@ -168,7 +168,8 @@ assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
   'the shared preference must retain its EMSS frame-pacing value and independently reach native ESPlus as VideoSync');
 assert.ok(messagesJs.includes("audioSync: args[21] === true || args[21] === 1 || args[21] === 'true'") &&
   messagesJs.includes('videoSync: args[39] !== false') &&
-  settingsJs.includes("var audioSyncAvailable = backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER';") &&
+  settingsJs.includes("(backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER') &&") &&
+  settingsJs.includes("!(streamingEngine === 'ESPLUSPLAYER' && isLegacyModeEnabled())") &&
   settingsJs.includes("audioEnabled && audioSyncAvailable") &&
   messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
@@ -191,7 +192,7 @@ assert.ok(messagesJs.includes("audioSync: args[21] === true || args[21] === 1 ||
   !engineApi.includes('requested_low_latency_mode'),
   'Game Mode enables ESPlus low latency and AudioSync controls only its audio flag across the managed/native boundary');
 
-assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
+assert.ok(hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
   'WMP diagnostics must describe the native synchronization policy rather than the obsolete disabled-policy message');
 
@@ -293,8 +294,8 @@ assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   engineApiCs.includes('public int LegacyModeEnabled;') &&
   engineApiCs.includes('public int VideoSyncEnabled;') &&
   engineApiCs.includes('public int AudioSyncEnabled;') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(') &&
-  engineApi.includes('game_mode, audio_sync_enabled, video_sync_enabled);') &&
+  engineApi.includes('esplus_configure_player_options_for_next_player(') &&
+  engineApi.includes('game_mode, audio_sync_enabled, video_sync_enabled, legacy_mode_enabled);') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
   'obsolete mask path removed while preserving the session-config ABI slot');
@@ -409,6 +410,13 @@ for (const locale of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-BR', 'ru-
     translations['Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.'],
     `Legacy mode labels and description must be translated in ${locale}`);
 }
+
+assert.ok(hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
+  hostProtocol.includes('_engine.GetLegacyModeActive() != 0') &&
+  engineApiCs.includes('ml_engine_legacy_mode_active') &&
+  engineApi.includes('int ml_engine_legacy_mode_active(void)') &&
+  esplusPlayer.includes('int esplus_legacy_mode_active(void)'),
+  'startup synchronization and Nudge reporting must depend on explicit Legacy state, not the accepted low-latency mask');
 
 assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   messagesJs.includes("function togglePerformanceStatsOverlay()") &&
@@ -611,6 +619,9 @@ assert.ok(nativePreparationCatch.includes("t('Could not initialize the native pl
   assert.deepStrictEqual([
     translations['5.1'], translations['5.1 (back)'], translations['7.1']
   ], expected, locale + ' must use descriptive translated surround labels');
+  assert.ok(translations['Legacy mode'] && translations['Enable legacy mode'] &&
+    translations['Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.'],
+    locale + ' must translate Legacy mode controls');
   assert.ok(translations['Startup Error'] &&
     translations['Could not initialize the native playback service.'],
     locale + ' must translate native WMP startup failures');
@@ -1590,7 +1601,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(messagesSource.includes("window._wmpActiveSessionId = 0;") &&
     hostProtocol.includes('StartupSyncMsg: Synchronizing the stream startup...') &&
     hostProtocol.includes('StartupSyncDegradedMsg:') &&
-    hostProtocol.includes('bool startupSyncApplicable = !lowLatencyModeActive;') &&
+    hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
     hostProtocol.includes('_engine.VideoSyncStatus()') &&
     engineApiCs.includes('ml_engine_video_sync_status') &&
     engineApi.includes('int ml_engine_video_sync_status(void)') &&
@@ -1608,9 +1619,9 @@ vm.runInNewContext(source, transportContext);
     buildEngineScript.includes('nudge_obs.o') &&
     buildEngineScript.includes('nudge_obs_transport.o') &&
     hostProtocol.includes('WmpNudgeDiagnostic: v1|') &&
-    hostProtocol.includes('_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null') &&
+    hostProtocol.includes('_engine.GetLegacyModeActive() != 0 && _engine.GetNudgeDiagnostic != null') &&
     hostProtocol.includes(',\\"nudgeActive\\":') &&
-    hostProtocol.includes('(!lowLatencyModeActive ? "true" : "false")') &&
+    hostProtocol.includes('(legacyModeActive ? "true" : "false")') &&
     messagesJs.includes("layoutContract.nudgeActive === true") &&
     messagesJs.includes("layoutContract.engine === 'WMP' && typeof layoutContract.nudgeActive !== 'boolean'") &&
     messagesJs.includes("msg.indexOf('WmpNudgeDiagnostic: v1|') === 0") &&

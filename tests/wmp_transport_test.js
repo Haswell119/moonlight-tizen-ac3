@@ -264,8 +264,7 @@ assert.deepStrictEqual(expectedEsplusMasks(false, false, true, true), [0x0211],
 assert.deepStrictEqual(expectedEsplusMasks(false, true, false, false), [0x2310, 0x0310]);
 for (const mask of expectedEsplusMasks(false, true, false, false)) {
   assert.ok((mask & ESPLUS_LOW_LATENCY_VIDEO) !== 0 &&
-    (mask & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) !== 0 &&
-    true,
+    (mask & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) !== 0,
     'every modern candidate must retain 0x0010 and 0x0200');
 }
 assert.strictEqual((expectedEsplusMasks(false, true, true, true)[1] & ESPLUS_LOW_LATENCY_GAME_MODE), 0,

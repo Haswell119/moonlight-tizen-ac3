@@ -321,6 +321,7 @@ static void test_modern_mode_disables_legacy_sync_mechanisms(void)
 static void test_seek_rejection_releases_both_barriers(void)
 {
     reset_test_state();
+    enable_legacy_mode_for_test();
     s_last_video_pts_ms = 3000;
     test_playing_ms = 1000;
     test_seek_accepted = 0;

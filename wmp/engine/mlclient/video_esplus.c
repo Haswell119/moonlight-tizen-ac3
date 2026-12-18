@@ -913,7 +913,7 @@ static void video_transport_stop(void)
  */
 int VidEsplus_BeginSeek(void)
 {
-    if (esplus_low_latency_mode_active())
+    if (!esplus_legacy_mode_active())
         return 0;
     pthread_mutex_lock(&s_video_transport_mutex);
     if (!s_video_transport_running || s_video_transport_stopping ||

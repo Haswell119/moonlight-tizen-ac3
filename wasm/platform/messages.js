@@ -2137,7 +2137,7 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
     setPerformanceStatsPill('h264', /H\.?264/i.test(videoLine));
     setPerformanceStatsPill('hevc', /HEVC|H\.?265/i.test(videoLine));
     setPerformanceStatsPill('av1', /AV1/i.test(videoLine));
-    setPerformanceStatsPill('hdr', /HDR/i.test(videoLine));
+    setPerformanceStatsPill('hdr', performanceStatsSessionHdrActive);
   }
 
   var audioCodec = audioLine.match(/Audio stream:\s*(OPUS|AC-3|E-AC-3|PCM)/i);
@@ -2270,12 +2270,9 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
         setPerformanceStatsTextNode(slot.suffixText, suffix);
       }
     } else if (slot.kind === 'video') {
-      var hdrIndex = valueText.indexOf('HDR');
-      if (hdrIndex >= 0) {
-        setPerformanceStatsTextNode(slot.prefixText, valueText.slice(0, hdrIndex));
-        setPerformanceStatsElementDisplay(slot.hdr, 'inline');
-        setPerformanceStatsTextNode(slot.suffixText, valueText.slice(hdrIndex + 3));
-      }
+      setPerformanceStatsTextNode(slot.prefixText, valueText + (performanceStatsSessionHdrActive ? ' ' : ''));
+      setPerformanceStatsElementDisplay(slot.hdr, performanceStatsSessionHdrActive ? 'inline' : 'none');
+      setPerformanceStatsTextNode(slot.suffixText, '');
     }
   }
   if (initializeLayout) performanceStatsPresentationInitialized = true;
@@ -2283,11 +2280,13 @@ function renderPerformanceStatsText(textElement, text, sourceText) {
 }
 var performanceStatsSessionSequence = 0;
 var performanceStatsSessionId = 0;
+var performanceStatsSessionHdrActive = false;
 var performanceStatsLayoutContract = null;
 
 function beginPerformanceStatsStream() {
   performanceStatsSessionSequence = performanceStatsSessionSequence >= 2147483646 ? 1 : performanceStatsSessionSequence + 1;
   performanceStatsSessionId = performanceStatsSessionSequence;
+  performanceStatsSessionHdrActive = false;
   performanceStatsLayoutContract = null;
   performanceStatsHardwareMetricsSupported = false;
   performanceStatsHardwareMetricsLatest = null;
@@ -3660,6 +3659,7 @@ function handleMessage(msg) {
         performanceStatsPendingSessionInfo.captureTimingSupported;
       window._slowOpusDecoderActive = performanceStatsPendingSessionInfo.slowOpusActive;
       performanceStatsSlowOpusStatusReady = true;
+      performanceStatsSessionHdrActive = performanceStatsPendingSessionInfo.hdrActive;
       performanceStatsSessionInfoText = performanceStatsPendingSessionInfo.text;
       performanceStatsPendingSessionInfo = null;
       var initialSlowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
@@ -3678,13 +3678,14 @@ function handleMessage(msg) {
     var sessionInfoNewline = sessionInfoPayload.indexOf('\n');
     if (sessionInfoNewline >= 0) {
       var sessionInfoHeader = sessionInfoPayload.slice(0, sessionInfoNewline).trim().split('|');
-      if (sessionInfoHeader[0] === 'v1') {
+      if (sessionInfoHeader[0] === 'v1' || sessionInfoHeader[0] === 'v2') {
         var metadataSessionId = Number(sessionInfoHeader[1]);
         if (metadataSessionId !== performanceStatsSessionId) return;
         performanceStatsPendingSessionInfo = {
           sessionId: metadataSessionId,
           captureTimingSupported: sessionInfoHeader[2] === '1',
           slowOpusActive: sessionInfoHeader[3] === '1',
+          hdrActive: sessionInfoHeader[0] === 'v2' && sessionInfoHeader[4] === '1',
           text: sessionInfoPayload.slice(sessionInfoNewline + 1)
         };
         if (!performanceStatsLayoutContract ||

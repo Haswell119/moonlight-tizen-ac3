@@ -407,7 +407,7 @@ assert.ok(esplusPlayer.includes('esplus_startup_sync_tick') &&
 for (const locale of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-BR', 'ru-RU']) {
   const translations = JSON.parse(fs.readFileSync(path.join(__dirname, `../wasm/static/locales/${locale}.json`), 'utf8'));
   assert.ok(translations['Legacy mode'] && translations['Enable legacy mode'] &&
-    translations['Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.'],
+    translations['Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.'],
     `Legacy mode labels and description must be translated in ${locale}`);
 }
 

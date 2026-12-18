@@ -141,12 +141,13 @@ static void ecore_runtime_unload(void)
 static wmp_esplus_api_t s_api;
 static wmp_esplus_adapter_t s_adapter;
 static int s_low_latency_enabled;
+static int s_low_latency_audio_enabled;
 /*
  * ESPlus low-latency flags, matching the TV binding and Vibelight definitions.
  * Vibelight's default policy tries Game Mode first, then ordinary low latency
- * with audio, and finally video + unsynchronised rendering without disabling
- * preroll. A refused mask is not retained by ESPlus, so each attempt is
- * independent.
+ * with optional audio, and finally video + unsynchronised rendering without
+ * disabling preroll. AudioSync controls only the audio flag. A refused mask
+ * is not retained by ESPlus, so each attempt is independent.
  */
 static const int s_low_latency_modes[] = {
     ESPLUS_LOW_LATENCY_GAME_MASK,
@@ -200,6 +201,8 @@ static wmp_esplus_call_result_t esplus_apply_low_latency_policy(int *selected_mo
         int mode = s_low_latency_modes[i];
         char mode_flags[192];
 
+        if (!s_low_latency_audio_enabled)
+            mode &= ~ESPLUS_LOW_LATENCY_AUDIO;
         esplus_format_low_latency_flags(mode, mode_flags, sizeof(mode_flags));
         result = wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, &raw_status);
         MLT_DIAG("ESPlus low-latency attempt=%lu flags=[%s] call_status=%d raw=%d",
@@ -227,13 +230,14 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void esplus_configure_low_latency_mode_for_next_player(int enabled)
+void esplus_configure_low_latency_mode_for_next_player(int enabled, int audio_sync_enabled)
 {
     pthread_mutex_lock(&s_lock);
     s_low_latency_enabled = enabled != 0;
+    s_low_latency_audio_enabled = audio_sync_enabled != 0;
     pthread_mutex_unlock(&s_lock);
-    MLT_DIAG("ESPlus low-latency session configuration enabled=%d",
-             enabled != 0);
+    MLT_DIAG("ESPlus low-latency session configuration enabled=%d audio_sync_enabled=%d",
+             enabled != 0, audio_sync_enabled != 0);
 }
 
 /*

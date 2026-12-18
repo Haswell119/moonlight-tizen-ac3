@@ -1541,16 +1541,24 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   uint8_t levelIdc = 0;
   std::string hevcCodecString;
   std::string av1CodecString;
-  if ((s_VideoFormat & VIDEO_FORMAT_H264) &&
-      !ExtractH264SpsCodecParameters(decodeUnit, profileIdc, constraintFlags, levelIdc)) {
+
+  // Parse all supported sequence headers from the received IDR. Negotiated
+  // videoFormat remains relevant to track registration, but never selects the
+  // codec identity later shown by the statistics overlay.
+  const bool hasH264Sps = ExtractH264SpsCodecParameters(
+    decodeUnit, profileIdc, constraintFlags, levelIdc);
+  const bool hasHevcSps = ExtractHevcSpsCodecString(decodeUnit, hevcCodecString);
+  const bool hasAv1SequenceHeader =
+    ExtractAv1SequenceHeaderCodecString(decodeUnit, av1CodecString);
+
+  if ((s_VideoFormat & VIDEO_FORMAT_H264) && !hasH264Sps) {
     ClLogMessage("Unable to extract profile_idc, constraint flags and level_idc from the first H.264 SPS\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
     return nullptr;
   }
 
-  if ((s_VideoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) &&
-      !ExtractHevcSpsCodecString(decodeUnit, hevcCodecString)) {
+  if ((s_VideoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) && !hasHevcSps) {
     ClLogMessage("Unable to extract profile_tier_level from the first HEVC SPS\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
@@ -1558,7 +1566,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
   }
 
   if ((s_VideoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) &&
-      !ExtractAv1SequenceHeaderCodecString(decodeUnit, av1CodecString)) {
+      !hasAv1SequenceHeader) {
     ClLogMessage("Unable to extract codec parameters from the AV1 Sequence Header OBU\n");
     LiDiscardVideoFrame(frameHandle);
     LiReportVideoRendererError();
@@ -1583,7 +1591,8 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     return nullptr;
   }
 
-  if (s_VideoFormat & VIDEO_FORMAT_H264) {
+  // Publish only the descriptor parsed from the actual sequence header.
+  if (hasH264Sps) {
     const uint32_t codecId =
       (static_cast<uint32_t>(profileIdc) << 16) |
       (static_cast<uint32_t>(constraintFlags) << 8) |
@@ -1592,7 +1601,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
     s_VideoCodecFamily.store(1, std::memory_order_release);
     s_VideoProfileIdc.store(profileIdc, std::memory_order_release);
     s_VideoLevelIdc.store(levelIdc, std::memory_order_release);
-  } else if (s_VideoFormat & (VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10)) {
+  } else if (hasHevcSps) {
     unsigned int profile = 0, level = 0;
     char tier = 0;
     if (std::sscanf(hevcCodecString.c_str(), "hev1.%*[^.].%*[^.].%c%u",
@@ -1609,7 +1618,7 @@ void* MoonlightInstance::VideoBootstrapThreadFunc(void* context) {
         s_VideoLevelIdc.store(level, std::memory_order_release);
       }
     }
-  } else if (s_VideoFormat & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_AV1_MAIN10)) {
+  } else if (hasAv1SequenceHeader) {
     unsigned int profile = 0, level = 0, depth = 0;
     char tier = 0;
     if (std::sscanf(av1CodecString.c_str(), "av01.%u.%u%c.%u",

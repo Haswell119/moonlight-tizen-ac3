@@ -735,7 +735,7 @@ void AudEsplus_EndAudioRebuild(unsigned generation)
  */
 int AudEsplus_BeginCatchupSeek(void)
 {
-    if (esplus_low_latency_mode_active())
+    if (!esplus_legacy_mode_active())
         return 0;
     pthread_mutex_lock(&s_audio_lifecycle_lock);
     if (s_audio_closing || s_audio_rebuilding || s_audio_seek_paused) {

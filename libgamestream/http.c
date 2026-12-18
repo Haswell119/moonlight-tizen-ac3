@@ -301,7 +301,8 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   /* Sunshine's HTTPS /serverinfo failure response is an explicit second
    * confirmation. Its plain HTTP /serverinfo deliberately reports PairStatus=0
    * for every client and therefore cannot confirm a revocation. */
-  const int is_serverinfo_request = strstr(url, "/serverinfo") != NULL;
+  const int is_serverinfo_request =
+      strncmp(url, "https://", 8) == 0 && strstr(url, "/serverinfo") != NULL;
   const int has_certificate_verification_failure =
       data->memory != NULL &&
       strstr(data->memory, "Certificate verification failed") != NULL;

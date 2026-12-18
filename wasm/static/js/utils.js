@@ -408,9 +408,11 @@ NvHTTP.prototype = {
           this._baseUrlHttps = 'https://' + reachableUrlAddress + ':' + this.httpsPort;
           this._baseUrlHttp = 'http://' + reachableUrlAddress + ':' + this.httpPort;
         }
-      } else if (++this._consecutivePollFailures >= 2) {
+      } else {
+        // A single failed connectivity check is enough to mark this host offline.
+        // Keep its app-list cache: a transient outage does not make that data stale.
+        this._consecutivePollFailures++;
         this.online = false;
-        this._memCachedApplist = null;
       }
       finishPoll();
     }.bind(this));

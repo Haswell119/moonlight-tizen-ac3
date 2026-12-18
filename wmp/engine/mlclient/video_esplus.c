@@ -1045,6 +1045,7 @@ void VidEsplus_ResetAfterPlayerRebuild(void)
     __atomic_store_n(&esplus_stats.video_codec_family, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_profile_idc, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_level_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_constraint_flags, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.h264_level_idc, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&s_video_rebuild_reset_pending, 1, __ATOMIC_RELEASE);
     /* Keep the feeder paused until the replacement player has its streams registered and prepare requested. */
@@ -1111,6 +1112,7 @@ static void capture_video_sps(const uint8_t *data, size_t length)
             __atomic_store_n(&esplus_stats.video_codec_family, 1, __ATOMIC_RELAXED);
             __atomic_store_n(&esplus_stats.video_profile_idc, data[nal + 1], __ATOMIC_RELAXED);
             __atomic_store_n(&esplus_stats.video_level_idc, data[nal + 3], __ATOMIC_RELAXED);
+            __atomic_store_n(&esplus_stats.video_constraint_flags, data[nal + 2], __ATOMIC_RELAXED);
             __atomic_store_n(&esplus_stats.h264_level_idc, data[nal + 3], __ATOMIC_RELAXED);
             return;
         }

@@ -30,11 +30,29 @@ class HostPairingRevocationTests(unittest.TestCase):
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
         mismatch = poll.index("if (error == -100)")
-        offline = poll.index("else if (++this._consecutivePollFailures >= 2)")
+        offline = poll.index("} else {", mismatch)
         mismatch_branch = poll[mismatch:offline]
         self.assertNotIn("this.paired =", mismatch_branch)
         self.assertNotIn("this.online =", mismatch_branch)
         self.assertIn("this._consecutivePollFailures = 0;", mismatch_branch)
+
+    def test_single_connection_failure_marks_offline_without_invalidating_app_cache(self):
+        start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
+        end = UTILS.index("  // Initially pings the server", start)
+        poll = UTILS[start:end]
+        failure = poll[poll.index("} else {", poll.index("if (error == -100)")):]
+        self.assertIn("this._consecutivePollFailures++;", failure)
+        self.assertIn("this.online = false;", failure)
+        self.assertNotIn("this._memCachedApplist = null;", failure)
+
+    def test_only_active_apps_host_returns_to_hosts_and_revocation_invalidates_its_cache(self):
+        start = PLATFORM.index("host.pollServer(function(returnedHost)")
+        end = PLATFORM.index("// Keep polling this host after returning to Hosts", start)
+        callback = PLATFORM[start:end]
+        self.assertIn("(!returnedHost.online || !returnedHost.paired)", callback)
+        self.assertIn("api === returnedHost", callback)
+        self.assertIn("$('#game-grid').is(':visible')", callback)
+        self.assertIn("if (!returnedHost.paired) returnedHost._memCachedApplist = null;", callback)
 
     def test_initial_background_refresh_relies_on_centralized_host_state(self):
         start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")

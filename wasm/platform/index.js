@@ -10915,10 +10915,10 @@ function updateDolbyAudioAdvancedSettings() {
   const savedLayout = preferences && (
     preferences.dolbyChannelLayout51 ||
     (availableLayouts.indexOf(preferences.dolbyChannelLayout) !== -1
-      ? preferences.dolbyChannelLayout : 'Discrete')
+      ? preferences.dolbyChannelLayout : 'Stereo')
   );
-  const effectiveLayout = layoutVisible && availableLayouts.indexOf(savedLayout) !== -1
-    ? savedLayout : 'Discrete';
+  const effectiveLayout = availableLayouts.indexOf(savedLayout) !== -1
+    ? savedLayout : 'Stereo';
   $('.dolbyChannelLayoutMenu li[data-value="7_1"]')
     .show()
     .attr('aria-hidden', 'false');
@@ -10936,7 +10936,7 @@ function updateDolbyAudioAdvancedSettings() {
 function saveDolbyChannelLayout() {
   const preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   const availableLayouts = ['Stereo', 'Surround', '3_1', 'Normal', 'Back', '7_1', 'Discrete'];
-  const value = String($(this).data('value') || 'Discrete');
+  const value = String($(this).data('value') || 'Stereo');
   if (availableLayouts.indexOf(value) === -1 ||
       !$('#dolbyChannelLayoutOption').is(':visible')) return;
   setDolbySelectorValue('#selectDolbyChannelLayout', '.dolbyChannelLayoutMenu', value);
@@ -12277,7 +12277,7 @@ function applyPersistedPreferenceToSnapshot(key, value) {
   var activeLayout = configSummarySnapshot.audioConfig === 'Stereo'
     ? preferences.dolbyChannelLayoutStereo : preferences.dolbyChannelLayout51;
   preferences.dolbyChannelLayout = activeLayout ||
-    (configSummarySnapshot.audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
+    'Stereo';
   configSummarySnapshot.dolbyChannelLayout = preferences.dolbyChannelLayout;
 }
 
@@ -12324,9 +12324,10 @@ function readStreamingSettingsSnapshot() {
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault, legacyMode: false,
       disableWarnings: false, performanceStats: false, hostUsageStats: false,
-      dolbyChannelLayout: 'Discrete',
+      dolbyChannelLayout: 'Stereo',
+      // A fresh installation starts with a stereo speaker layout.
       dolbyChannelLayoutStereo: 'Stereo',
-      dolbyChannelLayout51: 'Discrete',
+      dolbyChannelLayout51: 'Stereo',
       streamingEngine: 'EMSS', optimizeBitrate: true,
       performanceStatsPosition: 'top-left', streamTransitionBackground: true,
       colorTheme: COLOR_THEME_DEFAULT, quitAppAfterDisconnect: false, showConfigSummaryBar: 'bottom',
@@ -12400,7 +12401,7 @@ function readStreamingSettingsSnapshot() {
     var activeDolbyChannelLayout = audioConfig === 'Stereo'
       ? values.dolbyChannelLayoutStereo : values.dolbyChannelLayout51;
     values.dolbyChannelLayout = activeDolbyChannelLayout ||
-      (audioConfig === 'Stereo' ? 'Stereo' : 'Discrete');
+      'Stereo';
     var snapshot = {
       preferences: values,
       resolution: resolution,

@@ -2170,6 +2170,7 @@ int esplus_create_open(void)
                          wmp_esplus_family_name(s_api.selected_family),
                          (int)low_latency.status, raw_status);
         }
+    }
     esplus_native_calls_enable();
     pthread_mutex_unlock(&s_lock);
     return 1;

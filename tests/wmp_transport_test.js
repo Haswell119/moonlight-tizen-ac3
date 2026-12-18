@@ -227,6 +227,34 @@ assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGame
   !buildEngineScript.includes('engine_avoc'),
   'WMP Cloud Game Mode must no longer call or link the AVOC route');
 
+const ESPLUS_LOW_LATENCY_AUDIO = 0x0001;
+const ESPLUS_LOW_LATENCY_VIDEO = 0x0010;
+const ESPLUS_LOW_LATENCY_DISABLE_SYNC = 0x0100;
+const ESPLUS_LOW_LATENCY_DISABLE_PREROLL = 0x0200;
+const ESPLUS_LOW_LATENCY_GAME_MODE = 0x2000;
+function expectedEsplusMasks(gameMode, audioSync, videoSync) {
+  if (!gameMode) return [];
+  const syncFlags = videoSync ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC;
+  const audioFlags = audioSync ? ESPLUS_LOW_LATENCY_AUDIO : 0;
+  return [
+    ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+      syncFlags | ESPLUS_LOW_LATENCY_GAME_MODE | audioFlags,
+    ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+      syncFlags | audioFlags,
+    ESPLUS_LOW_LATENCY_VIDEO | syncFlags | audioFlags
+  ];
+}
+assert.deepStrictEqual(expectedEsplusMasks(true, true, true), [0x2211, 0x0211, 0x0011]);
+assert.deepStrictEqual(expectedEsplusMasks(true, false, false), [0x2310, 0x0310, 0x0110]);
+assert.deepStrictEqual(expectedEsplusMasks(false, true, true), [],
+  'Game Mode off must not request any ESPlus low-latency mask');
+assert.strictEqual((expectedEsplusMasks(true, false, false)[1] & ESPLUS_LOW_LATENCY_GAME_MODE), 0,
+  'a successful fallback mask without 0x2000 must not report effective Game Mode');
+assert.ok(esplusPlayer.includes('const int sync_flags = s_low_latency_video_sync_enabled') &&
+  esplusPlayer.includes('const int audio_flags = s_low_latency_audio_enabled') &&
+  esplusPlayer.includes('selected_mode & ESPLUS_LOW_LATENCY_GAME_MODE'),
+  'ESPlus mask construction and effective Game Mode reporting must follow the three independent preferences');
+
 assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   esplusPlayer.includes('static int s_low_latency_enabled;') &&
   esplusPlayer.includes('if (s_low_latency_enabled)') &&

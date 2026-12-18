@@ -1883,11 +1883,18 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
     host._statusVerified = true;
   }, function(failedRefreshInfo) {
     if (isCurrentCycle()) {
-      // A failed status refresh means the host cannot currently be confirmed
-      // online. Mark it offline without changing its persisted pairing state.
-      host.online = false;
+      if (failedRefreshInfo == -100) { // GS_CERT_MISMATCH: reachable host rejected the saved client certificate.
+        refreshServerInfoSucceeded = true;
+        host.paired = false;
+        host.online = true;
+      } else {
+        // A transport failure means the host cannot currently be confirmed
+        // online. Preserve its pairing state because no credential decision
+        // could be obtained from the host.
+        host.online = false;
+        console.warn('%c[index.js, beginBackgroundPollingOfHost]', 'color: orange;', 'Server info refresh failed; marking host offline while preserving its pairing state:', failedRefreshInfo, host.hostname, host.address);
+      }
       host._statusVerified = true;
-      console.warn('%c[index.js, beginBackgroundPollingOfHost]', 'color: orange;', 'Server info refresh failed; marking host offline while preserving its pairing state:', failedRefreshInfo, host.hostname, host.address);
     }
   }).then(function() {
     host._backgroundStatusRefreshCount = Math.max(0, (host._backgroundStatusRefreshCount || 1) - 1);

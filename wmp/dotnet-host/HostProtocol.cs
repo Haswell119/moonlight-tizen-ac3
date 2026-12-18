@@ -214,6 +214,7 @@ namespace MoonlightWmpHost
             internal int FullRange;
             internal int OpticalOutputEnabled;
             internal int AudioPlaybackMode;
+            internal int AudioSyncEnabled;
             internal int PerformanceStats;
             internal int GameMode;
             internal int DisableWarnings;
@@ -575,6 +576,15 @@ namespace MoonlightWmpHost
                 if (!String.IsNullOrEmpty(gameMode) &&
                     !TryBool(gameMode, out value.GameMode))
                     invalidField = "gameMode";
+            }
+
+            if (invalidField == null)
+            {
+                string audioSync = Arg(bundle, "audioSync");
+                value.AudioSyncEnabled = 1; // Preserve the previous ESPlus mask for older clients.
+                if (!String.IsNullOrEmpty(audioSync) &&
+                    !TryBool(audioSync, out value.AudioSyncEnabled))
+                    invalidField = "audioSync";
             }
 
             if (invalidField == null)
@@ -2469,7 +2479,7 @@ namespace MoonlightWmpHost
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
-                nativeConfig.ReservedLowLatencyMode = 0;
+                nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));

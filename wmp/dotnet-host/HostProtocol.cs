@@ -2291,7 +2291,7 @@ namespace MoonlightWmpHost
 
                     // NUDGE diagnostics are sampled independently of the visible
                     // statistics rows and never change the native correction policy.
-                    if (_engine.GetLowLatencyModeActive() == 0 && _engine.GetNudgeDiagnostic != null)
+                    if (_engine.GetLegacyModeActive != null && _engine.GetLegacyModeActive() != 0 && _engine.GetNudgeDiagnostic != null)
                     {
                         var nudgeDiagnostic = new EngineApi.NudgeDiagnostic();
                         nudgeDiagnostic.StructSize =
@@ -2535,6 +2535,8 @@ namespace MoonlightWmpHost
 
                 bool gameModeActive = _engine.GetGameModeActive != null &&
                     _engine.GetGameModeActive() != 0;
+                bool legacyModeActive = _engine.GetLegacyModeActive != null &&
+                    _engine.GetLegacyModeActive() != 0;
                 Event(appId, remotePort, "GameModeStatus: " +
                     (gameModeActive ? "1" : "0"), null);
 
@@ -2570,7 +2572,7 @@ namespace MoonlightWmpHost
                 // The layout is published later, once both video readiness and the
                 // effective audio codec are known. Keep startup independent of stats collection.
                 Event(appId, remotePort, "Connection Established", null);
-                bool startupSyncApplicable = !lowLatencyModeActive;
+                bool startupSyncApplicable = legacyModeActive;
                 bool startupSyncDegradedReported = false;
                 int lastStartupSyncStatus = -1;
                 if (startupSyncApplicable)
@@ -2796,7 +2798,7 @@ namespace MoonlightWmpHost
                             string layoutMessage = "StatsLayoutMsg: {\"version\":1,\"sessionId\":" +
                                 request.SessionId.ToString(CultureInfo.InvariantCulture) +
                                 ",\"complete\":true,\"engine\":\"WMP\",\"nudgeActive\":" +
-                                (!lowLatencyModeActive ? "true" : "false") +
+                                (legacyModeActive ? "true" : "false") +
                                 ",\"audioEnabled\":" +
                                 (layoutAudioEnabled ? "true" : "false") +
                                 ",\"slowOpusActive\":false" +

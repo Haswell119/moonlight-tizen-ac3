@@ -1,0 +1,48 @@
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+UTILS = (ROOT / "wasm/static/js/utils.js").read_text(encoding="utf-8")
+PLATFORM = (ROOT / "wasm/platform/index.js").read_text(encoding="utf-8")
+
+
+class HostPairingRevocationTests(unittest.TestCase):
+    def test_address_selection_preserves_certificate_mismatch(self):
+        self.assertIn("var certificateMismatchAddress = null;", UTILS)
+        self.assertIn("if (error == -100) certificateMismatchAddress = addr;", UTILS)
+        self.assertIn("onFailure(-100, certificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
+
+    def test_poll_marks_revoked_credentials_unpaired_without_offlining_host(self):
+        start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
+        end = UTILS.index("  // Initially pings the server", start)
+        poll = UTILS[start:end]
+        mismatch = poll.index("if (error == -100)")
+        offline = poll.index("else if (++this._consecutivePollFailures >= 2)")
+        mismatch_branch = poll[mismatch:offline]
+        self.assertIn("this.paired = false;", mismatch_branch)
+        self.assertIn("this.online = true;", mismatch_branch)
+        self.assertIn("this._consecutivePollFailures = 0;", mismatch_branch)
+        self.assertNotIn("this.online = false;", mismatch_branch)
+
+    def test_initial_background_refresh_also_recognizes_revocation(self):
+        start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")
+        end = PLATFORM.index("}).then(function() {", start)
+        initial_refresh = PLATFORM[start:end]
+        self.assertIn("if (failedRefreshInfo == -100)", initial_refresh)
+        self.assertIn("host.paired = false;", initial_refresh)
+        self.assertIn("host.online = true;", initial_refresh)
+        self.assertIn("refreshServerInfoSucceeded = true;", initial_refresh)
+
+    def test_existing_indicator_renders_unpaired_as_lock_and_offline_as_power_off(self):
+        start = PLATFORM.index("function updateHostStatusIndicator(host)")
+        end = PLATFORM.index("function beginBackgroundPollingOfHost", start)
+        indicator = PLATFORM[start:end]
+        self.assertIn("if (!host.online)", indicator)
+        self.assertIn("indicator.textContent = 'power_off';", indicator)
+        self.assertIn("} else if (!host.paired) {", indicator)
+        self.assertIn("indicator.textContent = 'lock';", indicator)
+
+
+if __name__ == "__main__":
+    unittest.main()

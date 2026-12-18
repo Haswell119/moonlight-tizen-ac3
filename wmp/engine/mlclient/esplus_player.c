@@ -140,7 +140,8 @@ static void ecore_runtime_unload(void)
 
 static wmp_esplus_api_t s_api;
 static wmp_esplus_adapter_t s_adapter;
-static int s_low_latency_enabled;
+static int s_legacy_mode_enabled;
+static int s_low_latency_game_mode_enabled;
 static int s_low_latency_audio_enabled;
 static int s_low_latency_video_sync_enabled;
 static volatile int s_game_mode_active;
@@ -184,48 +185,47 @@ static void esplus_format_low_latency_flags(int mode, char *buffer, size_t buffe
 #undef APPEND_LOW_LATENCY_FLAG
 }
 
-static wmp_esplus_call_result_t esplus_apply_low_latency_policy(int *selected_mode,
-                                                                 int *selected_raw_status)
+static wmp_esplus_call_result_t esplus_apply_player_options(int legacy_mode,
+                                                             int *selected_mode,
+                                                             int *selected_raw_status)
 {
     wmp_esplus_call_result_t result;
-    const int sync_flags = s_low_latency_video_sync_enabled
-        ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC;
-    const int audio_flags = s_low_latency_audio_enabled
-        ? ESPLUS_LOW_LATENCY_AUDIO : 0;
+    const int modern_mode = ESPLUS_LOW_LATENCY_VIDEO |
+        ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
+        (s_low_latency_game_mode_enabled ? ESPLUS_LOW_LATENCY_GAME_MODE : 0) |
+        (s_low_latency_audio_enabled ? ESPLUS_LOW_LATENCY_AUDIO : 0) |
+        (s_low_latency_video_sync_enabled ? 0 : ESPLUS_LOW_LATENCY_DISABLE_SYNC);
     const int modes[] = {
-        ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
-            sync_flags | ESPLUS_LOW_LATENCY_GAME_MODE | audio_flags,
-        ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_PREROLL |
-            sync_flags | audio_flags,
-        ESPLUS_LOW_LATENCY_VIDEO | sync_flags | audio_flags
+        legacy_mode ? 0 : modern_mode,
+        (!legacy_mode && s_low_latency_game_mode_enabled)
+            ? (modern_mode & ~ESPLUS_LOW_LATENCY_GAME_MODE) : modern_mode
     };
+    const size_t mode_count = (!legacy_mode && s_low_latency_game_mode_enabled) ? 2u : 1u;
     size_t i;
 
     if (selected_mode) *selected_mode = 0;
     if (selected_raw_status) *selected_raw_status = INT_MIN;
 
-    for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+    for (i = 0; i < mode_count; ++i) {
         int raw_status = INT_MIN;
         int mode = modes[i];
         char mode_flags[192];
 
         esplus_format_low_latency_flags(mode, mode_flags, sizeof(mode_flags));
         result = wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, &raw_status);
-        MLT_DIAG("ESPlus low-latency attempt=%lu flags=[%s] call_status=%d raw=%d",
-                 (unsigned long)(i + 1), mode_flags, (int)result.status, raw_status);
+        MLT_DIAG("ESPlus player options attempt=%lu legacy=%d flags=[%s] call_status=%d raw=%d",
+                 (unsigned long)(i + 1), legacy_mode, mode_flags,
+                 (int)result.status, raw_status);
         if (result.status == WMP_ESPLUS_CALL_SUCCESS) {
             if (selected_mode) *selected_mode = mode;
             if (selected_raw_status) *selected_raw_status = raw_status;
             return result;
         }
-
-        /* A missing symbol or unsupported ABI cannot be fixed by changing flag bits. */
         if (result.status == WMP_ESPLUS_CALL_MISSING_FUNCTION ||
             result.status == WMP_ESPLUS_CALL_NOT_SUPPORTED ||
             result.status == WMP_ESPLUS_CALL_INVALID_ARGUMENT)
             return result;
     }
-
     return result;
 }
 
@@ -236,16 +236,19 @@ static void *s_disp, *s_win;
 static int s_ecore;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void esplus_configure_low_latency_mode_for_next_player(
-    int game_mode_enabled, int audio_sync_enabled, int video_sync_enabled)
+void esplus_configure_player_options_for_next_player(
+    int legacy_mode_enabled, int game_mode_enabled,
+    int audio_sync_enabled, int video_sync_enabled)
 {
     pthread_mutex_lock(&s_lock);
-    s_low_latency_enabled = game_mode_enabled != 0;
+    s_legacy_mode_enabled = legacy_mode_enabled != 0;
+    s_low_latency_game_mode_enabled = game_mode_enabled != 0;
     s_low_latency_audio_enabled = audio_sync_enabled != 0;
     s_low_latency_video_sync_enabled = video_sync_enabled != 0;
     pthread_mutex_unlock(&s_lock);
-    MLT_DIAG("ESPlus low-latency session configuration game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
-             game_mode_enabled != 0, audio_sync_enabled != 0, video_sync_enabled != 0);
+    MLT_DIAG("ESPlus player options legacy_mode=%d game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
+             legacy_mode_enabled != 0, game_mode_enabled != 0,
+             audio_sync_enabled != 0, video_sync_enabled != 0);
 }
 
 /*
@@ -629,7 +632,7 @@ int esplus_video_ready(void)
 
     /* DisablePreroll has its own validated startup path and bypasses every
      * legacy synchronization state and correction gate. */
-    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE)) {
         pthread_mutex_lock(&s_lock);
         ready = s_pl != NULL &&
             __atomic_load_n(&s_started, __ATOMIC_ACQUIRE) &&
@@ -716,7 +719,7 @@ int esplus_video_ready(void)
 void esplus_startup_idr_accepted(uint64_t generation, int64_t pts_ms)
 {
     (void)pts_ms; /* Used only by optional diagnostics builds. */
-    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
+    if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE))
         return;
     if (generation == __atomic_load_n(&s_startup_expected_gen, __ATOMIC_ACQUIRE) &&
         __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) ==
@@ -1073,7 +1076,7 @@ uint64_t esplus_mono_ms(void)
 int esplus_video_sync_status(void)
 {
     int state;
-    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
+    if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE))
         return 1;
     state = __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE);
     if (state == STARTUP_SYNCED)
@@ -1097,7 +1100,7 @@ static void esplus_startup_sync_tick(uint64_t now_ms)
     int do_seek = 0;
     int request_idr = 0;
 
-    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE))
+    if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE))
         return;
 
     pthread_mutex_lock(&s_lock);
@@ -1296,7 +1299,7 @@ void esplus_sample_tick(uint64_t now_ms)
 
     if (s_pl && __atomic_load_n(&s_started, __ATOMIC_ACQUIRE)) {
         /* Seek completion timeout is independent of playback-clock availability. */
-        if (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+        if (__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE) &&
             __atomic_load_n(&s_catchup_state, __ATOMIC_ACQUIRE) == CATCHUP_PENDING &&
             now_ms >= s_catchup_started_ms &&
             now_ms - s_catchup_started_ms >= CATCHUP_SEEK_TIMEOUT_MS) {
@@ -1307,7 +1310,7 @@ void esplus_sample_tick(uint64_t now_ms)
         }
         int need_clock =
             __atomic_load_n(&esplus_performance_stats_enabled, __ATOMIC_ACQUIRE) ||
-            (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+            (__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE) &&
              __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1 &&
              (esplus_cfg.latency_mode == ESPLUS_LAT_NUDGE || esplus_cfg.catchup_ms > 0)) ||
             __atomic_load_n(&s_startup_sync_state, __ATOMIC_ACQUIRE) ==
@@ -1334,7 +1337,7 @@ void esplus_sample_tick(uint64_t now_ms)
                 esplus_stats.audio_depth_aligned_ms = (int32_t)aligned;
             }
 
-            if (!__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE) &&
+            if (__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE) &&
                 __atomic_load_n(&s_session_active, __ATOMIC_ACQUIRE) == 1) {
                 uint64_t age_ms = s_last_video_t && now_ms >= s_last_video_t
                     ? now_ms - s_last_video_t : UINT64_MAX;
@@ -1911,8 +1914,8 @@ static void on_seek_done(void *context)
         return;
     }
     /* Hard isolation, including callbacks arriving after a mode transition. */
-    if (__atomic_load_n(&s_disable_preroll, __ATOMIC_ACQUIRE)) {
-        MLT_DIAG("ignoring seek_done callback while DisablePreroll is active");
+    if (!__atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE)) {
+        MLT_DIAG("ignoring seek_done callback outside Legacy mode");
         return;
     }
 
@@ -2046,6 +2049,7 @@ int esplus_create_open(void)
     __atomic_store_n(&s_video_ready, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_audio_ready, !s_audio_enabled, __ATOMIC_RELEASE);
     __atomic_store_n(&s_disable_preroll, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_legacy_mode_enabled, s_legacy_mode_enabled != 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_game_mode_active, 0, __ATOMIC_RELEASE);
     s_prepare_failed = s_start_failed = 0;
     s_prepare_requested = 0;
@@ -2142,20 +2146,21 @@ int esplus_create_open(void)
     }
 
 
-    if (s_low_latency_enabled) {
+    {
         int selected_mode = 0;
         int raw_status = INT_MIN;
+        int legacy_mode = s_legacy_mode_enabled;
         wmp_esplus_call_result_t low_latency =
-            esplus_apply_low_latency_policy(&selected_mode, &raw_status);
+            esplus_apply_player_options(legacy_mode, &selected_mode, &raw_status);
         char selected_flags[192];
         esplus_format_low_latency_flags(selected_mode, selected_flags, sizeof(selected_flags));
-        MLT_DIAG("ESPlus low-latency apply phase=post_open_pre_prepare abi=%s selected_flags=[%s] call_status=%d raw=%d expected_player_state=Idle_or_StreamReady observed_player_state=not_exposed",
-                 wmp_esplus_family_name(s_api.selected_family),
+        MLT_DIAG("ESPlus player options apply phase=post_open_pre_prepare abi=%s legacy=%d selected_flags=[%s] call_status=%d raw=%d expected_player_state=Idle_or_StreamReady observed_player_state=not_exposed",
+                 wmp_esplus_family_name(s_api.selected_family), legacy_mode,
                  selected_flags, (int)low_latency.status, raw_status);
         __atomic_store_n(&s_game_mode_active,
             low_latency.status == WMP_ESPLUS_CALL_SUCCESS &&
             (selected_mode & ESPLUS_LOW_LATENCY_GAME_MODE) != 0, __ATOMIC_RELEASE);
-        if (low_latency.status == WMP_ESPLUS_CALL_SUCCESS &&
+        if (!legacy_mode && low_latency.status == WMP_ESPLUS_CALL_SUCCESS &&
             (selected_mode & ESPLUS_LOW_LATENCY_DISABLE_PREROLL) != 0) {
             __atomic_store_n(&s_disable_preroll, 1, __ATOMIC_RELEASE);
             MLT_DIAG("ESPlus startup policy=disable_preroll accepted flag=ESPLUS_LOW_LATENCY_DISABLE_PREROLL");
@@ -2168,7 +2173,7 @@ int esplus_create_open(void)
         }
     } else {
         __atomic_store_n(&s_game_mode_active, 0, __ATOMIC_RELEASE);
-        MLT("ESPlus low-latency disabled for session (Game Mode preference off)");
+        MLT("ESPlus legacy player options selected; startup synchronization remains enabled");
     }
     esplus_native_calls_enable();
     pthread_mutex_unlock(&s_lock);

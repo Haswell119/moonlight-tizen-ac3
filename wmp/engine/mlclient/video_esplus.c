@@ -1388,6 +1388,7 @@ static int VidDecSetup_(int videoFormat, int width, int height,
     __atomic_store_n(&esplus_stats.video_codec_family, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_profile_idc, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_level_idc, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&esplus_stats.video_constraint_flags, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.video_bytes_received, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_codec, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&esplus_stats.audio_channels, 0, __ATOMIC_RELAXED);

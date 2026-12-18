@@ -442,6 +442,10 @@ int ml_engine_low_latency_mode_active(void) {
   return esplus_low_latency_mode_active();
 }
 
+int ml_engine_game_mode_active(void) {
+  return esplus_game_mode_active();
+}
+
 int ml_engine_video_sync_status(void) {
   return esplus_video_sync_status();
 }
@@ -800,9 +804,9 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
                               const char *gfe_version, const char *rtsp_url,
                               int server_codec_mode_support, const char *video_codec, int hdr,
                               const char *audio_config, int full_range, int audio_enabled,
-                              int game_mode, int audio_sync_enabled) {
-  MLT("ml_engine_start_session game_mode=%d audio_sync_enabled=%d",
-      game_mode != 0, audio_sync_enabled != 0);
+                              int game_mode, int audio_sync_enabled, int video_sync_enabled) {
+  MLT("ml_engine_start_session game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
+      game_mode != 0, audio_sync_enabled != 0, video_sync_enabled != 0);
   MLT("ml_engine_start_session host=%s %dx%d@%d %dkbps rikey=%s rikeyid=%d appver=%s gfever=%s rtsp=%s scm=%d codec=%s hdr=%d audio=%s full_range=%d audio_enabled=%d",
       host ? "(configured)" : "(null)", width, height, fps, bitrate_kbps, rikey_hex ? "(set)" : "(null)",
       rikeyid, app_version ? app_version : "(null)", gfe_version ? gfe_version : "(null)",
@@ -810,7 +814,8 @@ static int start_session_impl(const char *host, int width, int height, int fps, 
       hdr, audio_config ? audio_config : "(null)", full_range, audio_enabled != 0);
   if (g_running) { MLT("ml_engine_start_session -> 0 (already streaming)"); return 0; }
   if (g_started) ml_engine_stop();
-  esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);
+  esplus_configure_low_latency_mode_for_next_player(
+      game_mode != 0, audio_sync_enabled != 0, video_sync_enabled != 0);
   g_audio_enabled = audio_enabled != 0;
   mldiag_reset(NULL);   /* an early failure must not report the previous session */
   if (!host || !rikey_hex || strlen(rikey_hex) != 32)
@@ -881,7 +886,7 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *audio_config) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, 0, 1, 0, 1);
+                            audio_config, 0, 1, 0, 1, 1);
 }
 
 int ml_engine_start_session_v2(const char *host, int width, int height, int fps, int bitrate_kbps,
@@ -892,20 +897,24 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
                                int game_mode) {
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
-                            audio_config, full_range, audio_enabled, game_mode, 1);
+                            audio_config, full_range, audio_enabled, game_mode, 1, 1);
 }
 
 int ml_engine_start_session_config(const ml_engine_session_config *config) {
   if (!config || config->struct_size < (int32_t)offsetof(ml_engine_session_config, audio_playback_mode))
     return GS_INVALID;
-  /* GameMode enables the policy; AudioSync controls only its audio flag. */
+  /* GameMode gates the policy; AudioSync and VideoSync independently control their mask bits. */
   int game_mode = config->game_mode != 0;
   int audio_sync_enabled = config->struct_size >=
       (int32_t)(offsetof(ml_engine_session_config, audio_sync_enabled) +
                 sizeof(config->audio_sync_enabled))
       ? config->audio_sync_enabled != 0 : 1;
-  MLT("WMP session config game_mode=%d audio_sync_enabled=%d",
-      game_mode, audio_sync_enabled);
+  int video_sync_enabled = config->struct_size >=
+      (int32_t)(offsetof(ml_engine_session_config, video_sync_enabled) +
+                sizeof(config->video_sync_enabled))
+      ? config->video_sync_enabled != 0 : 1;
+  MLT("WMP session config game_mode=%d audio_sync_enabled=%d video_sync_enabled=%d",
+      game_mode, audio_sync_enabled, video_sync_enabled);
 
   /* Normal preroll sessions retain the bounded legacy NUDGE policy.
    * ESPlusPlayer gates it on the effective DisablePreroll state, not this
@@ -928,5 +937,5 @@ int ml_engine_start_session_config(const ml_engine_session_config *config) {
       config->rikey_hex, config->rikeyid, config->app_version, config->gfe_version,
       config->rtsp_url, config->server_codec_mode_support, config->video_codec,
       config->hdr, config->audio_config, config->full_range, config->audio_enabled,
-      game_mode, audio_sync_enabled);
+      game_mode, audio_sync_enabled, video_sync_enabled);
 }

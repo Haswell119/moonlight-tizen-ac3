@@ -216,6 +216,7 @@ namespace MoonlightWmpHost
             internal int AudioPlaybackMode;
             internal int AudioSyncEnabled;
             internal int VideoSyncEnabled;
+            internal int LegacyModeEnabled;
             internal int PerformanceStats;
             internal int GameMode;
             internal int DisableWarnings;
@@ -586,6 +587,15 @@ namespace MoonlightWmpHost
                 if (!String.IsNullOrEmpty(audioSync) &&
                     !TryBool(audioSync, out value.AudioSyncEnabled))
                     invalidField = "audioSync";
+            }
+
+            if (invalidField == null)
+            {
+                string legacyMode = Arg(bundle, "legacyMode");
+                value.LegacyModeEnabled = 0; // Older clients always use modern mode.
+                if (!String.IsNullOrEmpty(legacyMode) &&
+                    !TryBool(legacyMode, out value.LegacyModeEnabled))
+                    invalidField = "legacyMode";
             }
 
             if (invalidField == null)
@@ -2491,9 +2501,10 @@ namespace MoonlightWmpHost
                 nativeConfig.ConnectionWarningsEnabled = request.DisableWarnings == 0 ? 1 : 0;
                 nativeConfig.AudioPlaybackMode = request.AudioPlaybackMode;
                 nativeConfig.GameMode = request.GameMode;
-                nativeConfig.ReservedLowLatencyMode = 0;
+                nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
                 nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;
                 nativeConfig.VideoSyncEnabled = request.VideoSyncEnabled;
+                nativeConfig.LegacyModeEnabled = request.LegacyModeEnabled;
                 result = _engine.StartConfiguredSession(ref nativeConfig);
 
                 RecordDiagnostic("host StartSessionConfig returned " + result.ToString(CultureInfo.InvariantCulture));

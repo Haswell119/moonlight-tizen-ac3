@@ -11378,6 +11378,10 @@ function updatePerformanceStatsPositionAvailability(enabled) {
   if (hostUsageStatsSwitch) {
     hostUsageStatsSwitch.disabled = !enabled;
     hostUsageStatsSwitch.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+
+    // The checkbox is visually hidden; update its visible MDL switch in the
+    // same pass as the sibling controls instead of relying only on the observer.
+    syncDisabledSwitchAppearance(hostUsageStatsSwitch);
   }
 }
 

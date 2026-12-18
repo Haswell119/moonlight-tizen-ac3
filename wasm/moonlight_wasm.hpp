@@ -102,7 +102,7 @@ struct PerformanceStatsSnapshot {
 };
 
 enum class LoadResult {
-  Success, CertErr, PrivateKeyErr, OutOfMemory
+  Success, CertErr, PrivateKeyErr
 };
 
 // Audio backend used to render the decoded Opus stream
@@ -174,7 +174,7 @@ class MoonlightInstance {
   MessageResult CancelRequest();
 
   void STUN(int callbackId);
-  void Pair(int callbackId, std::string serverMajorVersion, std::string appVersion, std::string gfeVersion, int serverFamily, int httpsPort, std::string address, int httpPort, std::string randomNumber);
+  void Pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan(int callbackId, std::string macAddress);
 
   virtual ~MoonlightInstance();
@@ -219,8 +219,7 @@ class MoonlightInstance {
   static void ClStageStarting(int stage);
   static void ClStageFailed(int stage, int errorCode);
   static void ClConnectionStarted(void);
-  static void ClConnectionGenerationStarted(uint64_t generation);
-  static void ClConnectionTerminatedEx(int errorCode, uint64_t generation);
+  static void ClConnectionTerminated(int errorCode);
   static void ClDisplayMessage(const char* message);
   static void ClDisplayTransientMessage(const char* message);
   static void ClLogMessage(const char* format, ...);
@@ -315,7 +314,7 @@ class MoonlightInstance {
 
   void OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse);
   void STUN_private(int callbackId);
-  void Pair_private(int callbackId, std::string serverMajorVersion, std::string appVersion, std::string gfeVersion, int serverFamily, int httpsPort, std::string address, int httpPort, std::string randomNumber);
+  void Pair_private(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan_private(int callbackId, std::string macAddress);
 
   void LockMouse();
@@ -493,9 +492,7 @@ void AudDecCompleteSurroundUpmixRequest(bool success);
 void AudDecCompleteSurroundUpmixRequestForPacket(int callbackId, bool success);
 int AudDecCaptureSurroundUpmixRequest();
 void stun(int callbackId);
-void pair(int callbackId, std::string serverMajorVersion, std::string appVersion,
-          std::string gfeVersion, int serverFamily, int httpsPort, std::string address,
-          int httpPort, std::string randomNumber, std::string uniqueId);
+void pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber, std::string uniqueId);
 void wakeOnLan(int callbackId, std::string macAddress);
 
 EM_BOOL handleKeyDown(int eventType, const EmscriptenKeyboardEvent* keyEvent, void* userData);

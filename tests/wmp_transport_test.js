@@ -1,10 +1,8 @@
 'use strict';
-
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-
 const pendingMessages = [];
 const debugEntries = [];
 const infoEntries = [];
@@ -29,16 +27,6 @@ const emssMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8
 const emssPlayer = fs.readFileSync(path.join(__dirname, '../wasm/wasmplayer.cpp'), 'utf8');
 const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpSupervisor.cs'), 'utf8');
 const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
-const pairingSource = fs.readFileSync(path.join(__dirname, '../compat/pairing/pairing.c'), 'utf8');
-const pairingHeader = fs.readFileSync(path.join(__dirname, '../compat/pairing/pairing.h'), 'utf8');
-const httpSource = fs.readFileSync(path.join(__dirname, '../compat/http/http_compat.c'), 'utf8');
-const engineUi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
-const commonCryptoHeader = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/PlatformCrypto.h'), 'utf8');
-const commonCryptoSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/PlatformCrypto.c'), 'utf8');
-const commonKeypairSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/ClientKeypair.c'), 'utf8');
-const commonLimelightHeader = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/Limelight.h'), 'utf8');
-const simpleStunSource = fs.readFileSync(path.join(__dirname, '../moonlight-common-c/src/SimpleStun.c'), 'utf8');
-const wasmHttp = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
 const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad.js'), 'utf8');
 const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
 
@@ -69,73 +57,7 @@ assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") 
   commonJs.includes('canvas: canvas,'),
   'Emscripten SDL/WebGL must receive the existing HTML canvas explicitly through Module.canvas');
 
-assert.ok(pairingHeader.includes('GS_PAIRING_SERVER_INFO') &&
-  pairingHeader.includes('GS_SERVER_FAMILY_UNKNOWN') &&
-  pairingHeader.includes('gs_pair_ex') &&
-  pairingHeader.includes('gs_pair_cancel'),
-  'pairing must expose explicit server metadata and independent cancellation');
-assert.ok(pairingSource.includes('server_info->app_version') &&
-  pairingSource.includes('server_info->server_family') &&
-  pairingSource.includes('server_info->https_port') &&
-  pairingSource.includes('server_info->https_port <= 5') &&
-  pairingSource.includes('phrase=pairchallenge') &&
-  pairingSource.includes('pairing_http_request(url, temporary_ppk_string') &&
-  pairingSource.includes('pairing_unpair_with_context') &&
-  !pairingSource.slice(
-    pairingSource.indexOf('Both legacy and modern key-exchange variants'),
-    pairingSource.indexOf('*curl_ppk_string = temporary_ppk_string')
-  ).includes('serverMajorVersion >= 7'),
-  'all pairing generations must validate metadata and complete pinned HTTPS mutual TLS before success');
-assert.ok(httpSource.includes('SSL_CTX_check_private_key(ctx)') &&
-  httpSource.includes('CURLE_SSL_CERTPROBLEM'),
-  'TLS client-certificate installation failures must abort the HTTPS pairing phase');
-const pairUiBlock = utilsJs.slice(
-  utilsJs.indexOf('  pair: function(randomNumber)'),
-  utilsJs.indexOf('  sendWOL: function()', utilsJs.indexOf('  pair: function(randomNumber)'))
-);
-assert.ok(pairUiBlock.includes('this.appVersion') &&
-  pairUiBlock.includes('this.gfeVersion') &&
-  pairUiBlock.includes('serverFamily') &&
-  pairUiBlock.includes('this.httpsPort') &&
-  !pairUiBlock.includes("sendMessage('openUrl'") &&
-  !pairUiBlock.includes('phrase=pairchallenge'),
-  'the UI must pass actual server metadata and must not issue a duplicate HTTPS confirmation');
-assert.ok(wmpTransport.includes('serverFamily: serverFamily') &&
-  wmpTransport.includes('httpsPort: httpsPort') &&
-  hostProtocol.includes('engine.Pair(serverMajor, appVersionArg, gfeVersionArg') &&
-  engineApiCs.includes('int serverFamily, int httpsPort, string address') &&
-  engineApiHeader.includes('int server_family, int https_port') &&
-  engineUi.includes('gs_pair_ex(&server_info'),
-  'WMP managed and native pairing boundaries must preserve the same metadata contract');
 
-assert.ok(wasmHttp.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
-  engineUi.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
-  !wasmHttp.includes('mkcert_generate()') &&
-  !engineUi.includes('mkcert_generate()'),
-  'WASM and WMP must request the established RSA-2048, ten-year PEM credentials from Common C');
-assert.ok(commonLimelightHeader.includes('LiGenerateClientKeyPair') &&
-  commonLimelightHeader.includes('CLIENT_KEYPAIR_CONFIG') &&
-  commonKeypairSource.includes('PltGenerateSelfSignedCertAndKeyPem') &&
-  commonCryptoHeader.includes('bool PltGenerateRandomData') &&
-  commonCryptoSource.includes('RAND_bytes(data, length) == 1') &&
-  simpleStunSource.includes('if (!PltGenerateRandomData(reqMsg.transactionId'),
-  'Common C must own RSA client credential generation and propagate random-number failures');
-assert.ok(wasmHttp.includes('LiGenerateClientKeyPair(&config)') &&
-  engineUi.includes('LiGenerateClientKeyPair(&config)') &&
-  wasmHttp.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
-  engineUi.includes('"RSA", "2048", "NVIDIA GameStream Client", 3650') &&
-  !wasmHttp.includes('mkcert_generate()') &&
-  !engineUi.includes('mkcert_generate()'),
-  'WASM and WMP must obtain RSA-2048, ten-year PEM credentials from the shared Common C API');
-assert.ok(wasmHttp.includes('EVP_PKEY_bits(key) != 2048') &&
-  wasmHttp.includes('X509_check_private_key(cert, key)') &&
-  wasmHttp.includes('X509* oldCert = g_Cert') &&
-  wasmHttp.includes('char* oldUniqueId = g_UniqueId') &&
-  engineUi.includes('EVP_PKEY_bits(key) != 2048') &&
-  engineUi.includes('X509_check_private_key(cert, key)') &&
-  engineUi.includes('X509 *old_cert = g_Cert') &&
-  engineUi.includes('char *old_unique_id = g_UniqueId'),
-  'WASM and WMP must validate RSA-2048 certificate/key pairs and atomically replace complete credentials');
 // EMSS terminal notification is a teardown-complete signal, not a stop request.
 const emssStopHandler = emssMain.slice(
   emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'),

@@ -288,8 +288,7 @@ namespace MoonlightWmpHost
             int timeoutMs, out IntPtr output, out int outputLength);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-        internal delegate int PairFn(int serverMajor, string appVersion, string gfeVersion,
-            int serverFamily, int httpsPort, string address, int httpPort, string pin,
+        internal delegate int PairFn(int serverMajor, string address, int httpPort, string pin,
             out IntPtr serverCertPem);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

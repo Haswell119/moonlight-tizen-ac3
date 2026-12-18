@@ -3,7 +3,7 @@
 
 /*
  * Route WMP video diagnostics through Common C's normal log callback.
- * Limelog() is wired to the process-wide LiSetLoggingCallback handler;
+ * Limelog() is wired to the application's logMessage callback by LC_LOG;
  * stderr and getenv() are not reliable channels in the Tizen WASM runtime.
  */
 #define WMP_VDIAG(format, ...) \
@@ -324,8 +324,6 @@ static void VideoReceiveThreadProc(void* context) {
             // Receive timed out; try again
             continue;
         }
-
-        atomic_fetch_add_explicit(&rtpQueue.stats.byteCountReceived, (uint32_t)err, memory_order_relaxed);
 
         receivedPackets++;
         receivedBytes += (uint64_t)err;

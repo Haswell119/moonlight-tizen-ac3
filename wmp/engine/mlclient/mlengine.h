@@ -39,9 +39,8 @@ void  ml_engine_http_request_context_reset(void *context);
 void  ml_engine_http_request_context_free(void *context);
 int   ml_engine_open_url_with_context(const char *url, const char *ppk, void *context,
                                       int timeout_ms, unsigned char **out, int *out_len);
-int  ml_engine_pair(int server_major, const char *app_version, const char *gfe_version,
-                    int server_family, int https_port, const char *address, int http_port,
-                    const char *pin, char **server_cert_pem);
+int  ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
+                    char **server_cert_pem);
 void ml_engine_cancel_request(void);
 int  ml_engine_start_session(const char *host, int width, int height, int fps, int bitrate_kbps,
                              const char *rikey_hex, int rikeyid, const char *app_version,

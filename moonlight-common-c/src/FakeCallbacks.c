@@ -36,6 +36,7 @@ static void fakeClStageComplete(int stage) {}
 static void fakeClStageFailed(int stage, int errorCode) {}
 static void fakeClConnectionStarted(void) {}
 static void fakeClConnectionTerminated(int errorCode) {}
+static void fakeClLogMessage(const char* format, ...) {}
 static void fakeClRumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsigned short highFreqMotor) {}
 static void fakeClConnectionStatusUpdate(int connectionStatus) {}
 static void fakeClSetHdrMode(bool enabled) {}
@@ -50,6 +51,7 @@ static CONNECTION_LISTENER_CALLBACKS fakeClCallbacks = {
     .stageFailed = fakeClStageFailed,
     .connectionStarted = fakeClConnectionStarted,
     .connectionTerminated = fakeClConnectionTerminated,
+    .logMessage = fakeClLogMessage,
     .rumble = fakeClRumble,
     .connectionStatusUpdate = fakeClConnectionStatusUpdate,
     .setHdrMode = fakeClSetHdrMode,
@@ -125,6 +127,9 @@ void fixupMissingCallbacks(PDECODER_RENDERER_CALLBACKS* drCallbacks, PAUDIO_REND
         }
         if ((*clCallbacks)->connectionTerminated == NULL) {
             (*clCallbacks)->connectionTerminated = fakeClConnectionTerminated;
+        }
+        if ((*clCallbacks)->logMessage == NULL) {
+            (*clCallbacks)->logMessage = fakeClLogMessage;
         }
         if ((*clCallbacks)->rumble == NULL) {
             (*clCallbacks)->rumble = fakeClRumble;

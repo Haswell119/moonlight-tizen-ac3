@@ -1,7 +1,6 @@
 /*
- * This file is part of Moonlight Embedded.
- *
- * Copyright (C) 2015 Iwan Timmer
+ * Created by Diego Waxemberg on 10/16/14.
+ * Copyright (c) 2014 Limelight Stream. All rights reserved.
  *
  * Moonlight is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,14 +16,25 @@
  * along with Moonlight; if not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <Limelight.h>
+#pragma once
 
-#include <stdbool.h>
-#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-#define GS_SPS_BITSTREAM_FIXUP  0x01
-#define GS_SPS_REMOVE_VST_FIXUP 0x02
-#define GS_SPS_REMOVE_CLI_FIXUP 0x04
+#include <openssl/x509v3.h>
+#include <openssl/pkcs12.h>
 
-void gs_sps_init(int width, int height);
-bool gs_sps_fix(PLENTRY sps, int flags, uint8_t* out_buf, uint32_t out_size, uint32_t* out_offset);
+typedef struct _CERT_KEY_PAIR {
+    X509 *x509;
+    EVP_PKEY *pkey;
+    PKCS12 *p12;
+} CERT_KEY_PAIR, *PCERT_KEY_PAIR;
+
+CERT_KEY_PAIR mkcert_generate();
+void mkcert_free(CERT_KEY_PAIR);
+void mkcert_save(const char* certFile, const char* p12File, const char* keyPairFile, CERT_KEY_PAIR certKeyPair);
+
+#ifdef __cplusplus
+}
+#endif

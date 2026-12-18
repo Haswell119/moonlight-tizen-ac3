@@ -14,10 +14,7 @@
 #include <mutex>
 
 #include <emscripten.h>
-extern "C" {
 #include <http.h>
-}
-#include <http/http_compat.h>
 #include <cstdlib>
 #include <cstring>
 
@@ -2689,7 +2686,7 @@ void MoonlightInstance::SetHardwareMetricsPollingEnabled(bool enabled) {
   if (!m_HardwareMetricsThreadStarted || m_HardwareMetricsStop) return;
   m_HardwareMetricsPollingEnabled = enabled && m_HardwareMetricsSupported;
   if (!m_HardwareMetricsPollingEnabled && m_HardwareMetricsRequestContext != nullptr) {
-    ml_http_request_context_cancel(
+    http_request_context_cancel(
       static_cast<HTTP_REQUEST_CONTEXT*>(m_HardwareMetricsRequestContext));
   }
   m_HardwareMetricsChanged.notify_all();
@@ -2702,7 +2699,7 @@ void MoonlightInstance::StopHardwareMetricsThread() {
     m_HardwareMetricsStop = true;
     m_HardwareMetricsPollingEnabled = false;
     if (m_HardwareMetricsRequestContext != nullptr) {
-      ml_http_request_context_cancel(
+      http_request_context_cancel(
         static_cast<HTTP_REQUEST_CONTEXT*>(m_HardwareMetricsRequestContext));
     }
     m_HardwareMetricsChanged.notify_all();
@@ -2716,7 +2713,7 @@ void MoonlightInstance::StopHardwareMetricsThread() {
 
 void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
   MoonlightInstance* instance = static_cast<MoonlightInstance*>(context);
-  HTTP_REQUEST_CONTEXT* requestContext = ml_http_request_context_create();
+  HTTP_REQUEST_CONTEXT* requestContext = http_request_context_create();
   if (requestContext == nullptr) {
     ClLogMessage("Unable to create the hardware metrics HTTP context\\n");
     return nullptr;
@@ -2736,7 +2733,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
 
     // The context (and its CURL easy handle/connection cache) belongs to this
     // worker for its entire lifetime. Reset cancellation before each new poll.
-    ml_http_request_context_reset(requestContext);
+    http_request_context_reset(requestContext);
     instance->m_HardwareMetricsRequestContext = requestContext;
     const std::string url = instance->m_HardwareMetricsUrl;
     const std::string ppk = instance->m_HardwareMetricsPpk;
@@ -2745,7 +2742,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
     const auto requestStarted = std::chrono::steady_clock::now();
     PHTTP_DATA data = http_create_data();
     int result = data != nullptr
-      ? ml_http_request_with_context(url.c_str(), ppk.c_str(), data, requestContext, 2500)
+      ? http_request_with_context(url.c_str(), ppk.c_str(), data, requestContext, 2500)
       : -1;
     const auto requestFinished = std::chrono::steady_clock::now();
     const auto requestDurationMs =
@@ -2803,7 +2800,7 @@ void* MoonlightInstance::HardwareMetricsThreadFunc(void* context) {
 
   instance->m_HardwareMetricsRequestContext = nullptr;
   lock.unlock();
-  ml_http_request_context_free(requestContext);
+  http_request_context_free(requestContext);
   return nullptr;
 }
 

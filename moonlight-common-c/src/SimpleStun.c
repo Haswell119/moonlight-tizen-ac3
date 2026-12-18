@@ -162,11 +162,7 @@ int LiFindExternalAddressIP4(const char* stunServer, unsigned short stunPort, un
     reqMsg.messageType = htons(STUN_MESSAGE_BINDING_REQUEST);
     reqMsg.messageLength = 0;
     reqMsg.magicCookie = htonl(STUN_MESSAGE_COOKIE);
-    if (!PltGenerateRandomData(reqMsg.transactionId, sizeof(reqMsg.transactionId))) {
-        Limelog("Failed to generate STUN transaction ID\n");
-        err = -1;
-        goto Exit;
-    }
+    PltGenerateRandomData(reqMsg.transactionId, sizeof(reqMsg.transactionId));
 
     bytesRead = 0;
     validResponse = false;

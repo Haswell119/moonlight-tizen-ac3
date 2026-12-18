@@ -182,18 +182,6 @@ jobs:
               ].join('\n');
             });
 
-            const commonCReviewLines = updates.some(({ dep }) => dep.id === 'moonlight-common-c')
-              ? [
-                  '',
-                  '## Moonlight Common C: pairing, cryptography and Expat',
-                  'This review is required whenever Moonlight Common C appears in this dependency alert:',
-                  '- Revisit the upstream pairing integration (`Pairing.c`) and its cryptographic helper/API commits. Compare their responsibilities and protocol behavior with the current Tizen pairing implementation and its OpenSSL-based cryptography.',
-                  '- `Pairing.c` depends on Expat. Determine the exact Expat version and source used by each target build (WASM and WMP), whether it is maintained, and whether known security advisories/CVEs are fixed in that version.',
-                  '- Establish an explicit, supported and patched Expat security baseline and verify that both toolchains can consume it. Do not add Expat or replace the existing pairing path until the dependency, build and compatibility implications have been reviewed.',
-                  '- Record the decision to adopt or defer the upstream pairing APIs and cryptographic changes, including the reason and any remaining security follow-up.'
-                ]
-              : [];
-
             const body = [
               marker,
               'The scheduled dependency monitor found upstream commits newer than the references recorded in \`.github/dependency-baselines.json\`.',
@@ -211,7 +199,6 @@ jobs:
               'The maintainer note under each dependency below is intentional guidance. Follow it before making changes; dependencies have different risk levels and must not all be handled with the same merge strategy.',
               '',
               ...lines,
-              ...commonCReviewLines,
               '',
               '_This issue is updated on subsequent runs to avoid opening duplicate dependency alerts._'
             ].join('\n');

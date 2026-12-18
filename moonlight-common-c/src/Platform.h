@@ -96,6 +96,24 @@
 #include <stdio.h>
 #include "Limelight.h"
 
+#ifdef LC_LOG
+#define Limelog(format, ...) \
+    do { \
+        if (ListenerCallbacks.logMessage) { \
+            char message[1024]; \
+            snprintf(message, sizeof(message), format, ##__VA_ARGS__); \
+            ListenerCallbacks.logMessage(message); \
+        } \
+    } while(0)
+#else
+#define Limelog(format, ...) \
+    do { \
+        if (EM_LOG_CONSOLE) { \
+            emscripten_log(EM_LOG_CONSOLE, format, ##__VA_ARGS__); \
+        } \
+    } while(0)
+#endif
+
 #if defined(LC_WINDOWS) && !defined(__clang__)
 #include <crtdbg.h>
 #ifdef LC_DEBUG

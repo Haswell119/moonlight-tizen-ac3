@@ -7,7 +7,6 @@
 #include <unistd.h>
 
 #include <pairing.h>
-#include <http/http_compat.h>
 #include <iostream>
 
 extern char* g_UniqueId;
@@ -72,8 +71,6 @@ MoonlightInstance::MoonlightInstance()
     m_StopThread(0),
     m_SourceClosed(false),
     m_SourceAttached(false) {
-      // Configure Common C logging before any library operation can emit a message.
-      LiSetLoggingCallback(MoonlightInstance::ClLogMessage);
       m_MediaElement.SetListener(&m_MediaElementListener);
       m_Dispatcher.start();
     }
@@ -529,9 +526,10 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     m_ConnectionThread = 0;
   }
 
-  // Invalidate callbacks from the previous stream before waiting for its
-  // teardown worker or preparing the next connection attempt.
-  m_ConnectionGeneration.store(0, std::memory_order_release);
+  // Assign an application-owned generation because the restored legacy Common C
+  // listener callback does not expose a connection-generation identifier.
+  // The previous connection worker is reaped above before this value advances.
+  m_ConnectionGeneration.fetch_add(1, std::memory_order_acq_rel);
   m_ConnectionEstablished.store(false, std::memory_order_release);
   m_StatsLayoutSessionId = statsSessionId;
   m_HostUsageStatsEnabled = hostUsageStatsEnabled;
@@ -744,8 +742,7 @@ MessageResult MoonlightInstance::StartStream(std::string host, int httpPort, std
     : "Selecting the latency mode to: LATENCY_MODE_LOW");
 
   const bool gameModeActive =
-    selectedLatencyMode == EmssLatencyMode::kUltraLow ||
-    selectedLatencyMode == EmssLatencyMode::kLow;
+    selectedLatencyMode == EmssLatencyMode::kUltraLow;
   PostToJs(std::string("GameModeStatus: ") + (gameModeActive ? "1" : "0"));
 
   // VideoTexture has been removed; all sessions use the MediaElement renderer.
@@ -817,11 +814,12 @@ MessageResult MoonlightInstance::StopStream() {
   return MessageResult::Resolve();
 }
 
+extern "C" void http_cancel_request();
+
 MessageResult MoonlightInstance::CancelRequest() {
   ClLogMessage("%s: Canceling any ongoing HTTP request...\n", __func__);
   // Begin canceling the HTTP request
-  ml_http_cancel_request();
-  gs_pair_cancel();
+  http_cancel_request();
 
   return MessageResult::Resolve();
 }
@@ -844,20 +842,9 @@ void MoonlightInstance::STUN(int callbackId) {
   }
 }
 
-void MoonlightInstance::Pair_private(int callbackId, std::string serverMajorVersion,
-                                     std::string appVersion, std::string gfeVersion,
-                                     int serverFamily, int httpsPort, std::string address,
-                                     int httpPort, std::string randomNumber) {
-  char* ppkstr = NULL;
-  GS_PAIRING_SERVER_INFO serverInfo;
-  serverInfo.server_major_version = atoi(serverMajorVersion.c_str());
-  serverInfo.app_version = appVersion.c_str();
-  serverInfo.gfe_version = gfeVersion.c_str();
-  serverInfo.server_family = serverFamily;
-  serverInfo.https_port = httpsPort > 0 && httpsPort <= 65535
-    ? (unsigned short)httpsPort : 0;
-  int err = gs_pair_ex(&serverInfo, address.c_str(), (unsigned short)httpPort,
-                       randomNumber.c_str(), &ppkstr);
+void MoonlightInstance::Pair_private(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber) {
+  char* ppkstr;
+  int err = gs_pair(atoi(serverMajorVersion.c_str()), address.c_str(), (unsigned short)httpPort, randomNumber.c_str(), &ppkstr);
 
   ClLogMessage("Paired host address: %s:%d using PIN: %s with result: %d\n", address.c_str(), httpPort, randomNumber.c_str(), err);
   if (err == 0) {
@@ -868,15 +855,9 @@ void MoonlightInstance::Pair_private(int callbackId, std::string serverMajorVers
   }
 }
 
-void MoonlightInstance::Pair(int callbackId, std::string serverMajorVersion,
-                             std::string appVersion, std::string gfeVersion,
-                             int serverFamily, int httpsPort, std::string address,
-                             int httpPort, std::string randomNumber) {
-  ClLogMessage("%s with host address: %s:%d appVersion=%s family=%d httpsPort=%d\n",
-               __func__, address.c_str(), httpPort, appVersion.c_str(), serverFamily, httpsPort);
-  if (!m_Dispatcher.post_job(std::bind(&MoonlightInstance::Pair_private, this, callbackId,
-      serverMajorVersion, appVersion, gfeVersion, serverFamily, httpsPort,
-      address, httpPort, randomNumber), false)) {
+void MoonlightInstance::Pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber) {
+  ClLogMessage("%s with host address: %s:%d\n", __func__, address.c_str(), httpPort);
+  if (!m_Dispatcher.post_job(std::bind(&MoonlightInstance::Pair_private, this, callbackId, serverMajorVersion, address, httpPort, randomNumber), false)) {
     PostPromiseMessage(callbackId, "reject", "Background worker queue is full");
   }
 }
@@ -1136,15 +1117,12 @@ void stun(int callbackId) {
   g_Instance->STUN(callbackId);
 }
 
-void pair(int callbackId, std::string serverMajorVersion, std::string appVersion,
-          std::string gfeVersion, int serverFamily, int httpsPort, std::string address,
-          int httpPort, std::string randomNumber, std::string uniqueId) {
+void pair(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber, std::string uniqueId) {
   if (g_UniqueId) {
     free(g_UniqueId);
   }
   g_UniqueId = strdup(uniqueId.c_str());
-  g_Instance->Pair(callbackId, serverMajorVersion, appVersion, gfeVersion,
-                   serverFamily, httpsPort, address, httpPort, randomNumber);
+  g_Instance->Pair(callbackId, serverMajorVersion, address, httpPort, randomNumber);
 }
 
 void wakeOnLan(int callbackId, std::string macAddress) {

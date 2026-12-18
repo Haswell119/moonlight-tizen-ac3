@@ -7,8 +7,8 @@
       "owner": "moonlight-stream",
       "repo": "moonlight-common-c",
       "branch": "master",
-      "baseline_sha": "10f876bf14af75a18e43d4ff71c3724139b466a2",
-      "baseline_label": "Reviewed upstream through 10f876b (2026-12-17); compatible changes selectively integrated; Expat-dependent pairing remains intentionally deferred",
+      "baseline_sha": "f007641bd148a0d2f3b611178f4f606facb9156b",
+      "baseline_label": "Reviewed upstream through f007641 (2026-12-04); nanors bump integrated, C23 const fix ported; Windows-only ENet change remains intentionally deferred",
       "note": "HIGHEST RISK: the vendored tree contains important local Tizen and Dolby Digital/AC-3/E-AC-3 changes, including audio negotiation/streaming and platform adaptations. Never replace or bulk-merge the directory. Review upstream commits and diffs individually, port only compatible fixes, and explicitly preserve/test the local patches."
     },
     {
@@ -39,9 +39,9 @@
       "repo": "moonlight-embedded",
       "branch": "master",
       "path": "libgamestream",
-      "baseline_sha": "82f8071bbb0ec0e0f6fe05274e08d273516d6959",
-      "baseline_label": "Integrated upstream commit 82f8071 (2026-12-15); libgamestream replaced with the unmodified upstream directory",
-      "note": "The libgamestream directory is kept byte-for-byte aligned with this upstream snapshot. Tizen-specific compatibility code lives outside libgamestream. Review subsequent upstream commits selectively and preserve the external compatibility layers; do not overwrite or bulk-replace unrelated application code."
+      "baseline_sha": "33142e58ebd576085a076f4ce24881d20b3c4ef5",
+      "baseline_label": "Reviewed upstream through 33142e5 (2026-11-23; vendored Tizen subset)",
+      "note": "MEDIUM RISK: the vendored subset has local Tizen-specific changes, including IPv6/HTTP handling, and this SHA is an approximate monitoring reference—not an exact snapshot pin. Inspect relevant changes within libgamestream, compare affected files, and port selectively while preserving local behavior; never overwrite the directory wholesale."
     },
     {
       "id": "tizen-ambilight",

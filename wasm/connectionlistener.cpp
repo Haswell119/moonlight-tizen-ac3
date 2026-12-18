@@ -33,15 +33,13 @@ void MoonlightInstance::ClConnectionStarted(void) {
 void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh);
 void onStopStreamRequested(int generationLow, int generationHigh);
 
-void MoonlightInstance::ClConnectionGenerationStarted(uint64_t generation) {
-  if (g_Instance != nullptr) {
-    g_Instance->m_ConnectionGeneration.store(generation, std::memory_order_release);
-  }
-}
-
-void MoonlightInstance::ClConnectionTerminatedEx(int errorCode, uint64_t generation) {
-  // Carry both halves through the Emscripten main-thread trampoline. All state
-  // changes and stale-generation checks happen on the main runtime thread.
+void MoonlightInstance::ClConnectionTerminated(int errorCode) {
+  // The legacy Common C callback does not carry a generation. The application
+  // assigns one before starting each connection worker; the worker is joined
+  // before another session can start, so this identifies the terminating
+  // session while retaining the stale-callback guard in the main-thread path.
+  const uint64_t generation =
+    g_Instance->m_ConnectionGeneration.load(std::memory_order_acquire);
   const int generationLow = static_cast<int32_t>(static_cast<uint32_t>(generation));
   const int generationHigh = static_cast<int32_t>(static_cast<uint32_t>(generation >> 32));
   if (errorCode == ML_ERROR_GRACEFUL_TERMINATION) {
@@ -122,8 +120,8 @@ CONNECTION_LISTENER_CALLBACKS MoonlightInstance::s_ClCallbacks = {
   .stageStarting = MoonlightInstance::ClStageStarting,
   .stageFailed = MoonlightInstance::ClStageFailed,
   .connectionStarted = MoonlightInstance::ClConnectionStarted,
-  .connectionTerminatedEx = MoonlightInstance::ClConnectionTerminatedEx,
-  .connectionGenerationStarted = MoonlightInstance::ClConnectionGenerationStarted,
+  .connectionTerminated = MoonlightInstance::ClConnectionTerminated,
+  .logMessage = MoonlightInstance::ClLogMessage,
   .rumble = MoonlightInstance::ClControllerRumble,
   .connectionStatusUpdate = MoonlightInstance::ClConnectionStatusUpdate,
 };

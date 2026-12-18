@@ -78,7 +78,7 @@
   "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts": "Consenti la decifratura dell’audio AES-CBC dail computer remoto di tipo Wolf e Punktfunk",
   "Allow frame pacing to balance video latency and smoothness": "Consenti la sincronizzazione dei fotogrammi per bilanciare la latenza e la fluidità del video",
   "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.": "Consenti la sincronizzazione dei fotogrammi per bilanciare la latenza e la fluidità del video. Si consiglia di mantenerla attivata.",
-  "When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.": "Quando è attiva, ESPlusPlayer mantiene la sincronizzazione nella maschera della modalità a bassa latenza.",
+  "Quando è attiva, cerca di mantenere la traccia video sincronizzata con l’orologio audio.": "Quando è attiva, cerca di mantenere la traccia video sincronizzata con l’orologio audio.",
   "Allow game mode for optimal latency and performance while streaming": "Consenti la modalità Gioco per ottenere latenza e prestazioni ottimali durante lo streaming",
   "Allow gamepad rumble feedback support while streaming": "Consenti il supporto della vibrazione del gamepad durante lo streaming",
   "Allow gamepad to switch to mouse mode when holding the Start button": "Consenti al gamepad di passare alla modalità mouse tenendo premuto il pulsante Start",

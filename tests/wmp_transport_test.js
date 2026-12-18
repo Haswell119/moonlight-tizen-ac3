@@ -620,7 +620,7 @@ assert.ok(nativePreparationCatch.includes("t('Could not initialize the native pl
     translations['5.1'], translations['5.1 (back)'], translations['7.1']
   ], expected, locale + ' must use descriptive translated surround labels');
   assert.ok(translations['Legacy mode'] && translations['Enable legacy mode'] &&
-    translations['Restores the original ESPlusPlayer startup synchronization, Nudge, and Catchup behavior. Modern Game Mode, Audio Sync, and Video Sync options are disabled.'],
+    translations['Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.'],
     locale + ' must translate Legacy mode controls');
   assert.ok(translations['Startup Error'] &&
     translations['Could not initialize the native playback service.'],

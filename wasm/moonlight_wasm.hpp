@@ -219,8 +219,7 @@ class MoonlightInstance {
   static void ClStageStarting(int stage);
   static void ClStageFailed(int stage, int errorCode);
   static void ClConnectionStarted(void);
-  static void ClConnectionGenerationStarted(uint64_t generation);
-  static void ClConnectionTerminatedEx(int errorCode, uint64_t generation);
+  static void ClConnectionTerminated(int errorCode);
   static void ClDisplayMessage(const char* message);
   static void ClDisplayTransientMessage(const char* message);
   static void ClLogMessage(const char* format, ...);

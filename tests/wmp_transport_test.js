@@ -152,19 +152,26 @@ assert.ok(settingsJs.includes('framePacing, optimizeGames, rumbleFeedback') &&
   settingsJs.includes("framePacing: engine === 'EMSS' && boolValue(values.framePacing, true) ? 1 : 0") &&
   messagesJs.includes('return Module.startStream(startStreamArgs);'),
   'EMSS must retain persisted frame pacing, while native WMP must receive an ineffective zero value');
-assert.ok(messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
+assert.ok(messagesJs.includes("audioSync: args[21] === true || args[21] === 1 || args[21] === 'true'") &&
+  settingsJs.includes("var audioSyncAvailable = backend === 'EMSS' || streamingEngine === 'ESPLUSPLAYER';") &&
+  settingsJs.includes("audioEnabled && audioSyncAvailable") &&
+  messagesJs.includes("gameMode: args[28] === true || args[28] === 1 || args[28] === 'true'") &&
   hostProtocol.includes('TryBool(gameMode, out value.GameMode)') &&
   hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
   hostProtocol.includes('nativeConfig.ReservedLowLatencyMode = 0;') &&
+  hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
   engineApi.includes('int game_mode = config->game_mode != 0;') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
-  engineApi.includes('game_mode);') &&
+  engineApi.includes('int audio_sync_enabled = config->struct_size >=') &&
+  engineApi.includes('offsetof(ml_engine_session_config, audio_sync_enabled) +') &&
+  engineApi.includes('offsetof(ml_engine_session_config, reserved_low_latency_mode)') &&
+  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
+  engineApi.includes('game_mode, audio_sync_enabled);') &&
   !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
   !hostProtocol.includes('request.LowLatencyMode') &&
   !hostProtocol.includes('LegacyLowLatencyMask') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
-  'Game Mode is the sole low-latency preference crossing managed/native code');
+  'Game Mode enables ESPlus low latency and AudioSync controls only its audio flag across the managed/native boundary');
 
 assert.ok(hostProtocol.includes('native ESPlus startup sync, NUDGE and catch-up are gated by effective DisablePreroll') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),
@@ -217,21 +224,28 @@ assert.ok(!engineApi.includes('ml_avoc_') && !engineApiCs.includes('GetCloudGame
 assert.ok(esplusAdapter.includes('WMP_ESPLUS_CALL_NOT_SUPPORTED') &&
   esplusPlayer.includes('static int s_low_latency_enabled;') &&
   esplusPlayer.includes('static const int s_low_latency_modes[]') &&
+  esplusPlayer.includes('if (s_low_latency_enabled)') &&
   esplusPlayer.includes('ESPLUS_LOW_LATENCY_GAME_MASK') &&
   esplusPlayer.includes('ESPLUS_LOW_LATENCY_BASIC_MASK | ESPLUS_LOW_LATENCY_AUDIO') &&
   esplusPlayer.includes('ESPLUS_LOW_LATENCY_VIDEO | ESPLUS_LOW_LATENCY_DISABLE_SYNC') &&
+  esplusPlayer.includes('if (!s_low_latency_audio_enabled)') &&
+  esplusPlayer.includes('mode &= ~ESPLUS_LOW_LATENCY_AUDIO;') &&
   esplusPlayer.includes('wmp_esplus_adapter_set_low_latency_mode(&s_adapter, mode, &raw_status)') &&
   esplusPlayer.includes('phase=post_open_pre_prepare'),
-  'low-latency policy must negotiate named flag combinations on the shared ESPlus player after open');
+  'low-latency policy must negotiate named flag combinations and conditionally include audio on the shared ESPlus player after open');
 
 assert.ok(hostProtocol.includes('nativeConfig.GameMode = request.GameMode;') &&
+  hostProtocol.includes('nativeConfig.AudioSyncEnabled = request.AudioSyncEnabled;') &&
   !hostProtocol.includes('Arg(bundle, "lowLatencyMode")') &&
   !hostProtocol.includes('request.LowLatencyMode') &&
   engineApiHeader.includes('int32_t game_mode;') &&
   engineApiHeader.includes('int32_t reserved_low_latency_mode;') &&
+  engineApiHeader.includes('int32_t audio_sync_enabled;') &&
+  engineApiHeader.indexOf('int32_t reserved_frame_pacing;') < engineApiHeader.indexOf('int32_t audio_sync_enabled;') &&
   engineApiCs.includes('public int FullRange, AudioEnabled, GameMode, DebugMode;') &&
   engineApiCs.includes('public int ReservedLowLatencyMode;') &&
-  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0);') &&
+  engineApiCs.includes('public int AudioSyncEnabled;') &&
+  engineApi.includes('esplus_configure_low_latency_mode_for_next_player(game_mode != 0, audio_sync_enabled != 0);') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
   'obsolete mask path removed while preserving the session-config ABI slot');
@@ -557,7 +571,8 @@ assert.ok(nativePreparationCatch.includes("t('Could not initialize the native pl
   });
 });
 
-assert.ok(!hostProtocol.includes('AudioSyncEnabled') &&
+assert.ok(hostProtocol.includes('value.AudioSyncEnabled = 1;') &&
+  hostProtocol.includes('TryBool(audioSync, out value.AudioSyncEnabled)') &&
   !hostProtocol.includes('NudgeEnabled') &&
   !engineApiCs.includes('NudgeEnabled') &&
   !engineApiHeader.includes('nudge_enabled') &&

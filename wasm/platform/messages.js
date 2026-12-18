@@ -86,6 +86,7 @@ function startESPlusPlayerSession(args, sessionId) {
     selectHoldStreamMenu: args[32] === true || args[32] === 1 || args[32] === 'true',
     audioConfig: args[19],
     opticalOutputEnabled: !!args[20],
+    audioSync: args[21] === true || args[21] === 1 || args[21] === 'true',
     audioPlaybackMode: args[35] || 'WMP_DIRECT',
     videoCodec: args[25],
     hdr: args[26],

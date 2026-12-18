@@ -143,6 +143,10 @@ assert.ok(settingsJs.includes("When enabled, the native engine attempts to use l
   settingsJs.includes("Allow audio synchronization support for optimal sound output") &&
   !settingsJs.includes('When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.') &&
   indexHtml.includes('id="videoFramePacingOption" class="setting-option" style="display: none;"') &&
+  settingsJs.includes("When enabled, the video track attempts to stay synchronized with the audio clock. It is recommended to keep this option disabled when using the native engine.") &&
+  settingsJs.includes("document.querySelector('#gameModeBtn').MaterialSwitch.off();") &&
+  settingsJs.includes("saveOperations.push(storeData('gameMode', false, null));") &&
+  settingsJs.includes('configSummarySnapshot.preferences.gameMode = false;') &&
   settingsJs.includes('updateLegacyModeSettingAvailability(selectedEngine);') &&
   settingsJs.includes('updateFramePacingSettingAvailability(engine);') &&
   navigationJs.includes("document.getElementById('videoFramePacingOption').style.display === 'none'") &&

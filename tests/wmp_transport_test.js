@@ -146,8 +146,7 @@ assert.ok(indexHtml.includes('id="videoFramePacingOption" class="setting-option"
   navigationJs.includes("document.getElementById('gameModeOption').style.display === 'none'") &&
   navigationJs.includes("$('#legacyModeOption').is(':visible')") &&
   navigationJs.includes("$('#audioSyncOption').is(':visible')") &&
-  indexHtml.includes('id="legacyModeOption" class="setting-sub-options" style="display: none;"') &&
-  indexHtml.includes('id="legacyModeOption" class="setting-sub-options"') &&
+  indexHtml.includes('id="legacyModeOption" class="setting-sub-options" style="display: none;">\\n              <div class="setting-option">') &&
   indexHtml.includes('id="gameModeOption" class="setting-option"') &&
   styleCss.includes('#legacyModeBtn') &&
   !videoEsplus.includes('frame_pacer') &&

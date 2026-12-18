@@ -241,7 +241,7 @@ void esplus_configure_player_options_for_next_player(
     int audio_sync_enabled, int video_sync_enabled)
 {
     pthread_mutex_lock(&s_lock);
-    s_legacy_mode_enabled = legacy_mode_enabled != 0;
+    __atomic_store_n(&s_legacy_mode_enabled, legacy_mode_enabled != 0, __ATOMIC_RELEASE);
     s_low_latency_game_mode_enabled = game_mode_enabled != 0;
     s_low_latency_audio_enabled = audio_sync_enabled != 0;
     s_low_latency_video_sync_enabled = video_sync_enabled != 0;
@@ -2148,7 +2148,7 @@ int esplus_create_open(void)
     {
         int selected_mode = 0;
         int raw_status = INT_MIN;
-        int legacy_mode = s_legacy_mode_enabled;
+        int legacy_mode = __atomic_load_n(&s_legacy_mode_enabled, __ATOMIC_ACQUIRE);
         wmp_esplus_call_result_t low_latency =
             esplus_apply_player_options(legacy_mode, &selected_mode, &raw_status);
         char selected_flags[192];

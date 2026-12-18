@@ -118,6 +118,7 @@ wmp_esplus_submit_result_t esplus_submit_audio(
 uint64_t esplus_video_start_completed_mono_ms(void);
 int esplus_low_latency_mode_active(void);
 int esplus_game_mode_active(void);
+int esplus_legacy_mode_active(void);
 /* True only for the SET ABI whose synchronous input-payload copy was audited. */
 int esplus_video_payload_copy_verified(void);
 int esplus_video_ready(void);

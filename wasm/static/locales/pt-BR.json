@@ -78,7 +78,7 @@
   "Allow decrypting AES-CBC audio from Wolf and Punktfunk-style hosts": "Permitir a descriptografia de áudio AES-CBC de anfitriões do tipo Wolf e Punktfunk",
   "Allow frame pacing to balance video latency and smoothness": "Permitir o ajuste do ritmo dos quadros para equilibrar a latência e a fluidez do vídeo",
   "Allow frame pacing to balance video latency and smoothness. It is recommended to keep this enabled.": "Permitir o ajuste do ritmo dos quadros para equilibrar a latência e a fluidez do vídeo. Recomenda-se manter esta opção ativada.",
-  "When enabled, ESPlusPlayer keeps synchronization enabled in its low-latency mode request.": "Quando ativada, o ESPlusPlayer mantém a sincronização na máscara do modo de baixa latência.",
+  "Quando ativada, tenta manter a faixa de vídeo sincronizada com o relógio de áudio.": "Quando ativada, tenta manter a faixa de vídeo sincronizada com o relógio de áudio.",
   "Allow game mode for optimal latency and performance while streaming": "Permitir modo jogo para latência e desempenho ideais durante a transmissão",
   "Allow gamepad rumble feedback support while streaming": "Permitir suporte ao feedback de vibração do gamepad durante a transmissão",
   "Allow gamepad to switch to mouse mode when holding the Start button": "Permitir que o gamepad mude para o modo mouse ao segurar o botão Start",

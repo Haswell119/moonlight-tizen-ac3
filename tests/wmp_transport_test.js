@@ -190,7 +190,7 @@ assert.ok(messagesJs.includes("audioSync: args[21] === true || args[21] === 1 ||
   !hostProtocol.includes('LegacyLowLatencyMask') &&
   !engineApi.includes('int low_latency_mode') &&
   !engineApi.includes('requested_low_latency_mode'),
-  'Game Mode enables ESPlus low latency and AudioSync controls only its audio flag across the managed/native boundary');
+  'Legacy mode and the three independent modern ESPlus preferences cross the managed/native boundary');
 
 assert.ok(hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;') &&
   !hostProtocol.includes('legacy latency and synchronization corrections: disabled'),

@@ -108,6 +108,16 @@ cd "$BUILD_SOURCE_DIR"
   --extra-cxxflags="$ARCH -O2 -fPIC" \
   --extra-ldflags="$ARCH -L$OPUS_PREFIX/lib"
 
+# Verify that FFmpeg selected the external libopus decoder and excluded its native decoder.
+grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config.h || {
+  echo "FFmpeg did not enable the external libopus decoder." >&2
+  exit 1
+}
+if grep -q '^#define CONFIG_OPUS_DECODER 1' config.h; then
+  echo "FFmpeg unexpectedly enabled its internal Opus decoder." >&2
+  exit 1
+fi
+
 make -j2
 make install-libs install-headers
 

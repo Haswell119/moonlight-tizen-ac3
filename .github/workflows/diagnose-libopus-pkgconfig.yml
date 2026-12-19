@@ -24,6 +24,12 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Authenticate to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
       - name: Run isolated ARM32 libopus and pkg-config diagnostics
         shell: bash
         run: |
@@ -80,10 +86,12 @@ jobs:
               cat > "$WORK/probe.c" <<EOF
               #include <opus_multistream.h>
               int main(void) {
-                  OpusMSEncoder *encoder = opus_multistream_surround_encoder_create(
-                      48000, 2, 1, &(int){0}, &(unsigned char){0}, OPUS_APPLICATION_AUDIO, &(int){0});
-                  if (encoder) opus_multistream_encoder_destroy(encoder);
-                  return 0;
+                  int error = 0;
+                  unsigned char mapping[2] = {0, 1};
+                  OpusMSDecoder *decoder = opus_multistream_decoder_create(
+                      48000, 2, 1, 1, mapping, &error);
+                  if (decoder) opus_multistream_decoder_destroy(decoder);
+                  return decoder == 0;
               }
               EOF
               echo "::group::FFmpeg-equivalent compile/link probe (pkg-config --libs)"

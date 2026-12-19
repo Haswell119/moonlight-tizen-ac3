@@ -76,7 +76,7 @@ pkg-config --libs opus | tr ' ' '\n' | grep -qx -- '-lm' || {
 
 cd "$BUILD_SOURCE_DIR"
 
-./configure \
+if ! ./configure \
   --prefix="$PREFIX" \
   --target-os=linux \
   --arch=arm \
@@ -118,7 +118,27 @@ cd "$BUILD_SOURCE_DIR"
   --enable-small \
   --extra-cflags="$ARCH -O2 -fPIC -I$OPUS_PREFIX/include/opus" \
   --extra-cxxflags="$ARCH -O2 -fPIC" \
-  --extra-ldflags="$ARCH -L$OPUS_PREFIX/lib"
+  --extra-ldflags="$ARCH -L$OPUS_PREFIX/lib"; then
+  echo "FFmpeg configure failed; collecting the libopus pkg-config diagnostic." >&2
+  echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >&2
+  echo "pkg-config --exists --print-errors opus:" >&2
+  pkg-config --exists --print-errors opus || true
+  echo "pkg-config --modversion opus:" >&2
+  pkg-config --modversion opus || true
+  echo "pkg-config --cflags opus:" >&2
+  pkg-config --cflags opus || true
+  echo "pkg-config --libs opus:" >&2
+  pkg-config --libs opus || true
+  for log in ffbuild/config.log config.log; do
+    if [[ -s "$log" ]]; then
+      echo "===== $log: libopus probe context =====" >&2
+      grep -n -A100 -B15 'test_pkg_config libopus' "$log" >&2 || true
+      echo "===== $log: libopus-related diagnostics =====" >&2
+      grep -n -i -A8 -B8 'opus' "$log" >&2 | tail -n 240 || true
+    fi
+  done
+  exit 1
+fi
 
 # Verify that FFmpeg selected the external libopus decoder and excluded its native decoder.
 grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config.h || {

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EMSDK_ROOT="${EMSDK:-/opt/emscripten-release-bundle/emsdk}"
-FFMPEG_VERSION="9.0.2-surround-upmix-v2"
+FFMPEG_VERSION="9.0.2-surround-upmix-v3-libopus"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_WORK_DIR:-$ROOT/ffmpeg-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
@@ -43,6 +43,27 @@ tar -C "$SOURCE_DIR" \
 
 cd "$BUILD_SOURCE_DIR"
 
+# Build the vendored libopus as an external static dependency for FFmpeg.
+OPUS_PREFIX="$WORK_DIR/libopus-install"
+rm -rf "$OPUS_PREFIX"
+mkdir -p "$OPUS_PREFIX"
+cd "$ROOT/opus"
+emconfigure ./configure \
+  --prefix="$OPUS_PREFIX" \
+  --disable-shared \
+  --enable-static \
+  --disable-doc \
+  --disable-extra-programs \
+  --disable-intrinsics \
+  CFLAGS="-O3 -flto"
+emmake make -j2
+emmake make install
+export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+test -s "$OPUS_PREFIX/lib/libopus.a"
+test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
+
+cd "$BUILD_SOURCE_DIR"
+
 emconfigure ./configure \
   --prefix="$PREFIX" \
   --target-os=none \
@@ -79,7 +100,7 @@ emconfigure ./configure \
   --disable-shared \
   --enable-small \
   --extra-cflags="-O3 -flto" \
-  --extra-ldflags="-O3 -flto"
+  --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib"
 
 emmake make -j2
 emmake make install-libs install-headers
@@ -91,4 +112,4 @@ test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
 printf '%s\n' "$FFMPEG_VERSION" > "$PREFIX/.ffmpeg-version"
-echo "Built minimal FFmpeg $FFMPEG_VERSION: Opus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."
+echo "Built minimal FFmpeg $FFMPEG_VERSION: libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

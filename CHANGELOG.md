@@ -2,6 +2,10 @@
 
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
+## v1.3.7
+
+### Changed
+- **Opus decoder:** Now, when decoding the Opus audio stream in Moonlight, the libopus library linked to FFmpeg is used instead of the stripped-down native version as before.
 
 ## v1.3.6
 

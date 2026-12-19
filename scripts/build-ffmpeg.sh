@@ -71,6 +71,8 @@ OPUS_PC="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
 test -s "$OPUS_PC"
 sed -i '/^Libs:/ s/$/ -lm/' "$OPUS_PC"
 export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+# emconfigure resets pkg-config paths; use its supported override for custom .pc files.
+export EM_PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig"
 test -s "$OPUS_PREFIX/lib/libopus.a"
 pkg-config --libs opus | tr ' ' '\n' | grep -qx -- '-lm' || {
   echo "libopus pkg-config flags do not include the required -lm dependency." >&2

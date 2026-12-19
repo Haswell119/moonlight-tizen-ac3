@@ -9,6 +9,7 @@ WORK_DIR="${FFMPEG_ARM_WORK_DIR:-$ROOT/ffmpeg-arm-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
 PREFIX="${FFMPEG_ARM_PREFIX:-$ROOT/ffmpeg-arm-install}"
 ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
+OPUS_ARCH="-mcpu=cortex-a53 -mfpu=neon-fp-armv8 -mfloat-abi=softfp"
 CC="${WMP_ARM_CC:-$TOOL_BIN/arm-linux-gnueabi-gcc}"
 CXX="${WMP_ARM_CXX:-$TOOL_BIN/arm-linux-gnueabi-g++}"
 AR="${WMP_ARM_AR:-$TOOL_BIN/arm-linux-gnueabi-ar}"
@@ -55,7 +56,7 @@ CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
   --enable-static \
   --disable-doc \
   --disable-extra-programs \
-  CFLAGS="$ARCH -O2 -fPIC --sysroot=$DEPS/sysroot" \
+  CFLAGS="$OPUS_ARCH -O2 -fPIC --sysroot=$DEPS/sysroot" \
   LDFLAGS="--sysroot=$DEPS/sysroot"
 make -j2
 make install

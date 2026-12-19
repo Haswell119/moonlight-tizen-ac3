@@ -162,12 +162,13 @@ emconfigure ./configure \
     exit "$configure_status"
   }
 
-# Verify that FFmpeg selected the external libopus decoder and excluded its native decoder.
-grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config.h || {
+# FFmpeg 9.x stores per-component decoder flags in config_components.h.
+# Verify that the external libopus decoder is enabled and the native one is excluded.
+grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config_components.h || {
   echo "FFmpeg did not enable the external libopus decoder." >&2
   exit 1
 }
-if grep -q '^#define CONFIG_OPUS_DECODER 1' config.h; then
+if grep -q '^#define CONFIG_OPUS_DECODER 1' config_components.h; then
   echo "FFmpeg unexpectedly enabled its internal Opus decoder." >&2
   exit 1
 fi

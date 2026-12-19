@@ -82,36 +82,7 @@ test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
 
 cd "$BUILD_SOURCE_DIR"
 
-# Temporary diagnostics: record the exact environment seen by FFmpeg's pkg-config probe.
-REAL_PKG_CONFIG="$(command -v pkg-config)"
-PKG_CONFIG_WRAPPER="$WORK_DIR/pkg-config-wrapper"
-cat > "$PKG_CONFIG_WRAPPER" <<'PKG_CONFIG_WRAPPER_EOF'
-#!/usr/bin/env bash
-if [[ " $* " == *" opus "* ]]; then
-  {
-    echo "=== FFmpeg pkg-config wrapper: opus probe ==="
-    printf 'args:'; printf ' <%s>' "$@"; echo
-    printf 'PKG_CONFIG_PATH=%q\n' "${PKG_CONFIG_PATH-}"
-    printf 'PKG_CONFIG_LIBDIR=%q\n' "${PKG_CONFIG_LIBDIR-}"
-    printf 'PKG_CONFIG_SYSROOT_DIR=%q\n' "${PKG_CONFIG_SYSROOT_DIR-}"
-    printf 'real_pkg_config=%q\n' "$REAL_PKG_CONFIG"
-    echo "--- effective pkg-config search path ---"
-    "$REAL_PKG_CONFIG" --variable pc_path pkg-config
-    echo "--- direct opus probe in wrapper environment ---"
-    "$REAL_PKG_CONFIG" --debug --exists opus
-    echo "wrapper_probe_exit=$?"
-  } >&2
-fi
-exec "$REAL_PKG_CONFIG" "$@"
-PKG_CONFIG_WRAPPER_EOF
-chmod +x "$PKG_CONFIG_WRAPPER"
-export REAL_PKG_CONFIG
-echo "pkg-config wrapper: $PKG_CONFIG_WRAPPER"
-echo "pkg-config executable: $REAL_PKG_CONFIG"
-printf 'PKG_CONFIG_PATH before FFmpeg configure: %q\n' "${PKG_CONFIG_PATH-}"
-
 emconfigure ./configure \
-  --pkg-config="$PKG_CONFIG_WRAPPER" \
   --prefix="$PREFIX" \
   --target-os=none \
   --arch=wasm32 \
@@ -149,18 +120,7 @@ emconfigure ./configure \
   --disable-shared \
   --enable-small \
   --extra-cflags="-O3 -flto -I$OPUS_PREFIX/include/opus" \
-  --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib" || {
-    configure_status=$?
-    echo "FFmpeg configure failed; extracting the libopus probe from ffbuild/config.log." >&2
-    if [[ -s ffbuild/config.log ]]; then
-      grep -n -E -A35 -B10 'opus_multistream|test_pkg_config libopus|ERROR: opus' ffbuild/config.log >&2 || true
-      echo "--- Last 120 lines of ffbuild/config.log ---" >&2
-      tail -n 120 ffbuild/config.log >&2
-    else
-      echo "ffbuild/config.log is missing or empty." >&2
-    fi
-    exit "$configure_status"
-  }
+  --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib"
 
 # FFmpeg 9.x stores per-component decoder flags in config_components.h.
 # Verify that the external libopus decoder is enabled and the native one is excluded.

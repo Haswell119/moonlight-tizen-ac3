@@ -52,7 +52,7 @@ mkdir -p "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
 # Configure a clean, private copy of the tracked Opus sources. The ARM build
 # runs as root in CI; keeping Autoconf outputs out of the shared source tree
 # prevents them from blocking the later WebAssembly build under the runner UID.
-git -C "$ROOT" archive --format=tar HEAD opus |
+git -c safe.directory="$ROOT" -C "$ROOT" archive --format=tar HEAD opus |
   tar -C "$OPUS_SOURCE_DIR" --strip-components=1 -xf -
 test -s "$OPUS_SOURCE_DIR/configure"
 cd "$OPUS_SOURCE_DIR"

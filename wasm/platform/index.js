@@ -9412,13 +9412,17 @@ function saveStreamingEngine() {
         ]).then(function() {
           var audioSyncInput = document.getElementById('audioSyncSwitch');
           var videoSyncInput = document.getElementById('framePacingSwitch');
-          if (audioSyncInput) {
-            if (audioSyncInput.MaterialSwitch) audioSyncInput.MaterialSwitch.on();
-            else audioSyncInput.checked = true;
+          var audioSyncSwitch = document.getElementById('audioSyncBtn');
+          var videoSyncSwitch = document.getElementById('framePacingBtn');
+          if (audioSyncSwitch && audioSyncSwitch.MaterialSwitch) {
+            audioSyncSwitch.MaterialSwitch.on();
+          } else if (audioSyncInput) {
+            audioSyncInput.checked = true;
           }
-          if (videoSyncInput) {
-            if (videoSyncInput.MaterialSwitch) videoSyncInput.MaterialSwitch.off();
-            else videoSyncInput.checked = false;
+          if (videoSyncSwitch && videoSyncSwitch.MaterialSwitch) {
+            videoSyncSwitch.MaterialSwitch.off();
+          } else if (videoSyncInput) {
+            videoSyncInput.checked = false;
           }
         });
       }

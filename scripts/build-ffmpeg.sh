@@ -118,7 +118,18 @@ emconfigure ./configure \
   --disable-shared \
   --enable-small \
   --extra-cflags="-O3 -flto -I$OPUS_PREFIX/include/opus" \
-  --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib"
+  --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib" || {
+    configure_status=$?
+    echo "FFmpeg configure failed; extracting the libopus probe from ffbuild/config.log." >&2
+    if [[ -s ffbuild/config.log ]]; then
+      grep -n -E -A35 -B10 'opus_multistream|test_pkg_config libopus|ERROR: opus' ffbuild/config.log >&2 || true
+      echo "--- Last 120 lines of ffbuild/config.log ---" >&2
+      tail -n 120 ffbuild/config.log >&2
+    else
+      echo "ffbuild/config.log is missing or empty." >&2
+    fi
+    exit "$configure_status"
+  }
 
 # Verify that FFmpeg selected the external libopus decoder and excluded its native decoder.
 grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config.h || {

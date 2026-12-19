@@ -64,33 +64,21 @@ emconfigure ./configure \
   CFLAGS="-O3 -flto"
 emmake make -j2
 emmake make install
+
+# FFmpeg's pkg-config probe links against the static archive using the public
+# Libs field, so include libm there just as in the ARM build.
+OPUS_PC="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+test -s "$OPUS_PC"
+sed -i '/^Libs:/ s/$/ -lm/' "$OPUS_PC"
 export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 test -s "$OPUS_PREFIX/lib/libopus.a"
+pkg-config --libs opus | tr ' ' '\n' | grep -qx -- '-lm' || {
+  echo "libopus pkg-config flags do not include the required -lm dependency." >&2
+  exit 1
+}
 test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
 
 cd "$BUILD_SOURCE_DIR"
-
-# Temporary diagnostics: verify that FFmpeg's exact pkg-config lookup can see
-# the freshly installed WebAssembly libopus before running FFmpeg configure.
-echo "=== libopus pkg-config diagnostics ==="
-echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH-<unset>}"
-echo "PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR-<unset>}"
-echo "PKG_CONFIG_SYSROOT_DIR=${PKG_CONFIG_SYSROOT_DIR-<unset>}"
-echo "pkg-config executable: $(command -v pkg-config || true)"
-echo "opus.pc: $OPUS_PREFIX/lib/pkgconfig/opus.pc"
-ls -l "$OPUS_PREFIX/lib/pkgconfig/opus.pc"
-echo "--- pkg-config search path ---"
-pkg-config --variable pc_path pkg-config || true
-echo "--- pkg-config opus version ---"
-pkg-config --modversion opus || true
-echo "--- pkg-config opus cflags ---"
-pkg-config --cflags opus || true
-echo "--- pkg-config opus libs ---"
-pkg-config --libs opus || true
-echo "--- FFmpeg's required libopus symbol/header check ---"
-pkg-config --exists --print-errors opus
-echo "pkg-config opus check exit code: $?"
-echo "=== end libopus pkg-config diagnostics ==="
 
 emconfigure ./configure \
   --prefix="$PREFIX" \

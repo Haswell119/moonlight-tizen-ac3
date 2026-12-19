@@ -82,7 +82,6 @@ static float s_AudioSlots[kAudioSlotCount][kAudioSlotElements];
 static int s_AudioSlotIndex = 0;
 
 // Interleaved samples of the frame that is being decoded, before it is split per channel
-static opus_int16 s_AudioPcm[kAudioSlotElements];
 
 // Index of the next frame handed to the scheduler, which reports the frames that never made
 // it to the main thread as gaps in its statistics

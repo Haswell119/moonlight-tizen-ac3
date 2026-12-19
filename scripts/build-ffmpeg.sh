@@ -75,7 +75,9 @@ emconfigure ./configure \
   --ranlib=emranlib \
   --nm=emnm \
   --disable-everything \
-  --enable-decoder=opus,ac3,eac3 \
+  --enable-decoder=libopus,ac3,eac3 \
+  --disable-decoder=opus \
+  --enable-libopus \
   --enable-encoder=ac3,eac3 \
   --enable-avfilter \
   --enable-filter=abuffer,abuffersink,aresample,surround \
@@ -99,7 +101,7 @@ emconfigure ./configure \
   --enable-static \
   --disable-shared \
   --enable-small \
-  --extra-cflags="-O3 -flto" \
+  --extra-cflags="-O3 -flto -I$OPUS_PREFIX/include/opus" \
   --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib"
 
 emmake make -j2

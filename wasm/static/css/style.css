@@ -2688,9 +2688,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .mdl-slider {
     width: 74rem;
 }
-.videoBitrateMenu > .mdl-slider__container,
-.leftStickDeadzoneMenu > .mdl-slider__container,
-.rightStickDeadzoneMenu > .mdl-slider__container {
+.videoBitrateMenu > .mdl-slider__container {
     flex: 1 1 0;
     width: auto !important;
     min-width: 0;

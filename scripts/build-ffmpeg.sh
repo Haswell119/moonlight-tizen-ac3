@@ -89,10 +89,10 @@ if [[ " $* " == *" opus "* ]]; then
   {
     echo "=== FFmpeg pkg-config wrapper: opus probe ==="
     printf 'args:'; printf ' <%s>' "$@"; echo
-    printf 'PKG_CONFIG_PATH=%q\\n' "${PKG_CONFIG_PATH-}"
-    printf 'PKG_CONFIG_LIBDIR=%q\\n' "${PKG_CONFIG_LIBDIR-}"
-    printf 'PKG_CONFIG_SYSROOT_DIR=%q\\n' "${PKG_CONFIG_SYSROOT_DIR-}"
-    printf 'real_pkg_config=%q\\n' "$REAL_PKG_CONFIG"
+    printf 'PKG_CONFIG_PATH=%q\n' "${PKG_CONFIG_PATH-}"
+    printf 'PKG_CONFIG_LIBDIR=%q\n' "${PKG_CONFIG_LIBDIR-}"
+    printf 'PKG_CONFIG_SYSROOT_DIR=%q\n' "${PKG_CONFIG_SYSROOT_DIR-}"
+    printf 'real_pkg_config=%q\n' "$REAL_PKG_CONFIG"
     echo "--- effective pkg-config search path ---"
     "$REAL_PKG_CONFIG" --variable pc_path pkg-config
     echo "--- direct opus probe in wrapper environment ---"
@@ -106,7 +106,7 @@ chmod +x "$PKG_CONFIG_WRAPPER"
 export REAL_PKG_CONFIG
 echo "pkg-config wrapper: $PKG_CONFIG_WRAPPER"
 echo "pkg-config executable: $REAL_PKG_CONFIG"
-printf 'PKG_CONFIG_PATH before FFmpeg configure: %q\\n' "${PKG_CONFIG_PATH-}"
+printf 'PKG_CONFIG_PATH before FFmpeg configure: %q\n' "${PKG_CONFIG_PATH-}"
 
 emconfigure ./configure \
   --pkg-config="$PKG_CONFIG_WRAPPER" \

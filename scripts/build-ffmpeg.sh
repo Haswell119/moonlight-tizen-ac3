@@ -104,6 +104,16 @@ emconfigure ./configure \
   --extra-cflags="-O3 -flto -I$OPUS_PREFIX/include/opus" \
   --extra-ldflags="-O3 -flto -L$OPUS_PREFIX/lib"
 
+# Verify that FFmpeg selected the external libopus decoder and excluded its native decoder.
+grep -q '^#define CONFIG_LIBOPUS_DECODER 1' config.h || {
+  echo "FFmpeg did not enable the external libopus decoder." >&2
+  exit 1
+}
+if grep -q '^#define CONFIG_OPUS_DECODER 1' config.h; then
+  echo "FFmpeg unexpectedly enabled its internal Opus decoder." >&2
+  exit 1
+fi
+
 emmake make -j2
 emmake make install-libs install-headers
 

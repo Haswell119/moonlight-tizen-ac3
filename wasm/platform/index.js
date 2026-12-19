@@ -11450,11 +11450,9 @@ function updatePerformanceStatsPositionAvailability(enabled) {
   }
   var hostUsageStatsSwitch = document.getElementById('hostUsageStatsSwitch');
   if (hostUsageStatsSwitch) {
-    hostUsageStatsSwitch.disabled = !enabled;
-    hostUsageStatsSwitch.setAttribute('aria-disabled', enabled ? 'false' : 'true');
-
-    // The checkbox is visually hidden; update its visible MDL switch in the
-    // same pass as the sibling controls instead of relying only on the observer.
+    // Update the MDL component itself so its internal disabled state changes
+    // in the same pass as the two sibling controls.
+    setAudioSwitchEnabled('#hostUsageStatsBtn', '#hostUsageStatsSwitch', enabled);
     syncDisabledSwitchAppearance(hostUsageStatsSwitch);
   }
 }

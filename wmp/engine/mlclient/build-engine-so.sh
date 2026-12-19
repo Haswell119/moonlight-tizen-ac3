@@ -86,13 +86,13 @@ fi
   "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
   "$OUT"/engine_pulseaudio.o "$OUT"/esplus_player.o "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
   "$OUT"/wmp_esplus_abi.o "$OUT"/wmp_esplus_adapter.o \
-  "$OUT"/libopus.a \
   "$OUT"/dolby_pcm_decoder.o \
   "$OUT"/opus_eac3_transcoder.o \
   "$DEPSBUILD"/obj/*.o "$DEPSBUILD"/gs/*.o \
   -Wl,--allow-shlib-undefined -Wl,--unresolved-symbols=ignore-in-shared-libs \
   -Wl,--exclude-libs,ALL -L"$CRYPTO_PREFIX/lib" \
   -L"$FFMPEG_PREFIX/lib" -lavfilter -lavcodec -lswresample -lavutil \
+  "$OUT"/libopus.a \
   -lcurl -lssl -lcrypto -ldl -lpthread -lm -lstdc++ $DBGLIB
 
 # The managed WMP ServiceApplication loads this shared engine image through

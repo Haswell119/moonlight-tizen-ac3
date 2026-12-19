@@ -55,7 +55,8 @@ CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
   --enable-static \
   --disable-doc \
   --disable-extra-programs \
-  CFLAGS="$ARCH -O2 -fPIC"
+  CFLAGS="$ARCH -O2 -fPIC --sysroot=$DEPS/sysroot" \
+  LDFLAGS="--sysroot=$DEPS/sysroot"
 make -j2
 make install
 export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"

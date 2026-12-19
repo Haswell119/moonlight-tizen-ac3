@@ -25,7 +25,7 @@ test -s "$SOURCE_DIR/configure" || {
 }
 
 if [[ -s "$PREFIX/.ffmpeg-version" &&
-      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix" &&
+      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
@@ -41,6 +41,27 @@ mkdir -p "$BUILD_SOURCE_DIR" "$PREFIX"
 tar -C "$SOURCE_DIR" --exclude='./.git' --exclude='./build' --exclude='./install' \
   --exclude='./build/*' --exclude='./install/*' -cf - . |
   tar -C "$BUILD_SOURCE_DIR" -xf -
+cd "$BUILD_SOURCE_DIR"
+
+# Build the vendored libopus as an external static dependency for FFmpeg.
+OPUS_PREFIX="$WORK_DIR/libopus-install"
+rm -rf "$OPUS_PREFIX"
+mkdir -p "$OPUS_PREFIX"
+cd "$ROOT/opus"
+CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
+  --host=arm-linux-gnueabi \
+  --prefix="$OPUS_PREFIX" \
+  --disable-shared \
+  --enable-static \
+  --disable-doc \
+  --disable-extra-programs \
+  CFLAGS="$ARCH -O2 -fPIC"
+make -j2
+make install
+export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+test -s "$OPUS_PREFIX/lib/libopus.a"
+test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
+
 cd "$BUILD_SOURCE_DIR"
 
 ./configure \
@@ -83,7 +104,7 @@ cd "$BUILD_SOURCE_DIR"
   --enable-small \
   --extra-cflags="$ARCH -O2 -fPIC" \
   --extra-cxxflags="$ARCH -O2 -fPIC" \
-  --extra-ldflags="$ARCH"
+  --extra-ldflags="$ARCH -L$OPUS_PREFIX/lib"
 
 make -j2
 make install-libs install-headers
@@ -95,4 +116,4 @@ test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
 printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix" > "$PREFIX/.ffmpeg-version"
-echo "Built native ARM32 FFmpeg 9.0.2 with Opus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."
+echo "Built native ARM32 FFmpeg 9.0.2 with libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

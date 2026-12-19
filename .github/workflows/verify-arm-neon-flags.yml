@@ -54,7 +54,7 @@ jobs:
 
               printf "%s\\n" \
                 "#define OPUS_ARM_MAY_HAVE_NEON_INTR" \
-                "#include \\"mathops_arm.h\\"" \
+                "#include <mathops_arm.h>" \
                 "int probe_rounding(void) {" \
                 "    float32x4_t input = vdupq_n_f32(1.25f);" \
                 "    int32x4_t output = vroundf(input);" \

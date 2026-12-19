@@ -150,11 +150,14 @@ const saveContext = {
   getEffectiveAudioConfiguration: context.getEffectiveAudioConfiguration,
   setDolbySelectorValue: context.setDolbySelectorValue,
   storeData: context.storeData,
-  updateDolbyAudioAdvancedSettings: function() {}
+  isAudioOutputDisabled: function() { return false; }
 };
 state.visible = true;
 state.disabled = false;
-vm.runInContext('saveDolbyChannelLayout.call({value: "Surround"});', vm.createContext(saveContext));
+const saveVm = vm.createContext(saveContext);
+vm.runInContext(policySource, saveVm, {filename: 'wasm/platform/index.js'});
+saveVm.updateDolbyAudioAdvancedSettings = function() {};
+vm.runInContext('saveDolbyChannelLayout.call({value: "Surround"});', saveVm);
 assert.strictEqual(saveContext.configSummarySnapshot.preferences.dolbyChannelLayoutStereo, 'Surround',
   'stereo host requests must save the stereo-specific speaker layout');
 assert.strictEqual(saveContext.configSummarySnapshot.preferences.dolbyChannelLayout51, 'Back',

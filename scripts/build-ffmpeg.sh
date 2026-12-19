@@ -54,6 +54,7 @@ git -C "$ROOT" archive --format=tar HEAD opus |
 test -s "$OPUS_SOURCE_DIR/configure"
 cd "$OPUS_SOURCE_DIR"
 emconfigure ./configure \
+  --host=wasm32-unknown-emscripten \
   --prefix="$OPUS_PREFIX" \
   --disable-shared \
   --enable-static \

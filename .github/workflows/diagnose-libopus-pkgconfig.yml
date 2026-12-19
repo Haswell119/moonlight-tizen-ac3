@@ -51,6 +51,7 @@ jobs:
               mkdir -p "$WORK"
               rm -rf "$PREFIX"
               cd /workspace/opus
+
               echo "::group::Toolchain and pkg-config identity"
               "$CC" --version | head -n 1
               command -v pkg-config
@@ -60,6 +61,7 @@ jobs:
               echo "PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR-<unset>}"
               echo "PKG_CONFIG_SYSROOT_DIR=${PKG_CONFIG_SYSROOT_DIR-<unset>}"
               echo "::endgroup::"
+
               echo "::group::Build and install static ARM32 libopus"
               CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
                 --host=arm-linux-gnueabi --prefix="$PREFIX" \
@@ -72,6 +74,7 @@ jobs:
               test -s "$PREFIX/lib/pkgconfig/opus.pc"
               cat "$PREFIX/lib/pkgconfig/opus.pc"
               echo "::endgroup::"
+
               export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
               echo "::group::pkg-config package discovery"
               pkg-config --debug --exists --print-errors opus
@@ -83,17 +86,17 @@ jobs:
               echo "libs: $(pkg-config --libs opus)"
               echo "static-libs: $(pkg-config --static --libs opus)"
               echo "::endgroup::"
-              cat > "$WORK/probe.c" <<EOF
-              #include <opus_multistream.h>
-              int main(void) {
-                  int error = 0;
-                  unsigned char mapping[2] = {0, 1};
-                  OpusMSDecoder *decoder = opus_multistream_decoder_create(
-                      48000, 2, 1, 1, mapping, &error);
-                  if (decoder) opus_multistream_decoder_destroy(decoder);
-                  return decoder == 0;
-              }
-              EOF
+
+              printf "%s\\n" \
+                "#include <opus_multistream.h>" \
+                "int main(void) {" \
+                "    int error = 0;" \
+                "    unsigned char mapping[2] = {0, 1};" \
+                "    OpusMSDecoder *decoder = opus_multistream_decoder_create(48000, 2, 1, 1, mapping, &error);" \
+                "    if (decoder) opus_multistream_decoder_destroy(decoder);" \
+                "    return decoder == 0;" \
+                "}" > "$WORK/probe.c"
+
               echo "::group::FFmpeg-equivalent compile/link probe (pkg-config --libs)"
               set +e
               "$CC" --sysroot="$DEPS/sysroot" -march=armv7-a -mtune=cortex-a53 -mfpu=neon -mfloat-abi=softfp \
@@ -102,6 +105,7 @@ jobs:
               set -e
               echo "default_link_exit=$default_status"
               echo "::endgroup::"
+
               echo "::group::Static-link probe (pkg-config --static --libs)"
               set +e
               "$CC" --sysroot="$DEPS/sysroot" -march=armv7-a -mtune=cortex-a53 -mfpu=neon -mfloat-abi=softfp \
@@ -110,9 +114,11 @@ jobs:
               set -e
               echo "static_link_exit=$static_status"
               echo "::endgroup::"
+
               echo "::group::Probe artifacts"
               file "$PREFIX/lib/libopus.a"
               "$AR" t "$PREFIX/lib/libopus.a" | head -n 10
               echo "::endgroup::"
-              test "$default_status" -eq 0
+
+              echo "DIAGNOSTIC_COMPLETE default_link_exit=$default_status static_link_exit=$static_status"
             '

@@ -9401,10 +9401,34 @@ function saveStreamingEngine() {
     return storeData('streamingEngine', chosenEngine, null).then(function() {
       snapshot.streamingEngine = chosenEngine;
       if (snapshot.preferences) snapshot.preferences.streamingEngine = chosenEngine;
-      updateFramePacingSettingAvailability(chosenEngine);
-      updateLegacyModeSettingAvailability(chosenEngine);
-      updateAudioPlaybackModeMenuAvailability();
-      updateAudioBackendSettings();
+
+      var recommendedSettingsPromise = Promise.resolve();
+      if (chosenEngine === 'ESPLUSPLAYER') {
+        // Restore the recommended synchronization defaults whenever the native
+        // engine is selected. Keep both switches user-editable afterwards.
+        recommendedSettingsPromise = Promise.all([
+          storeData('audioSync', true, null),
+          storeData('framePacing', false, null)
+        ]).then(function() {
+          var audioSyncInput = document.getElementById('audioSyncSwitch');
+          var videoSyncInput = document.getElementById('framePacingSwitch');
+          if (audioSyncInput) {
+            if (audioSyncInput.MaterialSwitch) audioSyncInput.MaterialSwitch.on();
+            else audioSyncInput.checked = true;
+          }
+          if (videoSyncInput) {
+            if (videoSyncInput.MaterialSwitch) videoSyncInput.MaterialSwitch.off();
+            else videoSyncInput.checked = false;
+          }
+        });
+      }
+
+      return recommendedSettingsPromise.then(function() {
+        updateFramePacingSettingAvailability(chosenEngine);
+        updateLegacyModeSettingAvailability(chosenEngine);
+        updateAudioPlaybackModeMenuAvailability();
+        updateAudioBackendSettings();
+      });
     });
   }).catch(function(error) {
     console.error('[audio] Could not save streaming engine:', error);

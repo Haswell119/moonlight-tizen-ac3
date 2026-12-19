@@ -70,6 +70,28 @@ test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
 
 cd "$BUILD_SOURCE_DIR"
 
+# Temporary diagnostics: verify that FFmpeg's exact pkg-config lookup can see
+# the freshly installed WebAssembly libopus before running FFmpeg configure.
+echo "=== libopus pkg-config diagnostics ==="
+echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH-<unset>}"
+echo "PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR-<unset>}"
+echo "PKG_CONFIG_SYSROOT_DIR=${PKG_CONFIG_SYSROOT_DIR-<unset>}"
+echo "pkg-config executable: $(command -v pkg-config || true)"
+echo "opus.pc: $OPUS_PREFIX/lib/pkgconfig/opus.pc"
+ls -l "$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+echo "--- pkg-config search path ---"
+pkg-config --variable pc_path pkg-config || true
+echo "--- pkg-config opus version ---"
+pkg-config --modversion opus || true
+echo "--- pkg-config opus cflags ---"
+pkg-config --cflags opus || true
+echo "--- pkg-config opus libs ---"
+pkg-config --libs opus || true
+echo "--- FFmpeg's required libopus symbol/header check ---"
+pkg-config --exists --print-errors opus
+echo "pkg-config opus check exit code: $?"
+echo "=== end libopus pkg-config diagnostics ==="
+
 emconfigure ./configure \
   --prefix="$PREFIX" \
   --target-os=none \

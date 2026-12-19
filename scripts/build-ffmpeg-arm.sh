@@ -46,9 +46,16 @@ cd "$BUILD_SOURCE_DIR"
 
 # Build the vendored libopus as an external static dependency for FFmpeg.
 OPUS_PREFIX="$WORK_DIR/libopus-install"
-rm -rf "$OPUS_PREFIX"
-mkdir -p "$OPUS_PREFIX"
-cd "$ROOT/opus"
+OPUS_SOURCE_DIR="$WORK_DIR/opus-source"
+rm -rf "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
+mkdir -p "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
+# Configure a clean, private copy of the tracked Opus sources. The ARM build
+# runs as root in CI; keeping Autoconf outputs out of the shared source tree
+# prevents them from blocking the later WebAssembly build under the runner UID.
+git -C "$ROOT" archive --format=tar HEAD opus |
+  tar -C "$OPUS_SOURCE_DIR" --strip-components=1 -xf -
+test -s "$OPUS_SOURCE_DIR/configure"
+cd "$OPUS_SOURCE_DIR"
 CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
   --host=arm-linux-gnueabi \
   --prefix="$OPUS_PREFIX" \

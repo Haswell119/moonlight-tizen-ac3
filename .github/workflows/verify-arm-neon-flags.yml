@@ -52,15 +52,14 @@ jobs:
               "$GCC" -march=armv7-a -mtune=cortex-a53 -mfpu=neon -mfloat-abi=softfp --sysroot="$SYSROOT" -dM -E -x c /dev/null | sort | grep -E "__ARM_ARCH|__ARM_NEON|__ARM_FEATURE"
               echo "::endgroup::"
 
-              cat > /tmp/libopus-neon-header-probe.c <<EOF
-              #define OPUS_ARM_MAY_HAVE_NEON_INTR
-              #include "mathops_arm.h"
-              int probe_rounding(void) {
-                  float32x4_t input = vdupq_n_f32(1.25f);
-                  int32x4_t output = vroundf(input);
-                  return vgetq_lane_s32(output, 0);
-              }
-              EOF
+              printf "%s\\n" \
+                "#define OPUS_ARM_MAY_HAVE_NEON_INTR" \
+                "#include \\"mathops_arm.h\\"" \
+                "int probe_rounding(void) {" \
+                "    float32x4_t input = vdupq_n_f32(1.25f);" \
+                "    int32x4_t output = vroundf(input);" \
+                "    return vgetq_lane_s32(output, 0);" \
+                "}" > /tmp/libopus-neon-header-probe.c
 
               echo "::group::Compile actual libopus mathops_arm.h with current flags (failure is diagnostic)"
               set +e

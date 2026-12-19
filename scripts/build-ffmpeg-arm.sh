@@ -60,9 +60,19 @@ CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
   LDFLAGS="--sysroot=$DEPS/sysroot"
 make -j2
 make install
+
+# FFmpeg's pkg-config probe uses the public Libs field even for this static
+# archive. Keep libm there so the probe can resolve libopus math references.
+OPUS_PC="$OPUS_PREFIX/lib/pkgconfig/opus.pc"
+test -s "$OPUS_PC"
+sed -i '/^Libs:/ s/$/ -lm/' "$OPUS_PC"
 export PKG_CONFIG_PATH="$OPUS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 test -s "$OPUS_PREFIX/lib/libopus.a"
 test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
+pkg-config --libs opus | tr ' ' '\n' | grep -qx -- '-lm' || {
+  echo "libopus pkg-config flags do not include the required -lm dependency." >&2
+  exit 1
+}
 
 cd "$BUILD_SOURCE_DIR"
 

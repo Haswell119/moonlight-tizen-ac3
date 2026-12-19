@@ -45,9 +45,14 @@ cd "$BUILD_SOURCE_DIR"
 
 # Build the vendored libopus as an external static dependency for FFmpeg.
 OPUS_PREFIX="$WORK_DIR/libopus-install"
-rm -rf "$OPUS_PREFIX"
-mkdir -p "$OPUS_PREFIX"
-cd "$ROOT/opus"
+OPUS_SOURCE_DIR="$WORK_DIR/opus-source"
+rm -rf "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
+mkdir -p "$OPUS_PREFIX" "$OPUS_SOURCE_DIR"
+# Use a private copy so Autoconf outputs never leak into the shared source tree.
+git -C "$ROOT" archive --format=tar HEAD opus |
+  tar -C "$OPUS_SOURCE_DIR" --strip-components=1 -xf -
+test -s "$OPUS_SOURCE_DIR/configure"
+cd "$OPUS_SOURCE_DIR"
 emconfigure ./configure \
   --prefix="$OPUS_PREFIX" \
   --disable-shared \

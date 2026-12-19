@@ -79,7 +79,9 @@ cd "$BUILD_SOURCE_DIR"
   --enable-cross-compile \
   --disable-everything \
   --enable-swresample \
-  --enable-decoder=opus,ac3,eac3 \
+  --enable-decoder=libopus,ac3,eac3 \
+  --disable-decoder=opus \
+  --enable-libopus \
   --enable-encoder=eac3 \
   --enable-avfilter \
   --enable-filter=abuffer,abuffersink,aresample,pan,surround \
@@ -102,7 +104,7 @@ cd "$BUILD_SOURCE_DIR"
   --disable-shared \
   --enable-pic \
   --enable-small \
-  --extra-cflags="$ARCH -O2 -fPIC" \
+  --extra-cflags="$ARCH -O2 -fPIC -I$OPUS_PREFIX/include/opus" \
   --extra-cxxflags="$ARCH -O2 -fPIC" \
   --extra-ldflags="$ARCH -L$OPUS_PREFIX/lib"
 
@@ -115,5 +117,5 @@ test -s "$PREFIX/lib/libswresample.a"
 test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
-printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix" > "$PREFIX/.ffmpeg-version"
+printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" > "$PREFIX/.ffmpeg-version"
 echo "Built native ARM32 FFmpeg 9.0.2 with libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

@@ -80,7 +80,36 @@ test -s "$OPUS_PREFIX/include/opus/opus_multistream.h"
 
 cd "$BUILD_SOURCE_DIR"
 
+# Temporary diagnostics: record the exact environment seen by FFmpeg's pkg-config probe.
+REAL_PKG_CONFIG="$(command -v pkg-config)"
+PKG_CONFIG_WRAPPER="$WORK_DIR/pkg-config-wrapper"
+cat > "$PKG_CONFIG_WRAPPER" <<'PKG_CONFIG_WRAPPER_EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" opus "* ]]; then
+  {
+    echo "=== FFmpeg pkg-config wrapper: opus probe ==="
+    printf 'args:'; printf ' <%s>' "$@"; echo
+    printf 'PKG_CONFIG_PATH=%q\\n' "${PKG_CONFIG_PATH-}"
+    printf 'PKG_CONFIG_LIBDIR=%q\\n' "${PKG_CONFIG_LIBDIR-}"
+    printf 'PKG_CONFIG_SYSROOT_DIR=%q\\n' "${PKG_CONFIG_SYSROOT_DIR-}"
+    printf 'real_pkg_config=%q\\n' "$REAL_PKG_CONFIG"
+    echo "--- effective pkg-config search path ---"
+    "$REAL_PKG_CONFIG" --variable pc_path pkg-config
+    echo "--- direct opus probe in wrapper environment ---"
+    "$REAL_PKG_CONFIG" --debug --exists opus
+    echo "wrapper_probe_exit=$?"
+  } >&2
+fi
+exec "$REAL_PKG_CONFIG" "$@"
+PKG_CONFIG_WRAPPER_EOF
+chmod +x "$PKG_CONFIG_WRAPPER"
+export REAL_PKG_CONFIG
+echo "pkg-config wrapper: $PKG_CONFIG_WRAPPER"
+echo "pkg-config executable: $REAL_PKG_CONFIG"
+printf 'PKG_CONFIG_PATH before FFmpeg configure: %q\\n' "${PKG_CONFIG_PATH-}"
+
 emconfigure ./configure \
+  --pkg-config="$PKG_CONFIG_WRAPPER" \
   --prefix="$PREFIX" \
   --target-os=none \
   --arch=wasm32 \

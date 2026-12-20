@@ -136,11 +136,13 @@ namespace MoonlightWmpHost
             public IntPtr Start;
             public IntPtr Stop;
             public IntPtr SubmitPacket;
+            // Reserved ABI slot; not an exposed ESPlus capability.
             public IntPtr SubmitEosPacket;
             // Keep these optional ABI-discovery entries in the same position as
             // wmp_esplus_api_t. Native probe/close write the complete structure.
             public IntPtr GetSizeOfEsPacket;
             public IntPtr GetSizeOfEsTzPacket;
+            // Reserved ABI slot; not an exposed ESPlus capability.
             public IntPtr SetDisplayEcoreSubsurface;
             public IntPtr SetEcoreDisplay;
             public IntPtr SetDisplayMode;

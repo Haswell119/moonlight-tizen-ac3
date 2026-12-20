@@ -2126,6 +2126,8 @@ int esplus_create_open(void)
                                 (void *)(uintptr_t)s_player_generation) != 0) {
         MLT("ESPlus callback registration failed");
         (void)wmp_esplus_adapter_close(&s_adapter);
+        if (s_api.destroy)
+            (void)wmp_esplus_adapter_destroy(&s_adapter);
         wmp_esplus_adapter_unbind(&s_adapter);
         s_pl = NULL;
         wmp_esplus_close(&s_api);
@@ -2138,6 +2140,8 @@ int esplus_create_open(void)
     if (opened.status != WMP_ESPLUS_CALL_SUCCESS) {
         MLT("ESPlus open failed status=%d raw=%d", (int)opened.status, opened.raw_status);
         (void)wmp_esplus_adapter_close(&s_adapter);
+        if (s_api.destroy)
+            (void)wmp_esplus_adapter_destroy(&s_adapter);
         wmp_esplus_adapter_unbind(&s_adapter);
         s_pl = NULL;
         wmp_esplus_close(&s_api);
@@ -3219,6 +3223,7 @@ static void esplus_close_internal(void)
 {
     wmp_esplus_call_result_t stopped = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
     wmp_esplus_call_result_t closed = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
+    wmp_esplus_call_result_t destroyed = { WMP_ESPLUS_CALL_SUCCESS, INT_MIN };
 
     /*
      * Lock order is s_lock -> lifecycle_lock. Closing the admission gate while
@@ -3262,11 +3267,19 @@ static void esplus_close_internal(void)
         closed = wmp_esplus_adapter_close(&s_adapter);
         MLT("ESPlus close phase=adapter_close_return status=%d raw=%d",
             (int)closed.status, closed.raw_status);
+        if (s_api.destroy) {
+            MLT("ESPlus close phase=adapter_destroy_begin");
+            destroyed = wmp_esplus_adapter_destroy(&s_adapter);
+            MLT("ESPlus close phase=adapter_destroy_return status=%d raw=%d",
+                (int)destroyed.status, destroyed.raw_status);
+        }
         if (stopped.status != WMP_ESPLUS_CALL_SUCCESS ||
-            closed.status != WMP_ESPLUS_CALL_SUCCESS)
-            MLT("ESPlus teardown warning: stop status=%d raw=%d close status=%d raw=%d",
+            closed.status != WMP_ESPLUS_CALL_SUCCESS ||
+            (s_api.destroy && destroyed.status != WMP_ESPLUS_CALL_SUCCESS))
+            MLT("ESPlus teardown warning: stop status=%d raw=%d close status=%d raw=%d destroy status=%d raw=%d",
                 (int)stopped.status, stopped.raw_status,
-                (int)closed.status, closed.raw_status);
+                (int)closed.status, closed.raw_status,
+                (int)destroyed.status, destroyed.raw_status);
         wmp_esplus_adapter_unbind(&s_adapter);
     }
 

@@ -357,6 +357,16 @@ wmp_esplus_call_result_t wmp_esplus_adapter_open(wmp_esplus_adapter_t *a)
 { return lifecycle_call(a, "open", a && a->api ? a->api->open : NULL); }
 wmp_esplus_call_result_t wmp_esplus_adapter_close(wmp_esplus_adapter_t *a)
 { return lifecycle_call(a, "close", a && a->api ? a->api->close : NULL); }
+wmp_esplus_call_result_t wmp_esplus_adapter_destroy(wmp_esplus_adapter_t *a)
+{
+    wmp_esplus_call_result_t result =
+        lifecycle_call(a, "destroy", a && a->api ? a->api->destroy : NULL);
+
+    /* The native instance must never be used again after destroy was invoked. */
+    if (a && a->player && a->api && a->api->destroy)
+        a->player = NULL;
+    return result;
+}
 wmp_esplus_call_result_t wmp_esplus_adapter_prepare_async(wmp_esplus_adapter_t *a)
 { return lifecycle_call(a, "prepare_async", a && a->api ? a->api->prepare_async : NULL); }
 wmp_esplus_call_result_t wmp_esplus_adapter_start(wmp_esplus_adapter_t *a)

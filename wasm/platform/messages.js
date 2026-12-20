@@ -1155,12 +1155,16 @@ function renderPerformanceStatsHardwareMetrics(data) {
     }
   });
   var gpuMetrics = selectedGpu && selectedGpu.source.metrics ? selectedGpu.source.metrics : null;
+  var rawEncoder = gpuMetrics ? gpuMetrics.gpu_encoder_percent : null;
+  var encoderValue = rawEncoder != null && Number.isFinite(Number(rawEncoder)) &&
+    Number(rawEncoder) >= 0 ? Number(rawEncoder) : null;
   var rawVram = gpuMetrics ? gpuMetrics.gpu_vram_usage_percent : null;
   var vramValue = rawVram != null && Number.isFinite(Number(rawVram))
     ? Number(rawVram) : null;
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.cpu, cpuValue);
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.gpu,
     selectedGpu ? selectedGpu.usage : null);
+  drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.encoder, encoderValue);
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.vram, vramValue);
   if (elements.hardwareMetricsTitle) {
     var title = t('Current host usage status');
@@ -1339,10 +1343,12 @@ function ensurePerformanceStatsOverlayElements() {
     hardwareMetricsGauges = {
       cpu:createPerformanceStatsHardwareGauge('cpu', t('CPU Usage')),
       gpu:createPerformanceStatsHardwareGauge('gpu', t('GPU Usage')),
+      encoder:createPerformanceStatsHardwareGauge('encoder', t('Encoder usage')),
       vram:createPerformanceStatsHardwareGauge('vram', t('VRAM Usage'))
     };
     hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.cpu.item);
     hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.gpu.item);
+    hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.encoder.item);
     hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.vram.item);
     hardwareMetricsBlock.appendChild(hardwareMetricsTitle);
     hardwareMetricsBlock.appendChild(hardwareMetricsGaugeRow);

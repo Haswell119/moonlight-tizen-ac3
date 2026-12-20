@@ -155,6 +155,7 @@
   "CHANNEL DOWN": "CHANNEL DOWN",
   "CHANNEL UP": "CHANNEL UP",
   "CPU Usage": "Загрузка ЦП",
+  "Encoder usage": "Загрузка кодировщика",
   "CTRL + ALT + SHIFT + Q": "CTRL + ALT + SHIFT + Q",
   "CTRL + ALT + SHIFT + S": "CTRL + ALT + SHIFT + S",
   "Calculates the recommended baseline bitrate at the beginning of each streaming session, after negotiation with the host. The calculated value is saved and used in subsequent sessions. Keep this enabled for several sessions, or until the bitrate stabilizes. You can then disable it and fine-tune the resulting value manually in Basic Settings.": "Рассчитывает рекомендуемый базовый битрейт в начале каждого сеанса трансляции, после согласования параметров с компьютером. Рассчитанное значение сохраняется и используется в последующих сеансах. Рекомендуется оставить эту функцию включённой на несколько сеансов, пока битрейт не стабилизируется. После этого её можно отключить и вручную немного скорректировать полученное значение в основных настройках.",

@@ -155,6 +155,7 @@
   "CHANNEL DOWN": "CHANNEL DOWN",
   "CHANNEL UP": "CHANNEL UP",
   "CPU Usage": "Utilizzo CPU",
+  "Encoder usage": "Utilizzo dell’encoder",
   "CTRL + ALT + SHIFT + Q": "CTRL + ALT + SHIFT + Q",
   "CTRL + ALT + SHIFT + S": "CTRL + ALT + SHIFT + S",
   "Calculates the recommended baseline bitrate at the beginning of each streaming session, after negotiation with the host. The calculated value is saved and used in subsequent sessions. Keep this enabled for several sessions, or until the bitrate stabilizes. You can then disable it and fine-tune the resulting value manually in Basic Settings.": "Calcola il bitrate di riferimento consigliato all’inizio di ogni sessione di streaming, dopo la negoziazione con il computer remoto. Il valore calcolato viene salvato e utilizzato nelle sessioni successive. Si consiglia di mantenere attiva questa opzione per alcune sessioni, finché il bitrate non si stabilizza. In seguito è possibile disattivarla e regolare manualmente il valore ottenuto nelle impostazioni di base.",

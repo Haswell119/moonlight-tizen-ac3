@@ -20,7 +20,6 @@ SOURCES=(
   "$ROOT/wmp/tests/wmp_video_transport_test.c"
   "$ROOT/wmp/tests/wmp_video_transport_mocks.c"
   "$ROOT/wmp/engine/mlclient/esplus_player.c"
-  "$ROOT/wmp/service/src/wmp_esplus_adapter.c"
   "$ROOT/wmp/engine/mlclient/nudge_obs.c"
   "$ROOT/wmp/engine/mlclient/nudge_obs_queue.c"
   "$ROOT/wmp/engine/mlclient/nudge_obs_transport.c"

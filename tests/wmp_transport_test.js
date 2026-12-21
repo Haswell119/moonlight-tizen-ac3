@@ -1030,8 +1030,8 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(handledEvents.length, handledBeforeUnknownFailure,
     'an unknown failure event must not be forwarded into unrelated legacy message handling');
   assert.deepStrictEqual(pendingMessages.slice(0, 2).map(message => message.command),
-    ['ping', 'get_status'],
-    'preflight must verify readiness and status without sending playback/session commands');
+    ['ping', 'probe_esplus'],
+    'preflight must load the selected backend and verify ESPlus without starting playback/session commands');
 
   // Input forwarding depends on the available service channel, not on
   // stream-session state. The service is already running after preflight.
@@ -1393,7 +1393,7 @@ vm.runInNewContext(source, transportContext);
     .map(message => message.command);
   assert.deepStrictEqual(
     foregroundCommands,
-    ['ping', 'get_status', 'ping', 'get_surround_upmix_status', 'ping',
+    ['ping', 'probe_esplus', 'ping', 'get_surround_upmix_status', 'ping',
       'start_session', 'ping', 'start_session', 'stop_session', 'toggle_stats'],
     'foreground transport requests must retain their order independently of passive diagnostic polling'
   );

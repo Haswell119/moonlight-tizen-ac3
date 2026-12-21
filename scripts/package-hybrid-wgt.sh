@@ -796,6 +796,10 @@ PY
     return 1
   fi
   echo "PASS: ELF32 / ARM verified for $engine_name in $output."
+  if ! readelf -d "$engine" | grep -Fq "(SONAME) Library soname: [$engine_name]"; then
+    echo "::error::Unexpected or missing DT_SONAME for $engine_name in $output."
+    return 1
+  fi
   done
 }
 

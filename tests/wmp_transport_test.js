@@ -13,6 +13,8 @@ const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Eng
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
 const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
+const platformProbeSource = fs.readFileSync(path.join(__dirname, '../res/platform.js'), 'utf8');
+const programSource = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
@@ -30,6 +32,44 @@ const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpS
 const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
 const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad.js'), 'utf8');
 const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
+
+function getPlatformProbeInfo(platformVersion) {
+  const probeContext = {
+    tizen: {
+      systeminfo: {
+        getCapability: function(key) {
+          assert.strictEqual(key, 'http://tizen.org/feature/platform.version');
+          return platformVersion;
+        }
+      }
+    }
+  };
+  probeContext.window = probeContext;
+  vm.runInNewContext(platformProbeSource, probeContext);
+  return probeContext.MoonlightPlatformProbe;
+}
+
+assert.strictEqual(getPlatformProbeInfo('5.0.0').getEngineVariant(), 'legacy',
+  'Tizen 5.0 must select the legacy native engine');
+assert.strictEqual(getPlatformProbeInfo('9.0.0').getEngineVariant(), 'legacy',
+  'Tizen 9.0 must select the legacy native engine');
+assert.strictEqual(getPlatformProbeInfo('10.0.0').getEngineVariant(), 'tizen10',
+  'Tizen 10.0 must select the Tizen 10 native engine');
+assert.throws(function() {
+  getPlatformProbeInfo('4.0.0').getEngineVariant();
+}, /Unsupported Tizen platform version/,
+  'platforms older than the supported range must not select an arbitrary backend');
+assert.throws(function() {
+  getPlatformProbeInfo('10.1.0').getEngineVariant();
+}, /Unsupported Tizen platform version/,
+  'unverified Tizen minor releases must fail closed');
+assert.ok(wmpTransport.includes('requestParameters.engineVariant = global.MoonlightPlatformProbe.getEngineVariant()') &&
+  hostProtocol.includes('value.EngineVariant = Arg(bundle, "engineVariant")') &&
+  hostProtocol.includes('App.InitializeEngine(request.EngineVariant)') &&
+  programSource.includes('libmlengine_legacy.so') &&
+  programSource.includes('libmlengine_tizen10.so'),
+  'the main-app platform probe must select the engine that the WMP host loads on first session');
+
 
 const deadzoneTestWindow = {};
 vm.runInNewContext(gamepadJs, {window: deadzoneTestWindow});
@@ -785,6 +825,7 @@ const window = {
     upmixFailureStateResetCount++;
   },
   DEBUG_MODE: true,
+  MoonlightPlatformProbe: { getEngineVariant() { return "legacy"; } },
   getStreamingEngineState() {
     return {active: 'ESPLUSPLAYER', confirmed: true};
   },

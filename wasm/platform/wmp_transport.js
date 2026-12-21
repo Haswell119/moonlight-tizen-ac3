@@ -1174,9 +1174,9 @@
         sessionAcceptedForRelease = false;
         serviceExitObservedDuringStart = supervisorTerminationObserved;
       }
-      // The service publishes its control port before loading the selected native engine
-      // and probing ESPlus. Do not submit a stream request until initialization
-      // has explicitly completed.
+      // The service publishes its control port before loading the selected
+      // backend. The command carries the platform probe result; the host loads
+      // that exact image before executing the native operation.
       if (command === 'start_session' && serviceExitObservedDuringStart) {
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));

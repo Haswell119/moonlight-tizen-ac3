@@ -797,10 +797,10 @@ PY
   fi
   echo "PASS: ELF32 / ARM verified for $engine_name in $output."
   if ! readelf -d "$engine" | awk -v expected="$engine_name" '
-    /\\(SONAME\\)/ {
+    /\(SONAME\)/ {
       soname = $0
-      sub(/^.*Library soname: \\[/, "", soname)
-      sub(/\\].*$/, "", soname)
+      sub(/^.*Library soname: \[/, "", soname)
+      sub(/\].*$/, "", soname)
       if (soname == expected) found = 1
     }
     END { exit !found }

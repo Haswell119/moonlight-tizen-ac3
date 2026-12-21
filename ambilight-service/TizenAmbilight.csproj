@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>tizen50</TargetFramework>
+    <TizenNetPackageVersion>5.0.0.14638</TizenNetPackageVersion>
     <AssemblyName>MoonlightAmbilight</AssemblyName>
     <RootNamespace>MoonlightAmbilight</RootNamespace>
     <NoWarn>$(NoWarn);CS0649</NoWarn>

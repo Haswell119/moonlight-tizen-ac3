@@ -1154,6 +1154,9 @@ namespace MoonlightWmpHost
                     case "wake_on_lan":
                         HandleNativeUtilityCommand(command, bundle, appId, remotePort, id);
                         return;
+                    case "probe_host":
+                        HandleNativeHostProbe(bundle, appId, remotePort, id);
+                        return;
                     case "start_session":
                         StartSession(bundle, appId, remotePort, id);
                         return;
@@ -1439,6 +1442,55 @@ namespace MoonlightWmpHost
                     Log.Error("WMP native utility command failed command=" + command + ": " + ex);
                     Respond(appId, remotePort, id, "error",
                         "{\"error\":\"native_call_failed\"}");
+                }
+                finally
+                {
+                    EndNativeHttpOperation();
+                }
+            });
+        }
+
+        private static void HandleNativeHostProbe(
+            Bundle bundle, string appId, string remotePort, string id)
+        {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            string address = Arg(bundle, "address");
+            int port, timeoutMs;
+            if (String.IsNullOrEmpty(address) || address.Length > 64 ||
+                !TryInt(Arg(bundle, "port"), out port) || port <= 0 || port > 65535 ||
+                !TryInt(Arg(bundle, "timeoutMs"), out timeoutMs) ||
+                timeoutMs <= 0 || timeoutMs > 10000)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_request\"}");
+                return;
+            }
+
+            BeginNativeHttpOperation();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    int code = engine.ProbeHost(address, port, timeoutMs);
+                    Respond(appId, remotePort, id, "ok",
+                        "{\"reachable\":" + (code == 0 ? "true" : "false") + "}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP native host reachability probe failed: " + ex);
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"native_probe_failed\"}");
                 }
                 finally
                 {

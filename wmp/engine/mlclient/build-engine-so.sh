@@ -126,7 +126,7 @@ done
 # The engine must not acquire a DT_NEEDED edge to the proprietary ESPlus
 # library: it is provided by the TV firmware and loaded only by dlopen().
 if "$OBJD" -p "$OUT/$ENGINE_BASENAME" | grep -q 'NEEDED.*libesplusplayer'; then
-  echo "ERROR: libmlengine.so must not link libesplusplayer at build time." >&2
+  echo "ERROR: $ENGINE_BASENAME must not link libesplusplayer at build time." >&2
   exit 1
 fi
 echo "ESPlus runtime loading: no DT_NEEDED dependency on libesplusplayer.so"
@@ -138,3 +138,26 @@ if [[ -n "$max_required" && "$(printf '%s\n' "$max_required" "$max_allowed" | so
   exit 1
 fi
 echo "glibc symbol ceiling verified: $max_allowed"
+
+# ManualLoader deliberately supports only this ARM32 dynamic-relocation set.
+# Reject a compiler/linker output that the managed loader cannot map safely.
+unsupported_relocations=$(readelf -rW "$OUT/$ENGINE_BASENAME" |
+  grep -oE 'R_ARM_[A-Z0-9_]+' | sort -u |
+  grep -Ev '^(R_ARM_RELATIVE|R_ARM_GLOB_DAT|R_ARM_JUMP_SLOT|R_ARM_ABS32) || true)
+if [[ -n "$unsupported_relocations" ]]; then
+  echo "Unsupported ARM relocations for ManualLoader in $ENGINE_BASENAME: $unsupported_relocations" >&2
+  exit 1
+fi
+if readelf -lW "$OUT/$ENGINE_BASENAME" | grep -Eq '[[:space:]]TLS[[:space:]]'; then
+  echo "TLS segments are unsupported by ManualLoader: $ENGINE_BASENAME" >&2
+  exit 1
+fi
+if readelf -d "$OUT/$ENGINE_BASENAME" | grep -q TEXTREL; then
+  echo "DT_TEXTREL is unsupported by ManualLoader: $ENGINE_BASENAME" >&2
+  exit 1
+fi
+if ! readelf -d "$OUT/$ENGINE_BASENAME" | grep -q '(HASH)'; then
+  echo "DT_HASH is required by ManualLoader: $ENGINE_BASENAME" >&2
+  exit 1
+fi
+echo "ManualLoader ELF constraints verified for $ENGINE_BASENAME."

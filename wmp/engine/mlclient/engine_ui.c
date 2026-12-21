@@ -11,6 +11,8 @@
 #include <curl/curl.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -242,6 +244,51 @@ int ml_engine_wake_on_lan(const char *mac_address) {
     close(fd6);
   }
   return success ? 0 : GS_FAILED;
+}
+
+int ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms) {
+  if (!address || port <= 0 || port > 65535 || timeout_ms <= 0 || timeout_ms > 10000)
+    return GS_INVALID;
+
+  struct sockaddr_in destination;
+  memset(&destination, 0, sizeof(destination));
+  destination.sin_family = AF_INET;
+  destination.sin_port = htons((unsigned short)port);
+  if (inet_pton(AF_INET, address, &destination.sin_addr) != 1)
+    return GS_INVALID;
+
+  int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (fd < 0) return GS_FAILED;
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    close(fd);
+    return GS_FAILED;
+  }
+
+  int rc = connect(fd, (struct sockaddr *)&destination, sizeof(destination));
+  if (rc == 0) {
+    close(fd);
+    return 0;
+  }
+  if (errno != EINPROGRESS) {
+    close(fd);
+    return GS_FAILED;
+  }
+
+  struct pollfd descriptor;
+  descriptor.fd = fd;
+  descriptor.events = POLLOUT;
+  descriptor.revents = 0;
+  rc = poll(&descriptor, 1, timeout_ms);
+  int socket_error = 0;
+  socklen_t error_length = sizeof(socket_error);
+  if (rc > 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &socket_error, &error_length) == 0 &&
+      socket_error == 0) {
+    close(fd);
+    return 0;
+  }
+  close(fd);
+  return GS_FAILED;
 }
 
 void ml_engine_cancel_request(void) { MLT("ml_engine_cancel_request"); http_cancel_request(); }

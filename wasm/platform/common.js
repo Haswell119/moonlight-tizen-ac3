@@ -32,10 +32,9 @@ var common = (function() {
   }
 
   function createWASMModule() {
-    if (wasmModuleStarted || isNativeOnlyPlatform()) {
-      if (isNativeOnlyPlatform()) {
-        console.info('[common.js] Skipping WebAssembly startup: Tizen 5.0 and 5.5 require the native streaming engine.');
-      }
+    if (wasmModuleStarted) return;
+    if (isNativeOnlyPlatform()) {
+      console.info('[common.js] Skipping WebAssembly startup: Tizen 5.0 and 5.5 require the native streaming engine.');
       return;
     }
     if (!checkWasmCompatibility()) {

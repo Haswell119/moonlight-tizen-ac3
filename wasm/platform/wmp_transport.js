@@ -2071,8 +2071,10 @@
         applicationLifetimeActive = true;
         return request('probe_esplus');
       }).then(validatePreflightStatus).catch(function(error) {
-        if (!applicationLifetimeActive) throw error;
-        return global.ESPlusPlayerTransport.shutdownApplicationBackend().catch(function(cleanupError) {
+        var cleanup = applicationLifetimeActive
+          ? global.ESPlusPlayerTransport.shutdownApplicationBackend()
+          : global.ESPlusPlayerTransport.abortPreparedStartup();
+        return cleanup.catch(function(cleanupError) {
           if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('application backend cleanup after failed initialization was incomplete', {
             error: errorDetails(cleanupError)
           });

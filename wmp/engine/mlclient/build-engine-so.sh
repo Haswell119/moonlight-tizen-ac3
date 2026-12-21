@@ -131,5 +131,10 @@ if "$OBJD" -p "$OUT/$ENGINE_BASENAME" | grep -q 'NEEDED.*libesplusplayer'; then
 fi
 echo "ESPlus runtime loading: no DT_NEEDED dependency on libesplusplayer.so"
 
-bad=$("$OBJD" -T "$OUT/$ENGINE_BASENAME" | grep -oE 'GLIBC_2\.(2[5-9]|[3-9][0-9])' | sort -u || true)
-[ -z "$bad" ] && echo "glibc symbols: all <= 2.24 OK" || { echo "TOO-NEW glibc: $bad"; exit 1; }
+max_required=$("$OBJD" -T "$OUT/$ENGINE_BASENAME" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)
+max_allowed="GLIBC_$MAX_GLIBC_VERSION"
+if [[ -n "$max_required" && "$(printf '%s\n' "$max_required" "$max_allowed" | sort -V | tail -1)" != "$max_allowed" ]]; then
+  echo "TOO-NEW glibc requirement: $max_required (maximum allowed: $max_allowed)" >&2
+  exit 1
+fi
+echo "glibc symbol ceiling verified: $max_allowed"

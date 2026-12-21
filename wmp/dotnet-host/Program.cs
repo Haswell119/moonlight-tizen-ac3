@@ -15,6 +15,7 @@ namespace MoonlightWmpHost
         private static bool _exitDeferred;
         private static bool _exitPending;
         private static bool _exitRequested;
+        private static bool _persistentLifetime;
         private static bool _isSupervisorProcess;
         private static readonly object EngineLoadGate = new object();
         private static string _loadedEngineVariant;
@@ -57,9 +58,23 @@ namespace MoonlightWmpHost
             }
         }
 
-        // Every WMP stream keeps the service alive after stream termination so
-        // Moonlight can send /cancel through native HTTP before releasing the
-        // session. Ordinary UI refreshes resume on WASM after WMP has exited.
+        // A stream-scoped WMP process is kept alive until /release_session so
+        // Moonlight can finish native HTTP cancellation. On Tizen 5.0/5.5 the
+        // same process instead belongs to the whole WebApp lifetime.
+        internal static void SetPersistentLifetime(bool persistent)
+        {
+            lock (ExitGate)
+            {
+                _persistentLifetime = persistent;
+                if (persistent)
+                {
+                    _exitDeferred = false;
+                    _exitPending = false;
+                }
+            }
+            Lifecycle("persistent_lifetime_configured", persistent ? "enabled" : "disabled");
+        }
+
         internal static void SetExitDeferred(bool deferred)
         {
             lock (ExitGate)
@@ -78,6 +93,12 @@ namespace MoonlightWmpHost
                 if (_exitRequested)
                 {
                     Lifecycle("exit_request_ignored_duplicate", null);
+                    return;
+                }
+
+                if (_persistentLifetime)
+                {
+                    Lifecycle("exit_request_suppressed", "webapp_lifetime_backend");
                     return;
                 }
 
@@ -101,7 +122,11 @@ namespace MoonlightWmpHost
             lock (ExitGate)
             {
                 _exitDeferred = false;
-                if (_exitPending && !_exitRequested)
+                if (_persistentLifetime)
+                {
+                    _exitPending = false;
+                }
+                else if (_exitPending && !_exitRequested)
                 {
                     _exitRequested = true;
                     scheduleExit = true;
@@ -109,7 +134,8 @@ namespace MoonlightWmpHost
             }
 
             Lifecycle("exit_deferral_released", scheduleExit
-                ? "pending_exit_scheduled" : "no_pending_exit");
+                ? "pending_exit_scheduled" : (_persistentLifetime
+                    ? "backend_retained_for_webapp_lifetime" : "no_pending_exit"));
             if (scheduleExit) ScheduleExitAfterSession();
         }
 

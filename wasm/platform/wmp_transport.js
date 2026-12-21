@@ -2204,6 +2204,11 @@
     wakeOnLan: function(macAddress) {
       return request('wake_on_lan', {macAddress: macAddress});
     },
+    probeHost: function(address, port, timeoutMs) {
+      return request('probe_host', {
+        address: address, port: port || 47989, timeoutMs: timeoutMs || 1000
+      });
+    },
     cancelRequest: function() { return request('cancel_request'); },
     ping: function() { return request('ping'); },
     getStatus: function() { return request('get_status'); },

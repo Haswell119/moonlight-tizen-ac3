@@ -2384,11 +2384,11 @@ function translateBackendMessage(text) {
 }
 
 /**
- * var sendMessage - Sends a message with arguments to the Wasm module
+ * var sendMessage - Dispatches an operation to the platform's selected backend
  *
  * @param  {String} method A named method
  * @param  {(String|Array)} params An array of options or a single string
- * @return {void}        The Wasm module calls back through the handleMessage method
+ * @return {Promise|void} Native-only Tizen requests use WMP; other platforms use WASM
  */
 var _httpLock = Promise.resolve();
 // The pairing request waiting in the JS queue, if any, so that canceling can keep it from starting

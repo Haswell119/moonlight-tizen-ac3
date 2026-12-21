@@ -1671,6 +1671,10 @@ function startDeferredNormalStartup() {
         if (isNativeStreamingEngineRequired()) {
           console.info('%c[index.js, startDeferredNormalStartup]', 'color: gray;',
             'Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.');
+          // moduleDidLoad() is intentionally never called on native-only
+          // platforms. Start the certificate, HTTP and saved-host restoration
+          // chain explicitly after the persistent WMP backend is ready.
+          loadHTTPCerts();
         } else if (typeof window.startNormalStartupWasm === 'function') {
           window.startNormalStartupWasm();
         } else {

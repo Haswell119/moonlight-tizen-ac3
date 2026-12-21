@@ -26,6 +26,14 @@
   var applicationLifetimeActive = false;
   var applicationBackendStartPromise = null;
   var applicationShutdownPromise = null;
+  var nativeHttpQueue = Promise.resolve();
+  var queuedNativePairing = null;
+
+  function enqueueNativeHttp(operation) {
+    var result = nativeHttpQueue.catch(function() {}).then(operation);
+    nativeHttpQueue = result.then(function() {}, function() {});
+    return result;
+  }
   var nextRequestId = 0;
   var pending = Object.create(null);
   var startupDiagnosticPollTimer = null;
@@ -2193,11 +2201,21 @@
       });
     },
     openUrl: function(url, ppk) {
-      return request('open_url', {url: url, ppk: ppk});
+      return enqueueNativeHttp(function() {
+        return request('open_url', {url: url, ppk: ppk});
+      });
     },
     pair: function(serverMajor, address, httpPort, pin) {
-      return request('pair', {
-        serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+      var pairing = {cancelled: false};
+      queuedNativePairing = pairing;
+      return enqueueNativeHttp(function() {
+        if (queuedNativePairing === pairing) queuedNativePairing = null;
+        if (pairing.cancelled) {
+          return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
+        }
+        return request('pair', {
+          serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+        });
       });
     },
     stun: function() { return request('stun'); },
@@ -2209,7 +2227,10 @@
         address: address, port: port || 47989, timeoutMs: timeoutMs || 1000
       });
     },
-    cancelRequest: function() { return request('cancel_request'); },
+    cancelRequest: function() {
+      if (queuedNativePairing) queuedNativePairing.cancelled = true;
+      return request('cancel_request');
+    },
     ping: function() { return request('ping'); },
     getStatus: function() { return request('get_status'); },
     getLogs: function() { return request('get_new_logs'); },

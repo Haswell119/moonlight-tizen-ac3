@@ -2151,6 +2151,20 @@
       // Every WMP stream must remain alive after its worker terminates so the
       // web client can send /cancel and release the native session explicitly.
       requestParameters.deferExitUntilReleased = true;
+      try {
+        if (!global.MoonlightPlatformProbe ||
+            typeof global.MoonlightPlatformProbe.getEngineVariant !== 'function') {
+          throw new Error('The Tizen native engine platform probe is unavailable.');
+        }
+        requestParameters.engineVariant = global.MoonlightPlatformProbe.getEngineVariant();
+        if (typeof global.DEBUG_MODE !== 'undefined' && global.DEBUG_MODE) {
+          debugLog('selected native WMP engine backend', {
+            engineVariant: requestParameters.engineVariant
+          });
+        }
+      } catch (platformProbeError) {
+        return Promise.reject(platformProbeError);
+      }
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;
       return request('start_session', requestParameters);

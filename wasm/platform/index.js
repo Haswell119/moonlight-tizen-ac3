@@ -1653,6 +1653,19 @@ function startDeferredNormalStartup() {
       // HTML launch presentation has completed. Keep it aligned with host recovery.
       restoreUpdateBadgeFromCache();
       loadUserData().then(function() {
+        if (!isNativeStreamingEngineRequired()) return;
+        var transport = window.ESPlusPlayerTransport;
+        if (!transport || typeof transport.startApplicationBackend !== 'function') {
+          throw new Error('The persistent native WMP application backend is unavailable.');
+        }
+        console.info('%c[index.js, startDeferredNormalStartup]', 'color: gray;',
+          'Starting the native backend for the full Moonlight application lifetime.');
+        return withOperationTimeout(
+          transport.startApplicationBackend(),
+          STREAM_OPERATION_TIMEOUTS.streamConnection,
+          'Native application backend initialization'
+        );
+      }).then(function() {
         isStartupUserDataReady = true;
         tryStartPendingNormalSmartHubLaunch();
         if (isNativeStreamingEngineRequired()) {
@@ -1668,8 +1681,10 @@ function startDeferredNormalStartup() {
         // If it was also delivered as an event, handleDeepLink() de-duplicates it.
         handleDeepLink();
       }).catch(function(error) {
-        console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Normal startup cannot continue without the complete saved preference collection:', error);
-        snackbarLogPersistent(t('Moonlight could not load its saved streaming settings.'));
+        console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Normal startup could not initialize its required backend:', error);
+        snackbarLogPersistent(isNativeStreamingEngineRequired()
+          ? t('The local device could not prepare the native video playback service.')
+          : t('Moonlight could not load its saved streaming settings.'));
       });
     });
   };
@@ -1731,7 +1746,10 @@ function startDirectSmartHubHttpInitialization() {
   $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
   Promise.resolve().then(function() {
     return withOperationTimeout(
-      transport.prepare(),
+      (isNativeStreamingEngineRequired() &&
+       typeof transport.startApplicationBackend === 'function'
+        ? transport.startApplicationBackend()
+        : transport.prepare()),
       STREAM_OPERATION_TIMEOUTS.streamConnection,
       'Native service preparation'
     );
@@ -14656,6 +14674,21 @@ function onWindowLoad() {
 }
 
 window.onload = onWindowLoad;
+
+var nativeApplicationBackendShutdownPromise = null;
+function shutdownNativeApplicationBackend() {
+  if (!isNativeStreamingEngineRequired()) return;
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.shutdownApplicationBackend !== 'function' ||
+      (typeof transport.isApplicationBackendActive === 'function' &&
+       !transport.isApplicationBackendActive())) return;
+  if (nativeApplicationBackendShutdownPromise) return;
+  nativeApplicationBackendShutdownPromise = transport.shutdownApplicationBackend().catch(function(error) {
+    console.warn('[index.js, shutdown]', 'Could not complete native application backend shutdown:', error);
+  });
+}
+window.addEventListener('pagehide', shutdownNativeApplicationBackend);
+window.addEventListener('beforeunload', shutdownNativeApplicationBackend);
 window.addEventListener('pagehide', unregisterMemoryUsageCallback);
 window.addEventListener('beforeunload', unregisterMemoryUsageCallback);
 

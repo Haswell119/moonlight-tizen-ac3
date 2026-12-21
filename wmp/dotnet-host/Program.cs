@@ -16,6 +16,8 @@ namespace MoonlightWmpHost
         private static bool _exitPending;
         private static bool _exitRequested;
         private static bool _isSupervisorProcess;
+        private static readonly object EngineLoadGate = new object();
+        private static string _loadedEngineVariant;
 
         private static void Lifecycle(string phase, string detail)
         {
@@ -168,53 +170,89 @@ namespace MoonlightWmpHost
                 Log.Error("WMP control port initialization failed: " + ex);
             }
 
-            string probeState = "library_missing";
-            string family = "none";
-            string loadError = null;
+            // The native backend is selected by the main WebApp at stream
+            // startup. Keep the service responsive while that probe runs.
+            HostProtocol.UpdateEngine(null, "pending", "none", null);
+            Lifecycle("on_create_complete", "engine=pending_backend_selection");
 
-            try
-            {
-                string assemblyDirectory = Path.GetDirectoryName(
-                    typeof(App).Assembly.Location);
-                string[] candidates =
-                {
-                    Path.Combine(assemblyDirectory, "res", "lib", "libmlengine.so"),
-                    Path.Combine(assemblyDirectory, "..", "lib", "libmlengine.so"),
-                    Path.Combine(Application.Current.DirectoryInfo.Resource, "lib", "libmlengine.so")
-                };
-
-                string enginePath = Array.Find(candidates, File.Exists);
-                if (enginePath == null)
-                    throw new FileNotFoundException(
-                        "libmlengine.so not found. Searched: " +
-                        String.Join("; ", candidates));
-
-                Lifecycle("engine_load_begin", "image=" + enginePath);
-                ManualLoader.ManualImage image =
-                    ManualLoader.Load(File.ReadAllBytes(enginePath));
-                _engine = new EngineApi(image.Resolve);
-                // Capture native MLT_TRACE lines from the ESPlus probe onward.
-                _engine.EnableStageCallbacks();
-
-                Lifecycle("esplus_probe_begin", null);
-                string report;
-                probeState = _engine.ProbeEsplus(out family, out report);
-                Lifecycle("esplus_probe_complete", "state=" + probeState + " family=" + family);
-                if (!String.IsNullOrEmpty(report))
-                    Log.Info(report);
-            }
-            catch (Exception ex)
-            {
-                _engine = null;
-                loadError = ex.GetType().Name + ": " + ex.Message;
-                Lifecycle("engine_initialization_failed", ex.ToString());
-                Log.Error("WMP engine initialization failed: " + ex);
-            }
-
-            // Publish the result after the status port is already listening.
-            HostProtocol.UpdateEngine(_engine, probeState, family, loadError);
-            Lifecycle("on_create_complete", "engine=" + (_engine != null ? "loaded" : "unavailable") +
+, "engine=" + (_engine != null ? "loaded" : "unavailable") +
                 " esplus=" + probeState + " family=" + family);
+        }
+
+        // The WebApp probes the actual Tizen platform version and includes the
+        // selected backend in start_session. Load only that image, after the
+        // trusted control port is ready and before the first native session.
+        internal static bool InitializeEngine(string engineVariant)
+        {
+            lock (EngineLoadGate)
+            {
+                if (_engine != null)
+                    return String.Equals(_loadedEngineVariant, engineVariant, StringComparison.Ordinal);
+
+                if (engineVariant != "legacy" && engineVariant != "tizen10")
+                {
+                    HostProtocol.UpdateEngine(null, "invalid_backend", "none",
+                        "Unsupported native engine backend: " + (engineVariant ?? "<null>"));
+                    return false;
+                }
+
+                string fileName = engineVariant == "tizen10"
+                    ? "libmlengine_tizen10.so"
+                    : "libmlengine_legacy.so";
+                string probeState = "library_missing";
+                string family = "none";
+                string loadError = null;
+
+                try
+                {
+                    string assemblyDirectory = Path.GetDirectoryName(
+                        typeof(App).Assembly.Location);
+                    string[] candidates =
+                    {
+                        Path.Combine(assemblyDirectory, "res", "lib", fileName),
+                        Path.Combine(assemblyDirectory, "..", "lib", fileName),
+                        Path.Combine(Application.Current.DirectoryInfo.Resource, "lib", fileName)
+                    };
+
+                    string enginePath = Array.Find(candidates, File.Exists);
+                    if (enginePath == null)
+                        throw new FileNotFoundException(
+                            fileName + " not found. Searched: " +
+                            String.Join("; ", candidates));
+
+                    Lifecycle("engine_load_begin", "variant=" + engineVariant + " image=" + enginePath);
+                    ManualLoader.ManualImage image =
+                        ManualLoader.Load(File.ReadAllBytes(enginePath));
+                    _engine = new EngineApi(image.Resolve);
+                    _engine.EnableStageCallbacks();
+
+                    Lifecycle("esplus_probe_begin", "variant=" + engineVariant);
+                    string report;
+                    probeState = _engine.ProbeEsplus(out family, out report);
+                    Lifecycle("esplus_probe_complete",
+                        "variant=" + engineVariant + " state=" + probeState + " family=" + family);
+                    if (!String.IsNullOrEmpty(report))
+                        Log.Info(report);
+
+                    _loadedEngineVariant = engineVariant;
+                }
+                catch (Exception ex)
+                {
+                    _engine = null;
+                    _loadedEngineVariant = null;
+                    loadError = ex.GetType().Name + ": " + ex.Message;
+                    Lifecycle("engine_initialization_failed",
+                        "variant=" + engineVariant + " error=" + ex);
+                    Log.Error("WMP engine initialization failed: " + ex);
+                }
+
+                HostProtocol.UpdateEngine(_engine, probeState, family, loadError);
+                Lifecycle("engine_initialization_published",
+                    "variant=" + engineVariant + " engine=" +
+                    (_engine != null ? "loaded" : "unavailable") +
+                    " esplus=" + probeState + " family=" + family);
+                return _engine != null;
+            }
         }
 
         protected override void OnTerminate()

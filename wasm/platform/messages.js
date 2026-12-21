@@ -1309,15 +1309,18 @@ function ensurePerformanceStatsOverlayElements() {
   canvas.style.minWidth = '100%';
   canvas.style.height = PERFORMANCE_STATS_GRAPH_HEIGHT + 'px';
   canvas.style.marginTop = '16px';
-  var hostCanvas = document.createElement('canvas');
-  hostCanvas.id = 'performance-stats-host-graph';
-  hostCanvas.setAttribute('role', 'img');
-  hostCanvas.setAttribute('aria-label', t('Host processing latency (ms)'));
-  hostCanvas.style.display = 'block';
-  hostCanvas.style.width = '0px';
-  hostCanvas.style.minWidth = '100%';
-  hostCanvas.style.height = PERFORMANCE_STATS_GRAPH_HEIGHT + 'px';
-  hostCanvas.style.marginTop = '16px';
+  var hostCanvas = null;
+  if (performanceStatsHostUsageStatsEnabled) {
+    hostCanvas = document.createElement('canvas');
+    hostCanvas.id = 'performance-stats-host-graph';
+    hostCanvas.setAttribute('role', 'img');
+    hostCanvas.setAttribute('aria-label', t('Host processing latency (ms)'));
+    hostCanvas.style.display = 'block';
+    hostCanvas.style.width = '0px';
+    hostCanvas.style.minWidth = '100%';
+    hostCanvas.style.height = PERFORMANCE_STATS_GRAPH_HEIGHT + 'px';
+    hostCanvas.style.marginTop = '16px';
+  }
   var captureCanvas = document.createElement('canvas');
   captureCanvas.id = 'performance-stats-capture-graph';
   captureCanvas.setAttribute('role', 'img');
@@ -1400,7 +1403,7 @@ function ensurePerformanceStatsOverlayElements() {
   }
   if (hardwareMetricsBlock) container.appendChild(hardwareMetricsBlock);
   container.appendChild(canvas);
-  container.appendChild(hostCanvas);
+  if (hostCanvas) container.appendChild(hostCanvas);
   container.appendChild(encryptionStatusSlot);
   var activeEngine = window._activeStreamingEngine;
   setPerformanceStatsTextNode(engineLabelText, activeEngine ? 'Motor:' : '');
@@ -1410,6 +1413,7 @@ function ensurePerformanceStatsOverlayElements() {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
     captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,
+    hostCanvas:hostCanvas,
     hardwareMetrics:hardwareMetricsGauges,hardwareMetricsTitle:hardwareMetricsTitle,
     encryptionStatus:encryptionStatus,
     encryptionStatusSlot:encryptionStatusSlot,
@@ -1691,7 +1695,9 @@ function handlePerformanceStatsGraphMessage(message) {
     updatePerformanceStatsCaptureTimingRow(elements.text);
     var width = getPerformanceStatsOverlayCanvasWidth(elements);
     drawPerformanceStatsGraph(elements, width);
-    drawHostProcessingLatencyGraph(elements, width);
+    if (performanceStatsHostUsageStatsEnabled) {
+      drawHostProcessingLatencyGraph(elements, width);
+    }
     drawCaptureTimingLatencyGraph(elements, width);
   } catch (error) {
     console.warn('[messages.js] Unable to render performance statistics graph:', error);
@@ -1739,7 +1745,9 @@ function handlePerformanceStatsSnapshotComplete() {
     appendPerformanceStatsGraphSample(snapshot.graphSample);
     var width = getPerformanceStatsOverlayCanvasWidth(elements);
     drawPerformanceStatsGraph(elements, width);
-    drawHostProcessingLatencyGraph(elements, width);
+    if (performanceStatsHostUsageStatsEnabled) {
+      drawHostProcessingLatencyGraph(elements, width);
+    }
     drawCaptureTimingLatencyGraph(elements, width);
     if (performanceStatsHardwareMetricsLatest) {
       renderPerformanceStatsHardwareMetrics(performanceStatsHardwareMetricsLatest);
@@ -1760,6 +1768,7 @@ function handlePerformanceStatsSnapshotComplete() {
 }
 
 function handlePerformanceStatsHostLatencyMessage(message) {
+  if (!performanceStatsHostUsageStatsEnabled) return;
   // Host latency is optional, but valid samples may arrive before the snapshot marker.
   var values = message.replace('HostLatencyMsg: ', '').split(',').map(function(value) {
     return value.trim() === '' ? NaN : Number(value);
@@ -1788,6 +1797,7 @@ function drawHostProcessingLatencyGraph(elements, width) {
   elements = elements || ensurePerformanceStatsOverlayElements();
   if (!elements) return;
 
+  if (!performanceStatsHostUsageStatsEnabled || !elements.hostCanvas) return;
   var canvas = elements.hostCanvas;
   // Canvas intrinsic dimensions must never feed back into the overlay's layout width.
   width = Number.isFinite(width) ? width : getPerformanceStatsOverlayCanvasWidth(elements);
@@ -3646,8 +3656,12 @@ function handleMessage(msg) {
         !Array.isArray(layoutContract.indicators) ||
         layoutContract.indicators.join('|') !== 'slowOpus|engine|emss|wmp|h264|hevc|av1|hdr|opus|dd|ddplus|pcm|harddec|softdec|stereo|51|71|wifi|eth|game' ||
         !Array.isArray(layoutContract.graphs) ||
-        layoutContract.graphs.join('|') !== (layoutContract.captureTimingSupported
-          ? 'network|hostLatency|captureTiming' : 'network|hostLatency') ||
+        layoutContract.graphs.join('|') !== (
+          'network' +
+          (performanceStatsHostUsageStatsEnabled ? '|hostLatency' : '') +
+          (performanceStatsHostUsageStatsEnabled && layoutContract.captureTimingSupported
+            ? '|captureTiming' : '')
+        ) ||
         !Array.isArray(layoutContract.auxiliary) ||
         layoutContract.auxiliary.join('|') !== 'separatorBeforeFramesMissing|encryptionStatus') return;
     performanceStatsLayoutContract = layoutContract;
@@ -3744,7 +3758,8 @@ function handleMessage(msg) {
       }
     }
   } else if (msg.indexOf('HostLatencyMsg: ') === 0) {
-    if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
+    if (performanceStatsHostUsageStatsEnabled &&
+        !performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
       handlePerformanceStatsHostLatencyMessage(msg);
     }
   } else if (msg.indexOf('HardwareMetricsMsg: ') === 0) {

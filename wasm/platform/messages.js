@@ -2394,7 +2394,110 @@ var _httpLock = Promise.resolve();
 // The pairing request waiting in the JS queue, if any, so that canceling can keep it from starting
 var _queuedPairing = null;
 
+function isNativeOnlyBackendRequired() {
+  return !!(window.MoonlightPlatformProbe &&
+    typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+    window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+}
+
+function nativeTransportResponsePayload(response, operation) {
+  if (!response || response.status !== 'ok') {
+    var payload = response && response.payload ? response.payload : {};
+    throw new Error('Native WMP ' + operation + ' failed' +
+      (payload.error ? ': ' + payload.error : '.'));
+  }
+  return response.payload || {};
+}
+
+function decodeNativeWmpHttpResponse(response, binaryResponse) {
+  var payload = nativeTransportResponsePayload(response, 'HTTP request');
+  if (typeof payload.dataBase64 !== 'string') {
+    throw new Error('Native WMP HTTP response did not contain a body.');
+  }
+  var binary = window.atob(payload.dataBase64);
+  var bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (binaryResponse === true) return bytes.buffer;
+  try {
+    return decodeURIComponent(escape(binary));
+  } catch (error) {
+    return binary;
+  }
+}
+
+function dispatchNativeOnlyMessage(method, params) {
+  var transport = window.ESPlusPlayerTransport;
+  if (method === 'startRequest' || method === 'stopRequest' || method === 'toggleStats') {
+    // These SyncFunctions have explicit native-engine/UI branches below.
+    return null;
+  }
+  if (!transport) {
+    return Promise.reject(new Error('The required native WMP application backend is unavailable.'));
+  }
+
+  switch (method) {
+    case 'makeCert':
+      if (typeof transport.makeCert !== 'function') break;
+      return transport.makeCert().then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'certificate generation');
+        if (!payload.certPem || !payload.keyPem) {
+          throw new Error('Native WMP returned incomplete client credentials.');
+        }
+        return {cert: payload.certPem, privateKey: payload.keyPem};
+      });
+    case 'httpInit':
+      if (typeof transport.httpInit !== 'function') break;
+      return transport.httpInit(params[0], params[1], params[2]).then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'HTTP initialization');
+        if (Number(payload.code) !== 0) throw new Error('Native WMP HTTP initialization was rejected.');
+        return payload;
+      });
+    case 'openUrl':
+      if (typeof transport.openUrl !== 'function') break;
+      return transport.openUrl(params[0], params[1]).then(function(response) {
+        return decodeNativeWmpHttpResponse(response, params[2] === true);
+      });
+    case 'pair':
+      if (typeof transport.pair !== 'function') break;
+      return transport.pair(params[0], params[1], params[2], params[3]).then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'host pairing');
+        if (typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) {
+          throw new Error('Native WMP pairing returned no server certificate.');
+        }
+        return payload.serverCertPem;
+      });
+    case 'STUN':
+      if (typeof transport.stun !== 'function') break;
+      return transport.stun().then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'STUN lookup');
+        return payload.address || '';
+      });
+    case 'wakeOnLan':
+      if (typeof transport.wakeOnLan !== 'function') break;
+      return transport.wakeOnLan(params[0]).then(function(response) {
+        nativeTransportResponsePayload(response, 'Wake-on-LAN');
+        return true;
+      });
+    case 'cancelRequest':
+      if (typeof transport.cancelRequest !== 'function') break;
+      return transport.cancelRequest();
+    case 'setSurroundUpmixEnabled':
+      if (typeof transport.setSurroundUpmixEnabled !== 'function') break;
+      return transport.setSurroundUpmixEnabled(params[0] === true || params[0] === 1);
+    default:
+      return Promise.reject(new Error('No native-only handler is registered for operation: ' + method));
+  }
+
+  return Promise.reject(new Error('Native WMP does not implement operation: ' + method));
+}
+
 var sendMessage = function(method, params) {
+  params = params || [];
+  if (isNativeOnlyBackendRequired()) {
+    var nativeResult = dispatchNativeOnlyMessage(method, params);
+    if (nativeResult !== null) return nativeResult;
+  }
+
   if (SyncFunctions[method]) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.

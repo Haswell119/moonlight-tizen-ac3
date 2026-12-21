@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="${WMP_DEPS:-/opt/wmp-tizen-deps}"
 TOOL_BIN="${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}"
+CROSS_PREFIX="${WMP_ARM_CROSS_PREFIX:-$TOOL_BIN/arm-linux-gnueabi-}"
+BUILD_TAG="${FFMPEG_ARM_BUILD_TAG:-tizen50-gcc6.2}"
 SYSROOT="${WMP_ARM_SYSROOT:-$DEPS/sysroot}"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_ARM_WORK_DIR:-$ROOT/ffmpeg-arm-build}"
@@ -27,7 +29,7 @@ test -s "$SOURCE_DIR/configure" || {
 }
 
 if [[ -s "$PREFIX/.ffmpeg-version" &&
-      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" &&
+      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus:$BUILD_TAG" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
@@ -89,7 +91,7 @@ cd "$BUILD_SOURCE_DIR"
   --target-os=linux \
   --arch=arm \
   --cpu=cortex-a53 \
-  --cross-prefix="$TOOL_BIN/arm-linux-gnueabi-" \
+  --cross-prefix="$CROSS_PREFIX" \
   --pkg-config=pkg-config \
   --cc="$CC" \
   --cxx="$CXX" \
@@ -147,5 +149,5 @@ test -s "$PREFIX/lib/libswresample.a"
 test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
-printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" > "$PREFIX/.ffmpeg-version"
+printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus:$BUILD_TAG" > "$PREFIX/.ffmpeg-version"
 echo "Built native ARM32 FFmpeg 9.0.2 with libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

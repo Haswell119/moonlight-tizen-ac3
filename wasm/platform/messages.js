@@ -772,7 +772,7 @@ function preparePerformanceStatsFirstReveal() {
   if (performanceStatsSlowOpusStatusReady) {
     var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
     if (slowOpusIndicator) {
-      slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+      slowOpusIndicator.style.display = window._slowOpusDecoderActive ? 'table' : 'none';
     }
   }
   // Tizen's network lookup is asynchronous. Start it as soon as the overlay is
@@ -1213,8 +1213,7 @@ function ensurePerformanceStatsOverlayElements() {
   slowOpusIndicator.textContent = 'SLOW OPUS ACTIVE';
   slowOpusIndicator.setAttribute('aria-label',
     'The learned slow Opus decoder preference is active for this session');
-  slowOpusIndicator.style.display = 'table';
-  slowOpusIndicator.style.visibility = window._slowOpusDecoderActive === true ? 'visible' : 'hidden';
+  slowOpusIndicator.style.display = window._slowOpusDecoderActive === true ? 'table' : 'none';
 
   var engineElement = document.createElement('div');
   engineElement.className = 'performance-stats-row performance-stats-engine';
@@ -2316,7 +2315,7 @@ function beginPerformanceStatsStream() {
   performanceStatsGameModeStatusReady = false;
   performanceStatsSlowOpusStatusReady = false;
   var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
-  if (slowOpusIndicator) slowOpusIndicator.style.visibility = 'hidden';
+  if (slowOpusIndicator) slowOpusIndicator.style.display = 'none';
   resetPerformanceStatsGraph();
   return performanceStatsSessionId;
 }
@@ -3670,7 +3669,7 @@ function handleMessage(msg) {
       performanceStatsPendingSessionInfo = null;
       var initialSlowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
       if (initialSlowOpusIndicator) {
-        initialSlowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+        initialSlowOpusIndicator.style.display = window._slowOpusDecoderActive ? 'table' : 'none';
       }
     }
     if (performanceStatsPendingFirstReveal) {
@@ -3705,7 +3704,7 @@ function handleMessage(msg) {
         performanceStatsPendingSessionInfo = null;
         var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
         if (slowOpusIndicator) {
-          slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+          slowOpusIndicator.style.display = window._slowOpusDecoderActive ? 'table' : 'none';
         }
       } else {
         return;

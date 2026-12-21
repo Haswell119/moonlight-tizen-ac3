@@ -1824,7 +1824,8 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes('window.ESPlusPlayerTransport.httpInit(') &&
     settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()') &&
     settingsJs.includes('loadHTTPCerts();') &&
-    settingsJs.includes('function isNativeStreamingEngineRequired') === false,
+    settingsJs.includes('transport.startApplicationBackend(),') &&
+    settingsJs.includes('Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.'),
     'Tizen 5.x startup must explicitly initialize native credentials and saved hosts without waiting for moduleDidLoad');
   assert.ok(engineApiHeader.includes('ml_engine_stun(char **external_ipv4)') &&
     engineApiHeader.includes('ml_engine_wake_on_lan(const char *mac_address)') &&

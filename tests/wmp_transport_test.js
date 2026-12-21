@@ -1909,7 +1909,13 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes("window.addEventListener('pagehide', shutdownNativeApplicationBackend)") &&
     settingsJs.includes("window.addEventListener('beforeunload', shutdownNativeApplicationBackend)"),
     'native-only Tizen startup must own WMP until Moonlight exits');
-  assert.ok(settingsJs.includes('isNativeStreamingEngineRequired() &&\n       typeof transport.startApplicationBackend') &&
+  const normalStartupStart = settingsJs.indexOf('function startDeferredNormalStartup()');
+  const normalStartupEnd = settingsJs.indexOf('function maybeRestoreUiAfterStartup()', normalStartupStart);
+  const normalStartup = settingsJs.slice(normalStartupStart, normalStartupEnd);
+  assert.ok(normalStartupStart >= 0 && normalStartupEnd > normalStartupStart &&
+    /if\s*\(!isNativeStreamingEngineRequired\(\)\)\s*return;/.test(normalStartup) &&
+    normalStartup.includes("typeof transport.startApplicationBackend !== 'function'") &&
+    normalStartup.includes('transport.startApplicationBackend()') &&
     settingsJs.includes('transport.prepare()') &&
     messagesJs.includes('wmpBelongsToApplication') &&
     messagesJs.includes('shutdownApplicationBackend()') &&
@@ -1918,7 +1924,7 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes('if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === \'ESPLUSPLAYER\')') &&
     settingsJs.includes('if (nativeStreamSelected && !isWmpStream)') &&
     settingsJs.includes('refusing to call the WASM stop path'),
-    'native-only Tizen must force ESPlusPlayer centrally, retain WMP for the application lifetime and fail closed on missing native stop support');
+    'native-only Tizen must start and retain the persistent WMP backend, force ESPlusPlayer centrally and fail closed on missing native stop support');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

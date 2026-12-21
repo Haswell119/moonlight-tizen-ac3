@@ -13321,19 +13321,23 @@ function loadHTTPCertsCb() {
         if (!_directSmartHubLaunch) storeData('uniqueid', myUniqueid, null);
       }
 
-      var directWmpNativeCredentials = directWmpSelected &&
+      var nativeWmpCredentials = (isNativeStreamingEngineRequired() || directWmpSelected) &&
         window.ESPlusPlayerTransport &&
-        typeof window.ESPlusPlayerTransport.prepare === 'function' &&
+        typeof window.ESPlusPlayerTransport.startApplicationBackend === 'function' &&
         typeof window.ESPlusPlayerTransport.makeCert === 'function' &&
         typeof window.ESPlusPlayerTransport.httpInit === 'function';
 
-      if (directWmpSelected && !directWmpNativeCredentials) {
-        directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
-      } else if (directWmpNativeCredentials) {
-        // Only Smart Hub + WMP uses the native certificate/HTTP API. The
-        // existing WASM path below remains untouched for EMSS and normal launch.
-        // Start and verify the supervised native service now, while the
-        // stream is still idle. prepare() does not create a playback session.
+      if ((isNativeStreamingEngineRequired() || directWmpSelected) && !nativeWmpCredentials) {
+        var nativeBackendError = new Error('The native WMP application backend is unavailable.');
+        console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', nativeBackendError);
+        if (_directSmartHubLaunch) {
+          directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
+        } else {
+          snackbarLogPersistent(t('The local device could not prepare the native video playback service.'));
+        }
+      } else if (nativeWmpCredentials) {
+        // Tizen 5.0/5.5 and direct Smart Hub WMP launches use native credentials
+        // and HTTP. On Tizen 6+ the ordinary UI continues to use WASM.
         var nativeCertificateGenerated = false;
         var nativeCredentialPromise = Promise.resolve().then(function() {
           if (_directSmartHubLaunchFailed) return null;
@@ -13390,6 +13394,8 @@ function loadHTTPCertsCb() {
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Native WMP certificate/HTTP initialization failed:', error);
           if (_directSmartHubLaunch) {
             directSmartHubLaunchFailure(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
+          } else {
+            snackbarLogPersistent(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
           }
         });
       } else if (_directSmartHubLaunch) {

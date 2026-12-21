@@ -54,6 +54,70 @@ function getPlatformProbeInfo(platformVersion) {
 
 assert.strictEqual(getPlatformProbeInfo('5.0.0').getEngineVariant(), 'legacy',
   'Tizen 5.0 must select the legacy native engine');
+assert.strictEqual(getPlatformProbeInfo('5.0.0').requiresNativeStreamingEngine(), true,
+  'Tizen 5.0 must require the native streaming engine');
+assert.strictEqual(getPlatformProbeInfo('5.5.0').requiresNativeStreamingEngine(), true,
+  'Tizen 5.5 must require the native streaming engine');
+assert.strictEqual(getPlatformProbeInfo('6.0.0').requiresNativeStreamingEngine(), false,
+  'Tizen 6.0 must retain the selectable WASM/EMSS engine');
+assert.strictEqual(getPlatformProbeInfo('9.0.0').requiresNativeStreamingEngine(), false,
+  'Tizen 9.0 must retain the selectable WASM/EMSS engine');
+assert.strictEqual(getPlatformProbeInfo('10.0.0').requiresNativeStreamingEngine(), false,
+  'Tizen 10.0 must retain the selectable WASM/EMSS engine');
+
+function runCommonStartup(nativeOnly, directLaunch) {
+  var state = {scriptCreated: false, bridgeAttached: false, uiListenersAttached: 0};
+  var listener = {
+    addEventListener: function() { state.bridgeAttached = true; }
+  };
+  var canvas = {getContext: function() { return {}; }};
+  var context = {
+    console: {log: function() {}, info: function() {}, warn: function() {}, error: function() {}},
+    Promise: Promise,
+    WebAssembly: WebAssembly,
+    document: {
+      addEventListener: function() {},
+      getElementById: function(id) {
+        if (id === 'listener') return listener;
+        if (id === 'canvas') return canvas;
+        if (id === 'statusField') return {innerHTML: ''};
+        return null;
+      },
+      createElement: function() {
+        return {set src(value) { state.scriptCreated = value === 'moonlight-wasm.js'; }};
+      },
+      body: {appendChild: function() {}}
+    },
+    MoonlightPlatformProbe: {
+      requiresNativeStreamingEngine: function() { return nativeOnly; }
+    },
+    attachListeners: function() { state.uiListenersAttached++; },
+    i18n: {initForStream: function() { return Promise.resolve(); }}
+  };
+  context.window = context;
+  if (directLaunch) context._directSmartHubLaunch = {appId: 1};
+  vm.runInNewContext(commonJs, context);
+  context.common.domContentLoaded();
+  if (directLaunch) context.startDirectSmartHubWasm();
+  else context.startNormalStartupWasm();
+  return state;
+}
+
+var nativeNormalStartup = runCommonStartup(true, false);
+assert.strictEqual(nativeNormalStartup.scriptCreated, false,
+  'normal startup must not inject moonlight-wasm.js on Tizen 5.0 or 5.5');
+assert.strictEqual(nativeNormalStartup.bridgeAttached, false,
+  'native-only normal startup must not install the WASM message bridge');
+assert.strictEqual(nativeNormalStartup.uiListenersAttached, 1,
+  'native-only normal startup must still initialize the main application UI');
+
+var nativeDirectStartup = runCommonStartup(true, true);
+assert.strictEqual(nativeDirectStartup.scriptCreated, false,
+  'direct Smart Hub startup must not inject moonlight-wasm.js on Tizen 5.0 or 5.5');
+
+var wasmNormalStartup = runCommonStartup(false, false);
+assert.strictEqual(wasmNormalStartup.scriptCreated, true,
+  'Tizen 6.0 and later must retain normal WASM startup');
 assert.strictEqual(getPlatformProbeInfo('9.0.0').getEngineVariant(), 'legacy',
   'Tizen 9.0 must select the legacy native engine');
 assert.strictEqual(getPlatformProbeInfo('10.0.0').getEngineVariant(), 'tizen10',
@@ -76,6 +140,19 @@ assert.ok(manifest.includes('api-version="5.0"') &&
   manifest.includes('api-version="5"') &&
   appConfig.includes('required_version="5.0"'),
   'the outer WGT and both WMP service applications must retain the Tizen 5.0 installation floor');
+assert.ok(commonJs.includes('isNativeOnlyPlatform()') &&
+  commonJs.includes('Skipping direct-launch WebAssembly startup') &&
+  commonJs.includes('Skipping normal-startup WebAssembly'),
+  'the common startup hooks must block both normal and direct-launch WASM on Tizen 5.0 and 5.5');
+assert.ok(settingsJs.includes('function updateStreamingEngineSelectorAvailability') &&
+  settingsJs.includes('selector.disabled = nativeOnly') &&
+  settingsJs.includes('if (isNativeStreamingEngineRequired()) {\n    updateStreamingEngineSelectorAvailability'),
+  'the streaming-engine selector must be disabled and protected against manual changes on native-only platforms');
+assert.ok(settingsJs.includes("const defaultStreamingEngine = isNativeStreamingEngineRequired() ? 'ESPLUSPLAYER' : 'EMSS'") &&
+  settingsJs.includes("? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE'"),
+  'restoring defaults on native-only platforms must retain the native engine and its compatible audio route');
+assert.ok(indexHtml.includes('id="streamingEngineDescription"'),
+  'the streaming-engine description must be addressable for platform-specific localization');
 assert.ok(packageScript.includes('libmlengine_legacy.so') &&
   packageScript.includes('libmlengine_tizen10.so') &&
   manifestNormalizer.includes('libmlengine_legacy.so') &&

@@ -9,7 +9,12 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <curl/curl.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
 #include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -166,6 +171,64 @@ int ml_engine_pair(int server_major, const char *address, int http_port, const c
   int rc = gs_pair(server_major, address, (unsigned short)http_port, pin, server_cert_pem);
   MLT("ml_engine_pair -> %d", rc);
   return rc;
+}
+
+
+int ml_engine_stun(char **external_ipv4) {
+  if (!external_ipv4) return GS_INVALID;
+  *external_ipv4 = NULL;
+  unsigned int wan_addr = 0;
+  if (LiFindExternalAddressIP4("stun.moonlight-stream.org", 3478, &wan_addr) != 0)
+    return GS_FAILED;
+  char address[INET_ADDRSTRLEN] = {0};
+  if (!inet_ntop(AF_INET, &wan_addr, address, sizeof(address)))
+    return GS_FAILED;
+  *external_ipv4 = strdup(address);
+  return *external_ipv4 ? 0 : GS_OUT_OF_MEMORY;
+}
+
+int ml_engine_wake_on_lan(const char *mac_address) {
+  if (!mac_address) return GS_INVALID;
+  unsigned int octets[6];
+  char trailing;
+  if (sscanf(mac_address, "%x:%x:%x:%x:%x:%x%c",
+             &octets[0], &octets[1], &octets[2],
+             &octets[3], &octets[4], &octets[5], &trailing) != 6)
+    return GS_INVALID;
+
+  unsigned char mac[6];
+  int nonzero = 0;
+  for (int i = 0; i < 6; ++i) {
+    if (octets[i] > 255) return GS_INVALID;
+    mac[i] = (unsigned char)octets[i];
+    if (mac[i] != 0) nonzero = 1;
+  }
+  if (!nonzero) return GS_INVALID;
+
+  unsigned char packet[102];
+  memset(packet, 0xFF, 6);
+  for (int i = 0; i < 16; ++i)
+    memcpy(packet + 6 + i * 6, mac, sizeof(mac));
+
+  int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd < 0) return GS_FAILED;
+  int broadcast = 1;
+  if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast)) != 0) {
+    close(fd);
+    return GS_FAILED;
+  }
+
+  struct sockaddr_in destination;
+  memset(&destination, 0, sizeof(destination));
+  destination.sin_family = AF_INET;
+  destination.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+  destination.sin_port = htons(9);
+  ssize_t sent = sendto(fd, packet, sizeof(packet), 0,
+                        (struct sockaddr *)&destination, sizeof(destination));
+  int saved_errno = errno;
+  close(fd);
+  errno = saved_errno;
+  return sent == (ssize_t)sizeof(packet) ? 0 : GS_FAILED;
 }
 
 void ml_engine_cancel_request(void) { MLT("ml_engine_cancel_request"); http_cancel_request(); }

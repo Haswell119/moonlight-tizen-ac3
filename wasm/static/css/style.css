@@ -1552,6 +1552,12 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     font-size: 1.4rem;
     letter-spacing: 0.5px;
 }
+/* Center the title and message within the exit confirmation dialog. */
+#exitAppDialog #exitAppDialogTitle,
+#exitAppDialog #exitAppDialogText {
+    text-align: center;
+}
+
 /* Center the exit actions independently of MDL's default end alignment. */
 #exitAppDialog > .mdl-dialog__actions {
     display: flex;

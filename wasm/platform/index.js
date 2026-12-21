@@ -12404,6 +12404,8 @@ function applyPersistedPreferenceToSnapshot(key, value) {
   preferences[key] = value;
   var engine = preferences.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : preferences.streamingEngine;
   if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+  if (isNativeStreamingEngineRequired()) engine = 'ESPLUSPLAYER';
+  preferences.streamingEngine = engine;
   var ac3Enabled = preferences.ac3AudioMode === true ||
     preferences.ac3AudioMode === 'true' || preferences.ac3AudioMode === 1;
   var mode = preferences.audioPlaybackMode || 'EMSS_OPUS_HARDWARE';

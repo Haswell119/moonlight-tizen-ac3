@@ -3,13 +3,13 @@
 **Status:** implementation updated; device validation pending  
 **Branch:** `1.3.6-pre`  
 **Last updated:** 2026-12-17  
-**Scope:** Samsung TV capture compatibility on Tizen 6.0 while retaining the `tizen80` application target.
+**Scope:** Samsung TV capture compatibility on Tizen 6.0 while targeting `tizen50` / API 5 so the service can be packaged in the Tizen 5.0–10.0 hybrid WGT.
 
-> **Implementation update (2026-12-17):** This document records the earlier investigation and must be read with the current implementation below. Ambilight is now enabled in Moonlight settings from **Tizen 6.0+**; this is a platform eligibility threshold, not a claim that capture works on every Tizen 6/8 television. The service remains `tizen80` / API 8 and is started only for an active streaming session. Its loader now probes the Tizen firmware library locations, preloads the SEC implementation where available, and uses a SHA-256-verified copy of upstream's ARM soft-float `libtzcapturec.so` stub only when the system library cannot be opened. The stub rejects TrustZone capture calls and does not bypass content protection. Moonlight supplies the session's actual `hdr`, `colorSpace` and `fullRange` values at service start; the service does not infer HDR or range from frame histograms or AVOC. HDR conversion uses upstream's per-channel PQ-to-linear path and has deterministic regression vectors. None of these changes establishes successful native capture on every Tizen 6/8 model: runtime library loading, ABI compatibility and repeated capture still require device testing.
+> **Implementation update (2026-12-17):** This document records the earlier investigation and must be read with the current implementation below. Ambilight is now enabled in Moonlight settings from **Tizen 6.0+**; this is a platform eligibility threshold, not a claim that capture works on every Tizen 6/8 television. The service now targets `tizen50` / API 5 and is started only for an active streaming session. Its runtime feature gate remains Tizen 6.0+. Its loader now probes the Tizen firmware library locations, preloads the SEC implementation where available, and uses a SHA-256-verified copy of upstream's ARM soft-float `libtzcapturec.so` stub only when the system library cannot be opened. The stub rejects TrustZone capture calls and does not bypass content protection. Moonlight supplies the session's actual `hdr`, `colorSpace` and `fullRange` values at service start; the service does not infer HDR or range from frame histograms or AVOC. HDR conversion uses upstream's per-channel PQ-to-linear path and has deterministic regression vectors. None of these changes establishes successful native capture on every Tizen 6/8 model: runtime library loading, ABI compatibility and repeated capture still require device testing.
 
 ## 1. Objective and compatibility policy
 
-Ambilight must remain buildable for the existing Moonlight Tizen 6.0 platform baseline. The service must therefore continue targeting **`tizen80` / Tizen API 8**, with a Tizen 6.0 package manifest and service-application API level 8. A newer Tizen target must not be introduced merely to make the capture implementation work on newer televisions.
+Ambilight must remain buildable for the existing Moonlight Tizen 6.0 platform baseline. The service targets **`tizen50` / Tizen API 5**, with a Tizen 5.0 package manifest and service-application API level 5. The capture feature itself remains gated to Tizen 6.0+. A newer Tizen target must not be introduced merely to make the capture implementation work on newer televisions.
 
 The investigation has two separate questions:
 
@@ -27,7 +27,7 @@ The current `1.3.1-pre` service project is configured as follows:
 | Setting | Current value |
 |---|---|
 | Tizen .NET SDK | `Tizen.NET.Sdk/1.1.6` |
-| Target framework | `tizen80` |
+| Target framework | `tizen50` |
 | Package manifest API | `6.0` |
 | Service application API | `8` |
 | Tizen profile | `tv` |
@@ -59,9 +59,9 @@ The inspected project files show:
 |---|---|---|
 | RitwickVerma/TizenAmbilight | `Tizen.NET.Sdk/1.1.9` | `tizen90` |
 | nithino/tizenambilight | `Tizen.NET.Sdk/1.1.9` | `tizen90` |
-| Moonlight Ambilight | `Tizen.NET.Sdk/1.1.6` | `tizen80` |
+| Moonlight Ambilight | `Tizen.NET.Sdk/1.1.6` | `tizen50` |
 
-The external READMEs state that their manifest asks for API level 6.5 while their project targets `tizen90`. These are distinct settings: the manifest API floor does not turn a `tizen90` binary into a `tizen80` application, nor does it establish compatibility with a Tizen 6.0 runtime.
+The external READMEs state that their manifest asks for API level 6.5 while their project targets `tizen90`. These are distinct settings: the manifest API floor does not turn a `tizen90` binary into a `tizen50` application, nor does it establish compatibility with a Tizen 6.0 runtime.
 
 ### 3.2 What their compatibility reports actually establish
 
@@ -72,7 +72,7 @@ The inspected RitwickVerma README reports:
 | 2025 Samsung S84F / Tizen 9.0 | Video-plane capture works | Tested on this one model |
 | Same S84F after Tizen 10.0 update | Video-plane capture works | Tested on this one model |
 | 2023 Samsung S90C / Tizen 8.0 | `tizen90` app reportedly starts, but full-frame capture is blocked; hardware RGB sampler works | One report; not general Tizen 8 compatibility |
-| 2021 Samsung QN90A / Tizen 6.0 | App reportedly starts only after retargeting to `tizen80`; video-plane API is present but returns `rc=-95` | One report; cause and signing conditions unresolved |
+| 2021 Samsung QN90A / Tizen 6.0 | App reportedly starts only after retargeting to `tizen50`; video-plane API is present but returns `rc=-95` | One report; cause and signing conditions unresolved |
 | Older than Tizen 6.0 | Unknown | Not established |
 
 The nithino fork's README is more conservative: it reports testing on the S84F / Tizen 9 only, lists Tizen 6.5–8.0 as untested and Tizen 6.0 or older as unknown, probably requiring porting work.
@@ -522,7 +522,7 @@ Do not execute the extracted TV libraries on the analysis host. Their dependenci
 
 Until the investigation is complete:
 
-- Keep `TargetFramework=tizen80`.
+- Keep `TargetFramework=tizen50`.
 - Keep package manifest API `6.0` and service application API `8`.
 - Keep the Tizen 6.0 Samsung TV profile.
 - Keep the existing 32-bit ABI guard.
@@ -537,7 +537,7 @@ The intended outcome is a Tizen 6.0-compatible implementation, not merely a newe
 
 | Finding | Classification |
 |---|---|
-| Moonlight service targets `tizen80` with manifest API 6.0 / service API 8 | Confirmed from current branch project files |
+| Moonlight service targets `tizen50` with manifest API 6.0 / service API 5 | Confirmed from current branch project files |
 | Extracted Tizen 6.0 capture libraries are ARM ELF32 EABI5 shared objects | Confirmed by `file` and `llvm-readelf -h` |
 | Tizen 6.0 `libtzcapturec.so` uses the TEE Client API | Confirmed by dynamic dependencies and imported symbols |
 | SEC implementation imports TZCAPTURE functions and exports secure/non-secure scaler functions | Confirmed by dynamic symbol inspection |

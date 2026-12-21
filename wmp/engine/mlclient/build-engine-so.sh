@@ -143,7 +143,7 @@ echo "glibc symbol ceiling verified: $max_allowed"
 # Reject a compiler/linker output that the managed loader cannot map safely.
 unsupported_relocations=$(readelf -rW "$OUT/$ENGINE_BASENAME" |
   grep -oE 'R_ARM_[A-Z0-9_]+' | sort -u |
-  grep -Ev '^(R_ARM_RELATIVE|R_ARM_GLOB_DAT|R_ARM_JUMP_SLOT|R_ARM_ABS32)
+  grep -Ev "^(R_ARM_RELATIVE|R_ARM_GLOB_DAT|R_ARM_JUMP_SLOT|R_ARM_ABS32)$" || true)
 if [[ -n "$unsupported_relocations" ]]; then
   echo "Unsupported ARM relocations for ManualLoader in $ENGINE_BASENAME: $unsupported_relocations" >&2
   exit 1

@@ -7,9 +7,11 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 ### Changed
 - **Opudecoder:** Now, when decoding the Opus audio stream in Moonlight, the libopus library linked to FFmpeg is used instead of the stripped-down native version as before.
 - **Statistics Overlay:** Added the video encoder usage meter to the host load indicators block.
+- **Host Menu:** Added icons to the buttons and made minor adjustments to the buttons' appearance and dimensions.
 
 ### Fixed
 - **Statistics overlay:** The host processing latency graph is now also hidden if the host metrics toggle is disabled in Moonlight's advanced settings.
+- **Native player:** Improved native ELF loading reliability by preloading executable memory pages, optionally locking them with `mlock` when supported by the system, and implementing bounded recovery retries for transient `EFAULT` errors during instruction cache synchronization (`cacheflush`).
 
 ## v1.3.6
 

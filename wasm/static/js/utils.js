@@ -277,6 +277,10 @@ NvHTTP.prototype = {
     // browser fetch requests alongside the native application's HTTP backend.
     if (nativeApplicationBackend) {
       clearTimeout(timeoutId);
+      if (!window.ESPlusPlayerTransport ||
+          typeof window.ESPlusPlayerTransport.openUrl !== 'function') {
+        return Promise.reject(new Error('The required native WMP HTTP backend is unavailable.'));
+      }
       var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
       if (typeof onRequestDispatched === 'function') {
         try { onRequestDispatched(); } catch (dispatchCallbackError) {
@@ -1382,13 +1386,15 @@ NvHTTP.prototype = {
 
     // An ESPlusPlayer stream uses the native HTTP client for /launch after its
     // TLS identity has been initialized by WMP httpInit().
-    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
-      this._useNativeWmpStreamHttp === true ||
-      (window._directSmartHubLaunch &&
-       typeof window.getSelectedStreamingEngine === 'function' &&
-       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+    var nativeOnly = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = nativeOnly || (
+      (this._useNativeWmpStreamHttp === true ||
+       (window._directSmartHubLaunch &&
+        typeof window.getSelectedStreamingEngine === 'function' &&
+        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
-      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+      typeof window.ESPlusPlayerTransport.openUrl === 'function'
+    );
 
     return useNativeWmpHttp
       ? this._openUrlWithTimeout(launchUrl, this.ppkstr)
@@ -1403,13 +1409,15 @@ NvHTTP.prototype = {
 
     // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
     // use the authenticated native WMP HTTP client for /resume.
-    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
-      this._useNativeWmpStreamHttp === true ||
-      (window._directSmartHubLaunch &&
-       typeof window.getSelectedStreamingEngine === 'function' &&
-       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+    var nativeOnly = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = nativeOnly || (
+      (this._useNativeWmpStreamHttp === true ||
+       (window._directSmartHubLaunch &&
+        typeof window.getSelectedStreamingEngine === 'function' &&
+        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
-      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+      typeof window.ESPlusPlayerTransport.openUrl === 'function'
+    );
 
     return useNativeWmpHttp
       ? this._openUrlWithTimeout(resumeUrl, this.ppkstr)
@@ -1421,13 +1429,15 @@ NvHTTP.prototype = {
 
     // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
     // use native WMP HTTP for /cancel before the session is released.
-    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
-      this._useNativeWmpStreamHttp === true ||
-      (window._directSmartHubLaunch &&
-       typeof window.getSelectedStreamingEngine === 'function' &&
-       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+    var nativeOnly = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = nativeOnly || (
+      (this._useNativeWmpStreamHttp === true ||
+       (window._directSmartHubLaunch &&
+        typeof window.getSelectedStreamingEngine === 'function' &&
+        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
-      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+      typeof window.ESPlusPlayerTransport.openUrl === 'function'
+    );
 
     var quitRequest;
     if (useNativeWmpHttp) {
@@ -1456,7 +1466,9 @@ NvHTTP.prototype = {
   updateExternalAddressIP4: function() {
     console.log('%c[utils.js, updateExternalAddressIP4]', 'color: gray;', 'Looking for the external IPv4 address of ' + this.hostname + '...');
     var stunRequest = requiresNativeWmpApplicationBackend()
-      ? window.ESPlusPlayerTransport.stun().then(function(response) {
+      ? (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.stun !== 'function'
+        ? Promise.reject(new Error('The native WMP STUN backend is unavailable.'))
+        : window.ESPlusPlayerTransport.stun()).then(function(response) {
         var payload = response && response.payload ? response.payload : {};
         return response && response.status === 'ok' ? payload.address || '' : '';
       })
@@ -1482,6 +1494,9 @@ NvHTTP.prototype = {
         return Promise.reject("Failed to parse server info from HTTP before pairing");
       }
       if (requiresNativeWmpApplicationBackend()) {
+        if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.pair !== 'function') {
+          return Promise.reject(new Error('The native WMP pairing backend is unavailable.'));
+        }
         return window.ESPlusPlayerTransport.pair(
           this.serverMajorVersion, this.address, this.httpPort, randomNumber
         ).then(function(response) {
@@ -1515,6 +1530,9 @@ NvHTTP.prototype = {
 
   sendWOL: function() {
     if (requiresNativeWmpApplicationBackend()) {
+      if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.wakeOnLan !== 'function') {
+        return Promise.reject(new Error('The native WMP Wake-on-LAN backend is unavailable.'));
+      }
       return window.ESPlusPlayerTransport.wakeOnLan(this.macAddress).then(function(response) {
         if (!response || response.status !== 'ok') throw new Error('Native Wake-on-LAN request failed.');
         return true;

@@ -2057,12 +2057,13 @@
   global.ESPlusPlayerTransport = {
     connect: connect,
     prepare: function() {
-      // Preflight only: launch the supervised service, then verify its actual
-      // engine/API and idle state. Never create, open, prepare or feed ESPlus here.
+      // Preflight selects and loads the platform-specific engine, then verifies
+      // its actual ESPlus API and idle state. It never creates, opens, prepares
+      // or feeds an ESPlus player instance.
       return connect(true).then(function() {
         return waitForServiceReady(0);
       }).then(function() {
-        return sendConnectedRequest('get_status', '{}', {}, SERVICE_LIFECYCLE_CALLBACK_TIMEOUT_MS);
+        return request('probe_esplus');
       }).then(validatePreflightStatus);
     },
     abortPreparedStartup: function() {

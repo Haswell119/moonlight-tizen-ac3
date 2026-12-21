@@ -175,9 +175,6 @@ namespace MoonlightWmpHost
             HostProtocol.UpdateEngine(null, "pending", "none", null);
             Lifecycle("on_create_complete", "engine=pending_backend_selection");
 
-, "engine=" + (_engine != null ? "loaded" : "unavailable") +
-                " esplus=" + probeState + " family=" + family);
-        }
 
         // The WebApp probes the actual Tizen platform version and includes the
         // selected backend in start_session. Load only that image, after the

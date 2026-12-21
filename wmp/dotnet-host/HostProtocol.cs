@@ -1159,6 +1159,12 @@ namespace MoonlightWmpHost
                     case "release_session":
                         ReleaseSession(appId, remotePort, id);
                         return;
+                    case "set_app_lifetime":
+                        SetApplicationLifetime(bundle, appId, remotePort, id);
+                        return;
+                    case "shutdown_app":
+                        ShutdownApplication(appId, remotePort, id);
+                        return;
                     default:
                         Respond(appId, remotePort, id, "error",
                             "{\"error\":\"unsupported_command\"}");
@@ -2049,6 +2055,61 @@ namespace MoonlightWmpHost
                 {
                     Log.Error("WMP_LIFECYCLE deferred_exit_release_failed " + ex);
                     Respond(appId, remotePort, id, "error", "{\"error\":\"release_failed\"}");
+                }
+            });
+        }
+
+        private static void SetApplicationLifetime(
+            Bundle bundle, string appId, string remotePort, string id)
+        {
+            string value = Arg(bundle, "persistent");
+            if (value != "true" && value != "false")
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"invalid_request\"}");
+                return;
+            }
+
+            App.SetPersistentLifetime(value == "true");
+            Respond(appId, remotePort, id, "ok",
+                "{\"persistent\":" + value + "}");
+        }
+
+        private static void ShutdownApplication(string appId, string remotePort, string id)
+        {
+            // This is the explicit WebApp-lifetime teardown path. Stop an active
+            // stream first, then wait for all queued native HTTP work before
+            // allowing the service and its supervisor to terminate.
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Thread worker;
+                    lock (Gate)
+                    {
+                        worker = _worker;
+                        if (_workerActive) _stopRequested = true;
+                    }
+
+                    if (worker != null && worker != Thread.CurrentThread && worker.IsAlive)
+                        worker.Join();
+
+                    NativeHttpIdle.WaitOne();
+                    if (_engine != null)
+                    {
+                        try { _engine.Stop(); }
+                        catch (Exception ex) { Log.Error("WMP application shutdown engine stop failed: " + ex); }
+                    }
+
+                    App.SetPersistentLifetime(false);
+                    Respond(appId, remotePort, id, "ok", "{\"shutdown\":true}");
+                    App.RequestExitAfterSession();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP application-lifetime shutdown failed: " + ex);
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"shutdown_failed\"}");
                 }
             });
         }

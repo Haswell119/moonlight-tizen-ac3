@@ -305,6 +305,12 @@ namespace MoonlightWmpHost
         internal delegate void CancelRequestFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int StunFn(out IntPtr externalIpv4);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int WakeOnLanFn(string macAddress);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void FreeFn(IntPtr pointer);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -377,6 +383,8 @@ namespace MoonlightWmpHost
         internal readonly OpenUrlWithContextFn OpenUrlWithContext;
         internal readonly PairFn Pair;
         internal readonly CancelRequestFn CancelRequest;
+        internal readonly StunFn Stun;
+        internal readonly WakeOnLanFn WakeOnLan;
         internal readonly FreeFn Free;
 
         private readonly EsplusProbeFn _esplusProbe;
@@ -472,6 +480,8 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_open_url_with_context");
             Pair = Bind<PairFn>(resolve, "ml_engine_pair");
             CancelRequest = Bind<CancelRequestFn>(resolve, "ml_engine_cancel_request");
+            Stun = Bind<StunFn>(resolve, "ml_engine_stun");
+            WakeOnLan = Bind<WakeOnLanFn>(resolve, "ml_engine_wake_on_lan");
             Free = Bind<FreeFn>(resolve, "ml_engine_free");
 
             // ESPlus discovery is deliberately delegated to the existing native

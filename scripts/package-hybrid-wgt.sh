@@ -796,7 +796,15 @@ PY
     return 1
   fi
   echo "PASS: ELF32 / ARM verified for $engine_name in $output."
-  if ! readelf -d "$engine" | grep -Fq "(SONAME) Library soname: [$engine_name]"; then
+  if ! readelf -d "$engine" | awk -v expected="$engine_name" '
+    /\\(SONAME\\)/ {
+      soname = $0
+      sub(/^.*Library soname: \\[/, "", soname)
+      sub(/\\].*$/, "", soname)
+      if (soname == expected) found = 1
+    }
+    END { exit !found }
+  '; then
     echo "::error::Unexpected or missing DT_SONAME for $engine_name in $output."
     return 1
   fi

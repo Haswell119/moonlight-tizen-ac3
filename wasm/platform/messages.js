@@ -35,6 +35,13 @@ function markStreamingEngineVideoReady() {
 }
 
 function getSelectedStreamingEngine(args) {
+  // Tizen 5.0/5.5 have no WASM backend at all. Enforce the native engine at
+  // this central decision point, including stale or not-yet-loaded preferences.
+  if (window.MoonlightPlatformProbe &&
+      typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+      window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) {
+    return 'ESPLUSPLAYER';
+  }
   // Protocol callers pass args[34]. Startup/cleanup helpers without protocol
   // arguments resolve the same effective engine from the current launch snapshot,
   // then the direct-launch snapshot or last confirmed active session.
@@ -228,7 +235,10 @@ const SyncFunctions = {
 
     // Stop the engine captured when this session started, not a preference that
     // may have been changed while the stream was running.
-    if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if ((window.MoonlightPlatformProbe &&
+         typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+         window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) ||
+        window._activeStreamingEngine === 'ESPLUSPLAYER') {
       if (window.ESPlusPlayerTransport && typeof window.ESPlusPlayerTransport.stopStream === 'function') {
         window.ESPlusPlayerTransport.stopStream().catch(function(error) {
           console.warn('[messages.js, stopRequest]', 'ESPlusPlayer stop request failed:', error);
@@ -666,7 +676,10 @@ function abortPerformanceStatsOverlayRequest() {
 }
 
 function setPerformanceStatsCollectionEnabled(enabled) {
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if ((window.MoonlightPlatformProbe &&
+       typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+       window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) ||
+      window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (window.ESPlusPlayerTransport && typeof window.ESPlusPlayerTransport.toggleStats === 'function') {
       window.ESPlusPlayerTransport.toggleStats().catch(function(error) {
         console.warn('[messages.js] Could not change WMP statistics collection:', error);

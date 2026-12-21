@@ -174,7 +174,7 @@ namespace MoonlightWmpHost
             // startup. Keep the service responsive while that probe runs.
             HostProtocol.UpdateEngine(null, "pending", "none", null);
             Lifecycle("on_create_complete", "engine=pending_backend_selection");
-
+        }
 
         // The WebApp probes the actual Tizen platform version and includes the
         // selected backend in start_session. Load only that image, after the

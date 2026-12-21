@@ -261,6 +261,7 @@ int ml_engine_gamepad_state(int index, int active_mask, int buttons, int left_tr
 /* Native equivalents of the former WASM-only STUN and Wake-on-LAN helpers. */
 int  ml_engine_stun(char **external_ipv4);
 int  ml_engine_wake_on_lan(const char *mac_address);
+int  ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms);
 
 #ifdef __cplusplus
 }

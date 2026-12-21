@@ -1,5 +1,25 @@
 set -euo pipefail
 cc -O2 -Wall -Wextra -I/usr/include/libxml2 /workspace/scripts/xml-c14n.c -o "$RUNNER_TEMP/xml-c14n" -lxml2
+verify_tizen_api5_restore() {
+  local project_root="$1"
+  local project_label="$2"
+  local assets="$project_root/obj/project.assets.json"
+  test -s "$assets" || { echo "::error::$project_label NuGet restore assets are missing: $assets"; return 1; }
+  grep -Fq '"Tizen.NET/6.0.0.14995":' "$assets" || {
+    echo "::error::$project_label did not restore Tizen.NET 6.0.0.14995."
+    return 1
+  }
+  grep -Fq '"Tizen.NET.API5/5.0.0.14638":' "$assets" || {
+    echo "::error::$project_label did not restore Tizen.NET.API5 5.0.0.14638."
+    return 1
+  }
+  if grep -Eq '"Tizen.NET.API(4|6|8|9)/' "$assets"; then
+    echo "::error::$project_label restored an unexpected Tizen API reference package."
+    return 1
+  fi
+  echo "$project_label: verified Tizen.NET 6.0.0.14995 with Tizen.NET.API5 5.0.0.14638."
+}
+
 run_tz() {
   local label="$1"
   shift
@@ -268,6 +288,7 @@ echo "::endgroup::"
 # the WMP project is evaluated. The dependency graph may otherwise schedule WMP
 # first; on a cold build that can make MSBuild fail to resolve Tizen.NET.Sdk/1.1.6.
 run_tz "build-ambilight-sdk-bootstrap" "$TIZEN_CORE_CLI" build -w "$service_project" -s Moonlight -b "$DOTNET_BUILD_CONFIGURATION"
+verify_tizen_api5_restore "$service_project" "Ambilight service"
 
 run_tz "add-service-dependencies" "$TIZEN_CORE_CLI" add-deps "$web_project" -d "$ambilight_dependency,$wmp_dependency"
 run_tz "build-hybrid" "$TIZEN_CORE_CLI" build -w "$web_project" -s Moonlight -b Release
@@ -277,6 +298,7 @@ run_tz "build-hybrid" "$TIZEN_CORE_CLI" build -w "$web_project" -s Moonlight -b 
 # Build WMP explicitly afterwards in the requested .NET configuration so the
 # TPK collected below always matches DOTNET_BUILD_CONFIGURATION.
 run_tz "build-wmp-service" "$TIZEN_CORE_CLI" build -w "$wmp_service_project" -s Moonlight -b "$DOTNET_BUILD_CONFIGURATION"
+verify_tizen_api5_restore "$wmp_service_project" "WMP service"
 
 # Collect the signed TPKs for the final hybrid pack from the selected .NET configuration.
 mapfile -t service_pkgs < <(find "$service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50" -type f -name '*.tpk' -not -path '*/obj/*' | sort)

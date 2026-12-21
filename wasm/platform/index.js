@@ -8701,7 +8701,8 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
         action: function() {
           var enable = !(surroundStatus & 4);
-          var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
+          var isWmpEngine = isNativeStreamingEngineRequired() ||
+            window._activeStreamingEngine === 'ESPLUSPLAYER';
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
           }).catch(function() {
@@ -8729,7 +8730,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
 }
 
 function getSurroundUpmixStatus() {
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.getSurroundUpmixStatus !== 'function') {
       return Promise.reject(new Error('Native surround upmix status is unavailable.'));
@@ -8756,7 +8757,7 @@ function setSurroundUpmixEnabled(enabled) {
   if (surroundUpmixFailed) {
     return Promise.reject(new Error('Surround upmix has failed for this session.'));
   }
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.setSurroundUpmixEnabled !== 'function') {
       return Promise.reject(new Error('Native surround upmix control is unavailable.'));

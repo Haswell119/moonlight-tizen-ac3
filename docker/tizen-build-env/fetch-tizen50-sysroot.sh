@@ -54,7 +54,10 @@ for package in glibc glibc-devel libgcc libstdc++ libstdc++-devel linux-glibc-de
 done
 
 echo "== Tizen 5.0 Unified framework packages"
-for package in glib2 glib2-devel gstreamer gstreamer-devel \
+# Tizen 5 splits GLib runtime libraries into separate RPMs; there is no
+# monolithic "glib2" runtime RPM in this repository.
+for package in libglib libgio libgmodule libgobject libgthread glib2-devel \
+               gstreamer gstreamer-devel \
                capi-media-audio-io capi-media-audio-io-devel \
                capi-media-player capi-media-player-devel \
                capi-media-tool capi-media-tool-devel \

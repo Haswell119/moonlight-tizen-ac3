@@ -1150,6 +1150,10 @@ namespace MoonlightWmpHost
                     case "cancel_request":
                         HandleNativeHttpCommand(command, bundle, appId, remotePort, id);
                         return;
+                    case "stun":
+                    case "wake_on_lan":
+                        HandleNativeUtilityCommand(command, bundle, appId, remotePort, id);
+                        return;
                     case "start_session":
                         StartSession(bundle, appId, remotePort, id);
                         return;
@@ -1367,6 +1371,72 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native HTTP command failed command=" + command + ": " + ex);
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"native_call_failed\"}");
+                }
+                finally
+                {
+                    EndNativeHttpOperation();
+                }
+            });
+        }
+
+        private static void HandleNativeUtilityCommand(
+            string command, Bundle bundle, string appId, string remotePort, string id)
+        {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            string macAddress = Arg(bundle, "macAddress");
+            if (command == "wake_on_lan" &&
+                (String.IsNullOrEmpty(macAddress) || macAddress.Length > 32))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_request\"}");
+                return;
+            }
+
+            BeginNativeHttpOperation();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (command == "stun")
+                    {
+                        IntPtr addressPointer = IntPtr.Zero;
+                        try
+                        {
+                            int code = engine.Stun(out addressPointer);
+                            string address = code == 0 && addressPointer != IntPtr.Zero
+                                ? Marshal.PtrToStringAnsi(addressPointer) : String.Empty;
+                            Respond(appId, remotePort, id, "ok",
+                                "{\"address\":" + JsonQuote(address ?? String.Empty) + "}");
+                        }
+                        finally
+                        {
+                            if (addressPointer != IntPtr.Zero) engine.Free(addressPointer);
+                        }
+                        return;
+                    }
+
+                    int wakeCode = engine.WakeOnLan(macAddress);
+                    Respond(appId, remotePort, id, wakeCode == 0 ? "ok" : "error",
+                        wakeCode == 0 ? "{\"sent\":true}" :
+                        "{\"error\":\"wake_on_lan_failed\",\"code\":" +
+                        wakeCode.ToString(CultureInfo.InvariantCulture) + "}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP native utility command failed command=" + command + ": " + ex);
                     Respond(appId, remotePort, id, "error",
                         "{\"error\":\"native_call_failed\"}");
                 }

@@ -7461,7 +7461,8 @@ function pollStreamEncryptionStatus() {
   // WMP owns its stream encryption pipeline natively. Do not wait for or poll
   // the WebAssembly module once it is selected, including before startRequest
   // has populated the active-engine state.
-  if ((typeof getSelectedStreamingEngine === 'function' &&
+  if (isNativeStreamingEngineRequired() ||
+      (typeof getSelectedStreamingEngine === 'function' &&
        getSelectedStreamingEngine() === 'ESPLUSPLAYER') ||
       (window.getStreamingEngineState &&
        window.getStreamingEngineState().active === 'ESPLUSPLAYER')) {
@@ -7808,7 +7809,8 @@ function showStreamMode(streamWidth, streamHeight, startupGeneration) {
     window._normalStreamVideoReady = false;
     if (isDirectLaunch) window._directSmartHubVideoReady = false;
     resetStreamEncryptionStatus();
-    if (getSelectedStreamingEngine() !== 'ESPLUSPLAYER' &&
+    if (!isNativeStreamingEngineRequired() &&
+        getSelectedStreamingEngine() !== 'ESPLUSPLAYER' &&
         typeof Module !== 'undefined' && typeof Module.resetEncryptionStatus === 'function') {
       Module.resetEncryptionStatus();
     }
@@ -8580,7 +8582,7 @@ function stopGame(host, callbackFunction, cachedRunningApp) {
 
 // Route keyboard events through the selected streaming engine.
 function sendKeyboardEventToHost(keyCode, keyAction, modifiers) {
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     var transport = window.ESPlusPlayerTransport;
     if (!transport || typeof transport.sendKey !== 'function') {
       console.error('[stream menu] ESPlusPlayer keyboard transport is unavailable');
@@ -8785,7 +8787,8 @@ function setSurroundUpmixEnabled(enabled) {
 function requestManualStreamStop() {
   // Both engines use the same visual closing transition. Only the final stop
   // command differs: WMP must stop through its native Common C session owner.
-  var isWmpStream = window.getStreamingEngineState().active === 'ESPLUSPLAYER' &&
+  var isWmpStream = (isNativeStreamingEngineRequired() ||
+    window.getStreamingEngineState().active === 'ESPLUSPLAYER') &&
     window.ESPlusPlayerTransport &&
     typeof window.ESPlusPlayerTransport.stopStream === 'function';
   if (isWmpStream && window._manualStreamStopRequested) return;
@@ -8920,7 +8923,7 @@ function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
     document.exitPointerLock();
   }
   window.addEventListener('mousemove', stopMouseMovePropagation, true);
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (window.ESPlusPlayerTransport &&
         typeof window.ESPlusPlayerTransport.setStreamMenuInputBlocked === 'function') {
       window.ESPlusPlayerTransport.setStreamMenuInputBlocked(true);
@@ -8963,7 +8966,7 @@ function closeStreamMenuDialog(returnToStream, onClosed) {
     if (!overlayFadeOutComplete || !dialogFadeOutComplete || closedCallbackCalled) return;
     closedCallbackCalled = true;
     streamMenuDialogOverlay.remove();
-    if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
       if (window.ESPlusPlayerTransport &&
           typeof window.ESPlusPlayerTransport.setStreamMenuInputBlocked === 'function') {
         window.ESPlusPlayerTransport.setStreamMenuInputBlocked(false);

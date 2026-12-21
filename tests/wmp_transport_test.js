@@ -1834,6 +1834,32 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes('startAudioScheduler();'),
     'the WASM stream audio scheduler must not be initialized for native ESPlusPlayer sessions');
 
+  assert.ok(programSource.includes('private static bool _persistentLifetime;') &&
+    programSource.includes('internal static void SetPersistentLifetime(bool persistent)') &&
+    programSource.includes('if (_persistentLifetime)') &&
+    programSource.includes('exit_request_suppressed'),
+    'WMP must suppress stream-scoped process exit while it is owned by the WebApp lifetime');
+  assert.ok(hostProtocol.includes('case "set_app_lifetime":') &&
+    hostProtocol.includes('case "shutdown_app":') &&
+    hostProtocol.includes('App.SetPersistentLifetime(value == "true");') &&
+    hostProtocol.includes('NativeHttpIdle.WaitOne();') &&
+    hostProtocol.includes('App.RequestExitAfterSession();'),
+    'the native protocol must configure persistent lifetime and provide an explicit orderly app shutdown');
+  assert.ok(wmpTransport.includes('startApplicationBackend: function()') &&
+    wmpTransport.includes("request('set_app_lifetime', {persistent: true})") &&
+    wmpTransport.includes("request('shutdown_app')") &&
+    wmpTransport.includes('applicationLifetimeActive ? connect(false) : connect(true)') &&
+    wmpTransport.includes('isApplicationBackendActive: function()'),
+    'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');
+  assert.ok(settingsJs.includes('transport.startApplicationBackend()') &&
+    settingsJs.includes('nativeApplicationBackendShutdownPromise') &&
+    settingsJs.includes("window.addEventListener('pagehide', shutdownNativeApplicationBackend)") &&
+    settingsJs.includes("window.addEventListener('beforeunload', shutdownNativeApplicationBackend)"),
+    'native-only Tizen startup must own WMP until Moonlight exits');
+  assert.ok(settingsJs.includes('isNativeStreamingEngineRequired() &&\n       typeof transport.startApplicationBackend') &&
+    settingsJs.includes('transport.prepare()'),
+    'direct Smart Hub must use app-lifetime WMP only on native-only Tizen versions while preserving stream-scoped preparation elsewhere');
+
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {
   console.error(error);

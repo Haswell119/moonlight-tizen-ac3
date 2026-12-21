@@ -160,6 +160,11 @@ assert.ok(settingsJs.includes("selector.classList.toggle('mdl-button--disabled',
   settingsJs.includes("selector.setAttribute('aria-disabled', nativeOnly ? 'true' : 'false')") &&
   settingsJs.includes("selector.setAttribute('tabindex', nativeOnly ? '-1' : '0')"),
   'the disabled engine selector must use MDL disabled styling and be removed from keyboard focus');
+var attachListenersStart = settingsJs.indexOf('function attachListeners()');
+var earlyNativeSelectorLock = settingsJs.indexOf("updateStreamingEngineSelectorAvailability('ESPLUSPLAYER')", attachListenersStart);
+assert.ok(attachListenersStart !== -1 && earlyNativeSelectorLock > attachListenersStart &&
+  earlyNativeSelectorLock < settingsJs.indexOf('const i18nInitPromise', attachListenersStart),
+  'the native-only selector must be locked before the normal settings UI becomes interactive');
 assert.ok(streamingEngineLocales.every(locale => typeof locale[streamingEngineDescriptionKey] === 'string'),
   'the native-only streaming-engine explanation must be translated in every supported locale');
 assert.ok(packageScript.includes('libmlengine_legacy.so') &&

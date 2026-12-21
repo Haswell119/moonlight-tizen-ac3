@@ -4,11 +4,11 @@
 set -euo pipefail
 
 OUT="$(realpath -m "${1:-/opt/wmp-tizen50-deps}")"
-# Tizen 5.0 repositories use the legacy lowercase snapshot aliases.
-# The newer /snapshots/TIZEN/Tizen-5.0/... path is not valid for Base.
-SNAP="https://download.tizen.org/snapshots/tizen"
-BASE="$SNAP/5.0-base/latest/repos/standard/packages/armv7l"
-UNIFIED="$SNAP/5.0-unified/latest/repos/standard/packages/armv7l"
+# Tizen 5.0 uses the versioned TIZEN snapshot tree and explicit Base/Unified names.
+# The lowercase /snapshots/tizen/5.0-{base,unified} aliases return 404.
+SNAP="https://download.tizen.org/snapshots/TIZEN/Tizen-5.0"
+BASE="$SNAP/Tizen-5.0-Base/latest/repos/standard/packages/armv7l"
+UNIFIED="$SNAP/Tizen-5.0-Unified/latest/repos/standard/packages/armv7l"
 mkdir -p "$OUT"/{rpm,sysroot}
 declare -A LISTING
 

@@ -23,6 +23,8 @@
   var listenerId = null;
   var connectPromise = null;
   var connectionReady = false;
+  var applicationLifetimeActive = false;
+  var applicationShutdownPromise = null;
   var nextRequestId = 0;
   var pending = Object.create(null);
   var startupDiagnosticPollTimer = null;
@@ -2056,16 +2058,66 @@
 
   global.ESPlusPlayerTransport = {
     connect: connect,
-    prepare: function() {
-      // Preflight selects and loads the platform-specific engine, then verifies
-      // its actual ESPlus API and idle state. It never creates, opens, prepares
-      // or feeds an ESPlus player instance.
+    startApplicationBackend: function() {
+      if (applicationLifetimeActive) {
+        return connect(false).then(function() {
+          return request('probe_esplus');
+        }).then(validatePreflightStatus);
+      }
+
       return connect(true).then(function() {
+        return request('set_app_lifetime', {persistent: true});
+      }).then(function() {
+        applicationLifetimeActive = true;
+        return request('probe_esplus');
+      }).then(validatePreflightStatus).catch(function(error) {
+        if (!applicationLifetimeActive) throw error;
+        return global.ESPlusPlayerTransport.shutdownApplicationBackend().catch(function(cleanupError) {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('application backend cleanup after failed initialization was incomplete', {
+            error: errorDetails(cleanupError)
+          });
+        }).then(function() {
+          throw error;
+        });
+      });
+    },
+    prepare: function() {
+      // A native-only Tizen 5.x app owns WMP for its whole lifetime; streaming
+      // preparation must reuse that process. Tizen 6+ keeps the stream-scoped
+      // fresh-process behavior used by the optional native streaming engine.
+      var connection = applicationLifetimeActive ? connect(false) : connect(true);
+      return connection.then(function() {
         return request('probe_esplus');
       }).then(validatePreflightStatus);
     },
+    shutdownApplicationBackend: function() {
+      if (applicationShutdownPromise) return applicationShutdownPromise;
+      if (!applicationLifetimeActive) {
+        return global.ESPlusPlayerTransport.abortPreparedStartup();
+      }
+
+      applicationShutdownPromise = request('shutdown_app').then(function() {
+        applicationLifetimeActive = false;
+        close();
+        return global.ESPlusPlayerTransport.waitForTermination(5000);
+      }).then(function() {
+        applicationShutdownPromise = null;
+        return true;
+      }, function(error) {
+        applicationLifetimeActive = false;
+        close();
+        applicationShutdownPromise = null;
+        throw error;
+      });
+      return applicationShutdownPromise;
+    },
+    isApplicationBackendActive: function() {
+      return applicationLifetimeActive;
+    },
     abortPreparedStartup: function() {
       // Stop the watchdog first so killing WMP cannot cause it to be relaunched.
+      applicationLifetimeActive = false;
+      applicationShutdownPromise = null;
       close();
       function stopQuietly(stop, label) {
         return stop().catch(function(error) {

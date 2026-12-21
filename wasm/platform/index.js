@@ -163,6 +163,18 @@ var modelName = null;
 var modelGroup = null;
 var startupDeviceInfoInitialized = false;
 
+function isNativeStreamingEngineRequired() {
+  try {
+    return !!(window.MoonlightPlatformProbe &&
+      typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+      window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+  } catch (error) {
+    console.warn('%c[index.js, streaming engine]', 'color: gray;',
+      'Could not determine whether the platform requires the native streaming engine:', error);
+    return false;
+  }
+}
+
 function initializeStartupDeviceInfo() {
   if (startupDeviceInfoInitialized) return;
   startupDeviceInfoInitialized = true;
@@ -1632,7 +1644,10 @@ function startDeferredNormalStartup() {
       loadUserData().then(function() {
         isStartupUserDataReady = true;
         tryStartPendingNormalSmartHubLaunch();
-        if (typeof window.startNormalStartupWasm === 'function') {
+        if (isNativeStreamingEngineRequired()) {
+          console.info('%c[index.js, startDeferredNormalStartup]', 'color: gray;',
+            'Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.');
+        } else if (typeof window.startNormalStartupWasm === 'function') {
           window.startNormalStartupWasm();
         } else {
           console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Deferred WebAssembly startup hook is unavailable.');
@@ -9401,9 +9416,58 @@ function updateFramePacingSettingAvailability(engine) {
     .attr('data-i18n', descriptionKey).text(t(descriptionKey));
   $('#framePacingBtn .mdl-switch__label').attr('data-i18n', switchKey).text(t(switchKey));
   updateLegacyModeSettingAvailability(selectedEngine);
+  updateStreamingEngineSelectorAvailability(selectedEngine);
+}
+
+var STREAMING_ENGINE_DESCRIPTION_DEFAULT = 'The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.';
+var STREAMING_ENGINE_DESCRIPTION_NATIVE_ONLY = 'Tizen 5.0 and 5.5 require the Native streaming engine. The WASM streaming engine is not used on these platforms.';
+
+function updateStreamingEngineSelectorAvailability(engine) {
+  var nativeOnly = isNativeStreamingEngineRequired();
+  var selectedEngine = nativeOnly ? 'ESPLUSPLAYER' : engine;
+  if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
+    selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
+  }
+
+  var option = $('.streamingEngineMenu li').filter(function() {
+    return $(this).data('value') === selectedEngine;
+  }).first();
+  var selector = document.getElementById('selectStreamingEngine');
+  if (selector) {
+    if (option.length) {
+      selector.textContent = option.text();
+      selector.setAttribute('data-value', selectedEngine);
+      $(selector).data('value', selectedEngine);
+    }
+    selector.disabled = nativeOnly;
+    selector.classList.toggle('mdl-button--disabled', nativeOnly);
+    selector.classList.toggle('is-disabled', nativeOnly);
+    selector.setAttribute('aria-disabled', nativeOnly ? 'true' : 'false');
+    selector.setAttribute('tabindex', nativeOnly ? '-1' : '0');
+  }
+
+  var description = document.getElementById('streamingEngineDescription');
+  if (description) {
+    var descriptionKey = nativeOnly
+      ? STREAMING_ENGINE_DESCRIPTION_NATIVE_ONLY
+      : STREAMING_ENGINE_DESCRIPTION_DEFAULT;
+    description.setAttribute('data-i18n', descriptionKey);
+    description.textContent = typeof t === 'function' ? t(descriptionKey) : descriptionKey;
+  }
+
+  if (nativeOnly && typeof closePopupMenu === 'function') {
+    closePopupMenu('selectStreamingEngine');
+  }
+  return selectedEngine;
 }
 
 function saveStreamingEngine() {
+  if (isNativeStreamingEngineRequired()) {
+    updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
+    return;
+  }
+  var selector = document.getElementById('selectStreamingEngine');
+  if (selector && selector.disabled) return;
   var chosenEngine = $(this).data('value');
   if (chosenEngine !== 'EMSS' && chosenEngine !== 'ESPLUSPLAYER') return;
   var chosenLabel = $(this).text();
@@ -11562,8 +11626,15 @@ function restoreDefaultsSettingsValues() {
   applyUiViewportPreference(UI_VIEWPORT_DEFAULT);
   storeData('uiViewport', UI_VIEWPORT_DEFAULT, null);
 
-  $('#selectStreamingEngine').text('EMSS').attr('data-value', 'EMSS').data('value', 'EMSS');
-  storeData('streamingEngine', 'EMSS', null);
+  const defaultStreamingEngine = isNativeStreamingEngineRequired() ? 'ESPLUSPLAYER' : 'EMSS';
+  var defaultStreamingEngineOption = $('.streamingEngineMenu li').filter(function() {
+    return $(this).data('value') === defaultStreamingEngine;
+  }).first();
+  $('#selectStreamingEngine').text(defaultStreamingEngineOption.length ? defaultStreamingEngineOption.text() : defaultStreamingEngine)
+    .attr('data-value', defaultStreamingEngine).data('value', defaultStreamingEngine);
+  storeData('streamingEngine', defaultStreamingEngine, null);
+  updateStreamingEngineSelectorAvailability(defaultStreamingEngine);
+  updateFramePacingSettingAvailability(defaultStreamingEngine);
 
   const defaultResolution = '1280:720';
   $('#selectResolution').text('1280 x 720 (720p)').attr('data-value', defaultResolution).data('value', defaultResolution);
@@ -11578,8 +11649,9 @@ function restoreDefaultsSettingsValues() {
   $('#bitrateSlider')[0].MaterialSlider.change(defaultBitrate);
   storeData('bitrate', defaultBitrate, null);
 
-  const defaultFramePacing = true;
-  document.querySelector('#framePacingBtn').MaterialSwitch.on();
+  const defaultFramePacing = !isNativeStreamingEngineRequired();
+  if (defaultFramePacing) document.querySelector('#framePacingBtn').MaterialSwitch.on();
+  else document.querySelector('#framePacingBtn').MaterialSwitch.off();
   storeData('framePacing', defaultFramePacing, null);
 
   const defaultIpAddressFieldMode = true;
@@ -11663,7 +11735,8 @@ function restoreDefaultsSettingsValues() {
   const defaultAc3AudioMode = false;
   document.querySelector('#ac3AudioModeBtn').MaterialSwitch.off();
   storeData('ac3AudioMode', defaultAc3AudioMode, null);
-  const defaultAudioPlaybackMode = 'EMSS_OPUS_HARDWARE';
+  const defaultAudioPlaybackMode = isNativeStreamingEngineRequired()
+    ? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE';
   setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', defaultAudioPlaybackMode);
   storeData('audioPlaybackMode', defaultAudioPlaybackMode, null);
   updateAc3AudioModeUI(false);
@@ -11672,8 +11745,9 @@ function restoreDefaultsSettingsValues() {
   $('#selectAudio').text('Stereo').attr('data-value', defaultAudioConfig).data('value', defaultAudioConfig);
   storeData('audioConfig', defaultAudioConfig, null);
 
-  const defaultAudioSync = false;
-  document.querySelector('#audioSyncBtn').MaterialSwitch.off();
+  const defaultAudioSync = isNativeStreamingEngineRequired();
+  if (defaultAudioSync) document.querySelector('#audioSyncBtn').MaterialSwitch.on();
+  else document.querySelector('#audioSyncBtn').MaterialSwitch.off();
   storeData('audioSync', defaultAudioSync, null);
 
   const defaultAudioJitter = '100';
@@ -12353,6 +12427,9 @@ function refreshPersistedSettingDependencies() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   if (!preferences) return;
 
+  if (typeof updateStreamingEngineSelectorAvailability === 'function') {
+    updateStreamingEngineSelectorAvailability(preferences.streamingEngine);
+  }
   if (typeof updateAudioPlaybackModeMenuAvailability === 'function') {
     updateAudioPlaybackModeMenuAvailability();
   }
@@ -12447,6 +12524,15 @@ function readStreamingSettingsSnapshot() {
     }
     var engine = values.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : values.streamingEngine;
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+    if (isNativeStreamingEngineRequired()) {
+      engine = 'ESPLUSPLAYER';
+      if (stored.streamingEngine !== 'ESPLUSPLAYER' && stored.streamingEngine !== 'WMP') {
+        Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
+          console.error('[audio] Could not persist the mandatory native streaming engine:', error);
+        });
+      }
+    }
+    values.streamingEngine = engine;
     var ac3Enabled = boolValue(values.ac3AudioMode, false);
     var mode = values.audioPlaybackMode;
     if (stored.audioPlaybackMode == null) {
@@ -12577,6 +12663,14 @@ function loadUserDataCb() {
     var engine = previousValue && previousValue.streamingEngine;
     if (engine === 'WMP') engine = 'ESPLUSPLAYER';
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+    if (isNativeStreamingEngineRequired()) {
+      engine = 'ESPLUSPLAYER';
+      if (previousValue.streamingEngine !== 'ESPLUSPLAYER' && previousValue.streamingEngine !== 'WMP') {
+        Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
+          console.error('[audio] Could not persist the mandatory native streaming engine:', error);
+        });
+      }
+    }
     var option = $('.streamingEngineMenu li').filter(function() {
       return $(this).data('value') === engine;
     }).first();

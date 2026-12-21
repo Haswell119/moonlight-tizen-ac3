@@ -506,15 +506,15 @@ var performanceStatsNetworkStatusReady = false;
 var performanceStatsGameModeStatusReady = false;
 var performanceStatsSlowOpusStatusReady = false;
 
-// Keep the existing 70% panel opacity as the default for older installations.
+// Use 80% panel opacity when no saved preference is available.
 if (window._performanceStatsOverlayOpacity == null) {
-  window._performanceStatsOverlayOpacity = 70;
+  window._performanceStatsOverlayOpacity = 80;
 }
 
 function getPerformanceStatsOverlayBackground() {
   if (performanceStatsOverlayBackground !== null) return performanceStatsOverlayBackground;
   var opacity = Number(window._performanceStatsOverlayOpacity);
-  if (!Number.isFinite(opacity)) opacity = 70;
+  if (!Number.isFinite(opacity)) opacity = 80;
   opacity = Math.max(0, Math.min(100, opacity));
   performanceStatsOverlayBackground = 'rgba(0, 0, 0, ' + (opacity / 100) + ')';
   return performanceStatsOverlayBackground;

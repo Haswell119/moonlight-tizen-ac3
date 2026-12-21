@@ -7,7 +7,7 @@ The engine is built as two ARM32 shared libraries: `libmlengine_legacy.so` for T
 ## Layout
 
 - `mlclient/`: native engine entry points, Moonlight Common C integration, ESPlusPlayer lifecycle and packet submission, audio/video renderer callbacks, discovery/pairing, and native input handling.
-- `build/`: Tizen toolchain and dependency setup, native Moonlight Common C build, and `libmlengine.so` build scripts.
+- `build/`: Tizen toolchain and dependency setup, native Moonlight Common C build, and dual-variant `libmlengine_legacy.so` / `libmlengine_tizen10.so` build scripts.
 
 The native engine is a separate build target from the WASM client. Both targets are built from the repository’s Moonlight Common C source submodule; they are separate binaries/configurations, not separate Common C source trees.
 

@@ -10,10 +10,10 @@
  *   - Samsung's Tizen WRT has no mDNS/NetBIOS/local DNS support, making .local
  *     hostnames (e.g. MacBook-Pro.local from /serverinfo's <hostname>) unresolvable.
  * 
- * Instead, we perform a fast parallel HTTP scan of the /24 subnet. TCP fetch()
- * correctly establishes conntrack state, so replies are delivered normally.
- * Only port 47989 (Sunshine HTTP) is probed — 47984 (HTTPS/GFE) is skipped to
- * halve the number of parallel requests and avoid TLS certificate errors.
+ * Instead, we perform a fast parallel TCP scan of the /24 subnet. On Tizen
+ * 5.0/5.5 the native WMP service performs the reachability probes; newer Tizen
+ * versions retain browser fetch(). Only port 47989 (Sunshine HTTP) is probed —
+ * 47984 (HTTPS/GFE) is skipped to avoid TLS certificate errors.
  * 
  * If Samsung ever adds native UDP multicast or mDNS support to the Tizen WRT,
  * re-enable the original findNvService() and replace this function with a

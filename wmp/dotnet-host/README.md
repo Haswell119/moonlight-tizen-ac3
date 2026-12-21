@@ -13,7 +13,7 @@ the same `MoonlightHost.dll` assembly in separate processes:
 - `MoonLightS.WmpService`: the short-lived playback host.
 - `MoonLightS.WmpSupervisor`: an independent process-lifecycle observer.
 
-Both are `ServiceApplication` instances, `type="dotnet"`, API 8, with
+Both are `ServiceApplication` instances, `type="dotnet"`, API 5, with
 `background-network`, `on-boot="false"` and `auto-restart="false"`.
 The supervisor is not a thread inside WMP: Tizen launches it under its own
 application ID and process context. The entry point distinguishes the two
@@ -25,7 +25,7 @@ The WMP-to-WebApp protocol is `moonlight-wmp/1`. The supervisor's private
 control port is `MoonlightWmpSupervisorControl`, using the separate control
 protocol `moonlight-wmp-supervisor/1`.
 
-The target is `tizen80` (Tizen 6.0 / API 8). The final installation is one
+The target is `tizen80` (Tizen 6.0 / API 5). The final installation is one
 hybrid WGT containing the WebApp, WMP, the supervisor, and Ambilight. The
 intermediate TPKs are packaging inputs, not separately distributed packages.
 

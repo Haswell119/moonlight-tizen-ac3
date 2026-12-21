@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker pull "$image"
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
@@ -109,7 +109,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker run --rm --user root "$image" bash -lc '
             set -u
             emxx=/opt/emscripten-release-bundle/emsdk/fastcomp/emscripten/em++
@@ -149,13 +149,13 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v5-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
-      - name: Build WMP engine and .NET ServiceApp inside optimized v5 image
+      - name: Build WMP engine and .NET ServiceApp inside optimized v6 image
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker run --rm --user root \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
@@ -214,7 +214,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v5-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
       - name: Restore compiler cache ownership after WMP build
         if: always()
@@ -228,22 +228,22 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ffmpeg-install
-          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v5-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
+          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v6-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
       - name: Restore Emscripten compiler cache
         id: restore-emscripten-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/moonlight-home/.emscripten_cache
-          key: emscripten-${{ runner.os }}-emsdk-6.1-v5-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: emscripten-${{ runner.os }}-emsdk-6.1-v6-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            emscripten-${{ runner.os }}-emsdk-6.1-v5-${{ matrix.variant }}-
-            emscripten-${{ runner.os }}-emsdk-6.1-v5-
-      - name: Build the ${{ matrix.variant }} Moonlight Web payload inside optimized v5 image
+            emscripten-${{ runner.os }}-emsdk-6.1-v6-${{ matrix.variant }}-
+            emscripten-${{ runner.os }}-emsdk-6.1-v6-
+      - name: Build the ${{ matrix.variant }} Moonlight Web payload inside optimized v6 image
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/moonlight-home"
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
@@ -265,13 +265,13 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/moonlight-home/.emscripten_cache
-          key: emscripten-${{ runner.os }}-emsdk-6.1-v5-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: emscripten-${{ runner.os }}-emsdk-6.1-v6-${{ matrix.variant }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save FFmpeg WebAssembly build cache
         if: success() && steps.restore-ffmpeg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ffmpeg-install
-          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v5-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
+          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v6-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
       - name: Prepare compiler cache ownership for saving
         if: always()
         shell: bash
@@ -305,10 +305,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v6-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
           restore-keys: |
-            tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-
-            tizen-nuget-${{ runner.os }}-tizen-6.1-v5-
+            tizen-nuget-${{ runner.os }}-tizen-6.1-v6-${{ matrix.variant }}-
+            tizen-nuget-${{ runner.os }}-tizen-6.1-v6-
 
       - name: Package both hybrid WGT variants from the shared build
         shell: bash
@@ -317,7 +317,7 @@ jobs:
           DOTNET_BUILD_CONFIGURATION: ${{ matrix.dotnet_configuration }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker run --rm -i --user root \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
@@ -332,7 +332,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v6-${{ matrix.variant }}-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
 
       - name: Show packaging diagnostics on failure
         if: failure()

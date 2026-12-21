@@ -3284,7 +3284,15 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     $('#cancelPairing').off('click');
     $('#cancelPairing').on('click', function() {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
-      sendMessage('cancelRequest', []);
+      if (isNativeStreamingEngineRequired() &&
+          window.ESPlusPlayerTransport &&
+          typeof window.ESPlusPlayerTransport.cancelRequest === 'function') {
+        window.ESPlusPlayerTransport.cancelRequest().catch(function(error) {
+          console.warn('[pairing] Native pairing cancellation failed:', error);
+        });
+      } else {
+        sendMessage('cancelRequest', []);
+      }
       wasPairingCanceled = true;
       fadeOutUiElement(pairingOverlay);
       closeUiDialog(pairingDialog);
@@ -11116,6 +11124,13 @@ function saveDolbyChannelLayout() {
 }
 
 function refreshAudioPlaybackModeAvailability() {
+  if (isNativeStreamingEngineRequired()) {
+    // The native-only platform has no EMSS/WASM capability surface.
+    audioPlaybackCapabilities = { hasEmss: false, hasDecodingMode: false };
+    audioPlaybackCapabilitiesLoaded = true;
+    updateAudioPlaybackModeMenuAvailability();
+    return;
+  }
   try {
     var capabilities = typeof Module !== 'undefined' &&
       typeof Module.getAudioCapabilities === 'function'

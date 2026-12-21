@@ -1264,6 +1264,12 @@ function attachListeners() {
   }
   changeUiModeForWasmLoad();
 
+  // Lock the engine selector before the normal UI becomes interactive; saved
+  // preferences are loaded later and must never expose EMSS on Tizen 5.0/5.5.
+  if (isNativeStreamingEngineRequired()) {
+    updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
+  }
+
   // System diagnostics are not part of application startup. loadSystemInfo()
   // is called only when the user opens the About view.
 
@@ -1274,6 +1280,11 @@ function attachListeners() {
     : Promise.resolve();
 
   i18nInitPromise.finally(() => {
+    // Reapply after localization so the forced Native label and explanation
+    // use the selected language before the settings view is revealed.
+    if (isNativeStreamingEngineRequired()) {
+      updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
+    }
     if (window.i18n && typeof window.i18n.populateLanguageMenu === 'function') {
       window.i18n.populateLanguageMenu(saveLanguagePreference);
     }

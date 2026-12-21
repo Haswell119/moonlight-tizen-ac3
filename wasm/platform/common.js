@@ -9,6 +9,17 @@
 var common = (function() {
   var wasmModuleStarted = false;
 
+  function isNativeOnlyPlatform() {
+    try {
+      return !!(window.MoonlightPlatformProbe &&
+        typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+        window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+    } catch (error) {
+      console.warn('[common.js] Could not determine whether the platform requires the native engine:', error);
+      return false;
+    }
+  }
+
   // Global startup flag: true means the WASM path was blocked by the preflight check.
   window.WASM_COMPATIBILITY_FAILED = false;
 
@@ -21,7 +32,12 @@ var common = (function() {
   }
 
   function createWASMModule() {
-    if (wasmModuleStarted) return;
+    if (wasmModuleStarted || isNativeOnlyPlatform()) {
+      if (isNativeOnlyPlatform()) {
+        console.info('[common.js] Skipping WebAssembly startup: Tizen 5.0 and 5.5 require the native streaming engine.');
+      }
+      return;
+    }
     if (!checkWasmCompatibility()) {
       window.WASM_COMPATIBILITY_FAILED = true;
       console.warn('[common.js, createWASMModule] WASM startup blocked: WebAssembly is unavailable or incomplete.');
@@ -86,7 +102,9 @@ var common = (function() {
     // engine is known. Native WMP needs neither the bridge nor WASM callbacks.
     if (window._directSmartHubLaunch) return;
 
-    attachWasmMessageBridge();
+    // The main UI still needs its page listeners, but native-only platforms
+    // must not install the WASM message bridge.
+    if (!isNativeOnlyPlatform()) attachWasmMessageBridge();
     if (typeof window.attachListeners !== 'undefined') {
       window.attachListeners();
     }
@@ -166,12 +184,22 @@ var common = (function() {
       // both the WASM message bridge and runtime until that selection is known.
       // Native WMP must not install WASM callbacks or load the module.
       window.startDirectSmartHubWasm = function() {
+        if (isNativeOnlyPlatform()) {
+          console.info('[common.js] Skipping direct-launch WebAssembly startup on a native-only Tizen platform.');
+          return;
+        }
         attachWasmMessageBridge();
         createWASMModule();
       };
     } else {
       // Normal startup waits until the localized UI has been displayed for 500 ms.
-      window.startNormalStartupWasm = createWASMModule;
+      window.startNormalStartupWasm = function() {
+        if (isNativeOnlyPlatform()) {
+          console.info('[common.js] Skipping normal-startup WebAssembly: Tizen 5.0 and 5.5 require the native streaming engine.');
+          return;
+        }
+        createWASMModule();
+      };
     }
   }
 

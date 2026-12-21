@@ -2117,8 +2117,15 @@
       return applicationLifetimeActive;
     },
     abortPreparedStartup: function() {
-      // Stop the watchdog first so killing WMP cannot cause it to be relaunched.
-      applicationLifetimeActive = false;
+      // A failed stream startup must release only its session when WMP belongs
+      // to the whole app. The process and native engine remain available.
+      if (applicationLifetimeActive) {
+        return global.ESPlusPlayerTransport.releaseSession().then(function() {
+          return true;
+        });
+      }
+
+      // Stop the watchdog first so killing a stream-scoped WMP cannot cause it to be relaunched.
       applicationShutdownPromise = null;
       close();
       function stopQuietly(stop, label) {

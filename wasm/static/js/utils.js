@@ -243,13 +243,48 @@ NvHTTP.prototype = {
 
     // Capture the transport decision while this still refers to the NvHTTP
     // instance. The fetch callback below is not bound to that instance.
-    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
+    var nativeApplicationBackend = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = (nativeApplicationBackend ||
       this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
+
+    function decodeNativeResponse(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.dataBase64 !== 'string') {
+        return Promise.reject(payload && typeof payload.code === 'number'
+          ? payload.code : -1);
+      }
+      var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
+      if (binaryResponse === true) return responseBuffer;
+      var responseBytes = new Uint8Array(responseBuffer);
+      var binary = '';
+      for (var i = 0; i < responseBytes.length; i++) {
+        binary += String.fromCharCode(responseBytes[i]);
+      }
+      try {
+        return decodeURIComponent(escape(binary));
+      } catch (decodeError) {
+        return binary;
+      }
+    }
+
+    // On Tizen 5.x even the reachability check belongs to WMP. Do not issue
+    // browser fetch requests alongside the native application's HTTP backend.
+    if (nativeApplicationBackend) {
+      clearTimeout(timeoutId);
+      var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
+      if (typeof onRequestDispatched === 'function') {
+        try { onRequestDispatched(); } catch (dispatchCallbackError) {
+          console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
+        }
+      }
+      return directNativeRequest.then(decodeNativeResponse);
+    }
 
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
@@ -263,29 +298,7 @@ NvHTTP.prototype = {
             console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
           }
         }
-        return nativeRequest.then(function(response) {
-          var payload = response && response.payload ? response.payload : {};
-          if (!response || response.status !== 'ok' ||
-              typeof payload.dataBase64 !== 'string') {
-            return Promise.reject(payload && typeof payload.code === 'number'
-              ? payload.code : -1);
-          }
-
-          var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
-          if (binaryResponse === true) return responseBuffer;
-          var responseBytes = new Uint8Array(responseBuffer);
-          var binary = '';
-          for (var i = 0; i < responseBytes.length; i++) {
-            binary += String.fromCharCode(responseBytes[i]);
-          }
-          try {
-            return decodeURIComponent(escape(binary));
-          } catch (decodeError) {
-            // Preserve the bytes as a binary string if the host response is
-            // not valid UTF-8, matching the legacy bridge's string contract.
-            return binary;
-          }
-        });
+        return nativeRequest.then(decodeNativeResponse);
       }
 
       // EMSS and ordinary UI requests use the original authenticated WASM

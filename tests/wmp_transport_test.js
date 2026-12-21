@@ -1849,7 +1849,8 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes("request('set_app_lifetime', {persistent: true})") &&
     wmpTransport.includes("request('shutdown_app')") &&
     wmpTransport.includes('applicationLifetimeActive ? connect(false) : connect(true)') &&
-    wmpTransport.includes('isApplicationBackendActive: function()'),
+    wmpTransport.includes('isApplicationBackendActive: function()') &&
+    wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');
   assert.ok(settingsJs.includes('transport.startApplicationBackend()') &&
     settingsJs.includes('nativeApplicationBackendShutdownPromise') &&
@@ -1857,8 +1858,11 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes("window.addEventListener('beforeunload', shutdownNativeApplicationBackend)"),
     'native-only Tizen startup must own WMP until Moonlight exits');
   assert.ok(settingsJs.includes('isNativeStreamingEngineRequired() &&\n       typeof transport.startApplicationBackend') &&
-    settingsJs.includes('transport.prepare()'),
-    'direct Smart Hub must use app-lifetime WMP only on native-only Tizen versions while preserving stream-scoped preparation elsewhere');
+    settingsJs.includes('transport.prepare()') &&
+    messagesJs.includes('wmpBelongsToApplication') &&
+    messagesJs.includes('shutdownApplicationBackend()') &&
+    messagesJs.includes('if (wmpBelongsToApplication) return null;'),
+    'direct and normal stream teardown must preserve WMP on native-only Tizen versions and terminate it when a direct Smart Hub app exits');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

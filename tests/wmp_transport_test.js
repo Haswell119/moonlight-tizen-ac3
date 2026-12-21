@@ -15,6 +15,9 @@ const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlcl
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const platformProbeSource = fs.readFileSync(path.join(__dirname, '../res/platform.js'), 'utf8');
 const programSource = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8');
+const packageScript = fs.readFileSync(path.join(__dirname, '../scripts/package-hybrid-wgt.sh'), 'utf8');
+const manifestNormalizer = fs.readFileSync(path.join(__dirname, '../scripts/normalize-hybrid-manifest.py'), 'utf8');
+const appConfig = fs.readFileSync(path.join(__dirname, '../res/config.xml'), 'utf8');
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
@@ -69,6 +72,15 @@ assert.ok(wmpTransport.includes('requestParameters.engineVariant = global.Moonli
   programSource.includes('libmlengine_legacy.so') &&
   programSource.includes('libmlengine_tizen10.so'),
   'the main-app platform probe must select the engine that the WMP host loads on first session');
+assert.ok(manifest.includes('api-version="5.0"') &&
+  manifest.includes('api-version="5"') &&
+  appConfig.includes('required_version="5.0"'),
+  'the outer WGT and both WMP service applications must retain the Tizen 5.0 installation floor');
+assert.ok(packageScript.includes('libmlengine_legacy.so') &&
+  packageScript.includes('libmlengine_tizen10.so') &&
+  manifestNormalizer.includes('libmlengine_legacy.so') &&
+  manifestNormalizer.includes('libmlengine_tizen10.so'),
+  'the WMP package and final manifest normalizer must retain both native engine variants');
 
 
 const deadzoneTestWindow = {};

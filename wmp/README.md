@@ -36,14 +36,12 @@ records implemented behavior separately from unverified platform behavior; it
 must not be read as claiming that every crash mode has already been proven to
 recover correctly.
 
-The .NET host loads the ARM32 `libmlengine.so` through the managed
-`ManualLoader`. It does not contain a separate native ServiceApp executable.
+The .NET host contains two ARM32 engine images: `libmlengine_legacy.so` for Tizen 5.0–9.x and `libmlengine_tizen10.so` for Tizen 10.0. The main WebApp probes `tizen.systeminfo` platform version and passes the selected backend in each native request. The host loads only that image through the managed `ManualLoader`, after its trusted control port is ready. It does not contain a separate native ServiceApp executable.
 Do not restore the former C ServiceApp, its manifest, or its packaging path.
 
 ## Native engine and ESPlus compatibility layer
 
-The reusable WMP streaming engine is built from [upstream/](upstream/) into
-`libmlengine.so`. The engine includes Moonlight Common C and the project-owned
+The reusable WMP streaming engine is built from [upstream/](upstream/) into two ARM32 variants: `libmlengine_legacy.so` (legacy Tizen sysroot/toolchain) and `libmlengine_tizen10.so` (Tizen 10 sysroot/toolchain). The engine includes Moonlight Common C and the project-owned
 ESPlus compatibility layer. The C files under `service/src/` are **library
 components**, not an application or service entry point:
 

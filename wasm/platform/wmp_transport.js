@@ -1125,6 +1125,7 @@
       command === 'make_cert' || command === 'http_init' ||
       command === 'open_url' || command === 'pair' ||
       command === 'cancel_request' || command === 'probe_esplus' ||
+      command === 'stun' || command === 'wake_on_lan' || command === 'probe_host' ||
       command === 'get_surround_upmix_status' ||
       command === 'set_surround_upmix_enabled';
     var requestPayload = payload && typeof payload === 'object' ? Object.assign({}, payload) : {};

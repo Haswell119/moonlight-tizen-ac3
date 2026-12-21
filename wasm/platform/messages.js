@@ -2576,10 +2576,14 @@ function handleMessage(msg) {
     window._activeStreamingEngineConfirmed = false;
     // Reset the native gamepad's local mouse mode even if polling has already
     // stopped; it must never leak into the next streaming session.
-    if (window._activeStreamingEngine !== 'ESPLUSPLAYER' &&
-        typeof Module !== 'undefined' &&
-        typeof Module._resetGamepadMouseEmulation === 'function') {
-      Module._resetGamepadMouseEmulation();
+    if (!window.MoonlightPlatformProbe ||
+        typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine !== 'function' ||
+        !window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) {
+      if (window._activeStreamingEngine !== 'ESPLUSPLAYER' &&
+          typeof Module !== 'undefined' &&
+          typeof Module._resetGamepadMouseEmulation === 'function') {
+        Module._resetGamepadMouseEmulation();
+      }
     }
     window._esplusActiveAudioCodec = null;
     window._wmpActiveSessionId = 0;

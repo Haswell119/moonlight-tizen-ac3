@@ -3284,12 +3284,15 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     $('#cancelPairing').off('click');
     $('#cancelPairing').on('click', function() {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
-      if (isNativeStreamingEngineRequired() &&
-          window.ESPlusPlayerTransport &&
-          typeof window.ESPlusPlayerTransport.cancelRequest === 'function') {
-        window.ESPlusPlayerTransport.cancelRequest().catch(function(error) {
-          console.warn('[pairing] Native pairing cancellation failed:', error);
-        });
+      if (isNativeStreamingEngineRequired()) {
+        if (window.ESPlusPlayerTransport &&
+            typeof window.ESPlusPlayerTransport.cancelRequest === 'function') {
+          window.ESPlusPlayerTransport.cancelRequest().catch(function(error) {
+            console.warn('[pairing] Native pairing cancellation failed:', error);
+          });
+        } else {
+          console.error('[pairing] Native WMP cancellation backend is unavailable.');
+        }
       } else {
         sendMessage('cancelRequest', []);
       }

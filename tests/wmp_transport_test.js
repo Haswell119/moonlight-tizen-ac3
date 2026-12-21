@@ -1822,8 +1822,10 @@ vm.runInNewContext(source, transportContext);
   assert.ok(settingsJs.includes('var nativeWmpCredentials = (isNativeStreamingEngineRequired() || directWmpSelected)') &&
     settingsJs.includes('window.ESPlusPlayerTransport.makeCert()') &&
     settingsJs.includes('window.ESPlusPlayerTransport.httpInit(') &&
-    settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()'),
-    'Tizen 5.x startup credentials, HTTP identity and pairing cancellation must not depend on WASM');
+    settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()') &&
+    settingsJs.includes('loadHTTPCerts();') &&
+    settingsJs.includes('function isNativeStreamingEngineRequired') === false,
+    'Tizen 5.x startup must explicitly initialize native credentials and saved hosts without waiting for moduleDidLoad');
   assert.ok(engineApiHeader.includes('ml_engine_stun(char **external_ipv4)') &&
     engineApiHeader.includes('ml_engine_wake_on_lan(const char *mac_address)') &&
     engineUiSource.includes('int ml_engine_stun(char **external_ipv4)') &&
@@ -1897,8 +1899,10 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes('transport.prepare()') &&
     messagesJs.includes('wmpBelongsToApplication') &&
     messagesJs.includes('shutdownApplicationBackend()') &&
-    messagesJs.includes('if (wmpBelongsToApplication) return null;'),
-    'direct and normal stream teardown must preserve WMP on native-only Tizen versions and terminate it when a direct Smart Hub app exits');
+    messagesJs.includes('if (wmpBelongsToApplication) return null;') &&
+    messagesJs.includes('return \'ESPLUSPLAYER\';') &&
+    settingsJs.includes('if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === \'ESPLUSPLAYER\')'),
+    'native-only Tizen must force ESPlusPlayer centrally and retain WMP for the application lifetime');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

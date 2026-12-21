@@ -1849,6 +1849,7 @@ vm.runInNewContext(source, transportContext);
     hostProtocol.includes('case "wake_on_lan":') &&
     hostProtocol.includes('case "probe_host":') &&
     wmpTransport.includes('probeHost: function(address, port, timeoutMs)') &&
+    wmpTransport.includes("command === 'stun' || command === 'wake_on_lan' || command === 'probe_host'") &&
     wmpTransport.includes('var nativeHttpQueue = Promise.resolve();') &&
     wmpTransport.includes('if (pairing.cancelled)') &&
     wmpTransport.includes('if (queuedNativePairing) queuedNativePairing.cancelled = true;') &&

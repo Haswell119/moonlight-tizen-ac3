@@ -1594,6 +1594,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 .host-menu-button-icon {
     flex-shrink: 0;
+    margin-top: -2px;
     margin-right: 10px;
     font-size: 22px;
 }

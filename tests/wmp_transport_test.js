@@ -1914,8 +1914,10 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('shutdownApplicationBackend()') &&
     messagesJs.includes('if (wmpBelongsToApplication) return null;') &&
     messagesJs.includes('return \'ESPLUSPLAYER\';') &&
-    settingsJs.includes('if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === \'ESPLUSPLAYER\')'),
-    'native-only Tizen must force ESPlusPlayer centrally and retain WMP for the application lifetime');
+    settingsJs.includes('if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === \'ESPLUSPLAYER\')') &&
+    settingsJs.includes('if (nativeStreamSelected && !isWmpStream)') &&
+    settingsJs.includes('refusing to call the WASM stop path'),
+    'native-only Tizen must force ESPlusPlayer centrally, retain WMP for the application lifetime and fail closed on missing native stop support');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

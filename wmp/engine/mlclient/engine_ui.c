@@ -225,10 +225,24 @@ int ml_engine_wake_on_lan(const char *mac_address) {
   destination.sin_port = htons(9);
   ssize_t sent = sendto(fd, packet, sizeof(packet), 0,
                         (struct sockaddr *)&destination, sizeof(destination));
-  int saved_errno = errno;
   close(fd);
-  errno = saved_errno;
-  return sent == (ssize_t)sizeof(packet) ? 0 : GS_FAILED;
+  int success = sent == (ssize_t)sizeof(packet);
+
+  // Match the existing WASM implementation: also send to IPv6 link-local
+  // all-nodes multicast when the device has an IPv6-capable network stack.
+  int fd6 = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd6 >= 0) {
+    struct sockaddr_in6 destination6;
+    memset(&destination6, 0, sizeof(destination6));
+    destination6.sin6_family = AF_INET6;
+    destination6.sin6_port = htons(9);
+    if (inet_pton(AF_INET6, "ff02::1", &destination6.sin6_addr) == 1 &&
+        sendto(fd6, packet, sizeof(packet), 0,
+               (struct sockaddr *)&destination6, sizeof(destination6)) == (ssize_t)sizeof(packet))
+      success = 1;
+    close(fd6);
+  }
+  return success ? 0 : GS_FAILED;
 }
 
 void ml_engine_cancel_request(void) { MLT("ml_engine_cancel_request"); http_cancel_request(); }

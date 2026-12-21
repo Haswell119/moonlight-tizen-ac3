@@ -4,7 +4,7 @@
     <TargetFramework>tizen50</TargetFramework>
     <AssemblyName>MoonlightHost</AssemblyName>
     <RootNamespace>MoonlightWmpHost</RootNamespace>
-    <TizenNetPackageVersion>5.0.0.14638</TizenNetPackageVersion>
+    <TizenNetPackageVersion>6.0.0.14995</TizenNetPackageVersion>
     <NoWarn>$(NoWarn);CS0649</NoWarn>
   </PropertyGroup>
 

@@ -2759,17 +2759,20 @@ function handleMessage(msg) {
           return;
         }
 
-        // stop_session acknowledges the request, but the native service and
-        // supervisor must both disappear before Moonlight exits.
+        // A direct Smart Hub launch ends Moonlight itself. If WMP was promoted
+        // to app-lifetime ownership on Tizen 5.x, explicitly tear it down now.
+        var shutdownOperation =
+          typeof window.ESPlusPlayerTransport.isApplicationBackendActive === 'function' &&
+          window.ESPlusPlayerTransport.isApplicationBackendActive() &&
+          typeof window.ESPlusPlayerTransport.shutdownApplicationBackend === 'function'
+            ? window.ESPlusPlayerTransport.shutdownApplicationBackend()
+            : window.ESPlusPlayerTransport.waitForTermination(5000);
         try {
-          withOperationTimeout(
-            window.ESPlusPlayerTransport.waitForTermination(5000),
-            6000,
-            'WMP service shutdown'
-          ).then(finishDirectLaunch, function(failedWmpShutdown) {
-            console.error('%c[messages.js, handleMessage]', 'color: gray;', 'WMP service or supervisor did not terminate before direct Smart Hub exit:', failedWmpShutdown);
-            finishDirectLaunch();
-          });
+          withOperationTimeout(shutdownOperation, 6000, 'WMP service shutdown')
+            .then(finishDirectLaunch, function(failedWmpShutdown) {
+              console.error('%c[messages.js, handleMessage]', 'color: gray;', 'WMP service or supervisor did not terminate before direct Smart Hub exit:', failedWmpShutdown);
+              finishDirectLaunch();
+            });
         } catch (failedWmpShutdown) {
           console.error('%c[messages.js, handleMessage]', 'color: gray;', 'Could not wait for WMP service termination before direct Smart Hub exit:', failedWmpShutdown);
           finishDirectLaunch();
@@ -3244,18 +3247,21 @@ function handleMessage(msg) {
       }
 
       if (isWmpStream && typeof window.ESPlusPlayerTransport.releaseSession === 'function') {
+        var wmpBelongsToApplication = typeof window.ESPlusPlayerTransport.isApplicationBackendActive === 'function' &&
+          window.ESPlusPlayerTransport.isApplicationBackendActive();
         sequence = sequence.then(function() {
           return runClosingStep('WMP session release', t('Stopping WMP service...'), function() {
             return window.ESPlusPlayerTransport.releaseSession();
           }, 60000);
         }).then(function() {
+          if (wmpBelongsToApplication) return null;
           return runClosingStep('WMP service shutdown', t('Stopping WMP service...'), function() {
             return window.ESPlusPlayerTransport.waitForTermination(5000);
           }, 6000);
         }).then(function() {
-          // Native WMP is now gone. All subsequent host refresh and Apps-grid
-          // work belongs to the Web UI and must use its existing WASM transport.
-          if (api) api._useNativeWmpStreamHttp = false;
+          // A Tizen 5.x application-lifetime backend remains available for
+          // ordinary Moonlight host operations after the stream has ended.
+          if (!wmpBelongsToApplication && api) api._useNativeWmpStreamHttp = false;
         });
       }
 

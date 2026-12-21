@@ -25,7 +25,7 @@ The WMP-to-WebApp protocol is `moonlight-wmp/1`. The supervisor's private
 control port is `MoonlightWmpSupervisorControl`, using the separate control
 protocol `moonlight-wmp-supervisor/1`.
 
-The target is `tizen80` (Tizen 6.0 / API 5). The final installation is one
+The target is `tizen50` (Tizen 5.0 / API 5). The final installation is one
 hybrid WGT containing the WebApp, WMP, the supervisor, and Ambilight. The
 intermediate TPKs are packaging inputs, not separately distributed packages.
 
@@ -215,7 +215,7 @@ independently aborts a session while the native service remains alive.
 
 The following are implementation facts or explicit unknowns, not guarantees:
 
-- The Tizen .NET API 6 documentation exposes
+- The Tizen .NET API 4 reference already exposes
   `ApplicationManager.ApplicationTerminated` and supplies an
   `ApplicationRunningContext`. The target TV must still prove that the
   installed Tizen 6 firmware delivers this event for the WMP service's

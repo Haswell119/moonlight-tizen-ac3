@@ -251,6 +251,10 @@ window.MoonlightPlatformProbe = (function() {
     getEngineVariant: function() {
       return this.getInfo().engineVariant;
     },
+    requiresNativeStreamingEngine: function() {
+      var info = this.getInfo();
+      return info.major === 5 && (info.minor === 0 || info.minor === 5);
+    },
     reset: function() {
       cachedInfo = null;
     }

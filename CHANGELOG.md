@@ -8,6 +8,9 @@ All notable changes to the independently maintained fidoboy Moonlight Tizen fork
 - **Opudecoder:** Now, when decoding the Opus audio stream in Moonlight, the libopus library linked to FFmpeg is used instead of the stripped-down native version as before.
 - **Statistics Overlay:** Added the video encoder usage meter to the host load indicators block.
 
+### Fixed
+- **Statistics overlay:** The host processing latency graph is now also hidden if the host metrics toggle is disabled in Moonlight's advanced settings.
+
 ## v1.3.6
 
 ### Added

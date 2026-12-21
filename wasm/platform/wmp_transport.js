@@ -1110,14 +1110,33 @@
       return Promise.reject(makeError('command must be a non-empty string'));
     }
 
+    var engineCommands = command === 'start_session' ||
+      command === 'make_cert' || command === 'http_init' ||
+      command === 'open_url' || command === 'pair' ||
+      command === 'cancel_request' || command === 'probe_esplus' ||
+      command === 'get_surround_upmix_status' ||
+      command === 'set_surround_upmix_enabled';
+    var requestPayload = payload && typeof payload === 'object' ? Object.assign({}, payload) : {};
+    if (engineCommands) {
+      try {
+        if (!global.MoonlightPlatformProbe ||
+            typeof global.MoonlightPlatformProbe.getEngineVariant !== 'function') {
+          throw new Error('The Tizen native engine platform probe is unavailable.');
+        }
+        requestPayload.engineVariant = global.MoonlightPlatformProbe.getEngineVariant();
+      } catch (platformProbeError) {
+        return Promise.reject(platformProbeError);
+      }
+    }
+
     var serializedPayload;
     try {
       // http_init carries PEM credentials in dedicated arg_* MessagePort
-      // fields. Keep the generic payload envelope small; embedding both PEM
-      // values here would duplicate them and exceed the control-message limit.
+      // fields. Keep the generic payload envelope small while retaining the
+      // selected engine backend needed by the lazy native loader.
       serializedPayload = command === 'http_init'
-        ? '{}'
-        : JSON.stringify(payload === undefined ? {} : payload);
+        ? JSON.stringify({engineVariant: requestPayload.engineVariant})
+        : JSON.stringify(requestPayload);
     } catch (error) {
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('request payload serialization failed', {
         command: command,
@@ -1138,7 +1157,7 @@
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command queued', {
       command: command,
       payloadLength: serializedPayload.length,
-      parameters: summarizePayload(command, payload)
+      parameters: summarizePayload(command, requestPayload)
     });
 
     // Network-backed native operations need bounded reply waits. Existing
@@ -1155,26 +1174,20 @@
         sessionAcceptedForRelease = false;
         serviceExitObservedDuringStart = supervisorTerminationObserved;
       }
-      // The service publishes its control port before loading libmlengine.so
+      // The service publishes its control port before loading the selected native engine
       // and probing ESPlus. Do not submit a stream request until initialization
       // has explicitly completed.
       if (command === 'start_session' && serviceExitObservedDuringStart) {
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));
       }
-      var engineCommands = command === 'start_session' ||
-        command === 'make_cert' || command === 'http_init' ||
-        command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request' ||
-        command === 'get_surround_upmix_status' ||
-        command === 'set_surround_upmix_enabled';
       return engineCommands ? waitForServiceReady(0) : true;
     }).then(function() {
       if (command === 'start_session' && supervisorTerminationObserved) {
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));
       }
-      return sendConnectedRequest(command, serializedPayload, payload, commandTimeoutMs);
+      return sendConnectedRequest(command, serializedPayload, requestPayload, commandTimeoutMs);
     }).then(function(response) {
       if (command === 'start_session' && response.status === 'ok' &&
           response.payload && response.payload.accepted === true) {

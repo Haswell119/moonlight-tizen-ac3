@@ -75,7 +75,7 @@ link-time `DT_NEEDED` dependency.
 
 The hybrid workflow builds the ARM engine, creates a Tizen Core
 `.NET` service project for WMP, copies the managed host sources, manifest
-and `libmlengine.so` payload into that project, and registers it alongside
+and both `libmlengine_legacy.so` / `libmlengine_tizen10.so` payloads into that project, and registers it alongside
 Ambilight as a dependency of the main Web project. Tizen Core then compiles
 and packages both service projects through the same dependency graph. The
 WMP TPK contains both `MoonLightS.WmpService` and

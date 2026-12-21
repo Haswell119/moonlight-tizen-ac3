@@ -29,6 +29,7 @@ const streamingEngineLocales = ['en-US', 'es-ES', 'de-DE', 'fr-FR', 'it-IT', 'pt
   JSON.parse(fs.readFileSync(path.join(__dirname, '../wasm/static/locales/' + locale + '.json'), 'utf8')));
 const navigationJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
+const mdnsBrowserJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/mdns-browser/main.js'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
 const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/audio_opus.c'), 'utf8');
 const settingsJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
@@ -1829,9 +1830,16 @@ vm.runInNewContext(source, transportContext);
     engineUiSource.includes('int ml_engine_wake_on_lan(const char *mac_address)') &&
     engineApiCs.includes('Bind<StunFn>(resolve, "ml_engine_stun")') &&
     engineApiCs.includes('Bind<WakeOnLanFn>(resolve, "ml_engine_wake_on_lan")') &&
+    engineApiCs.includes('Bind<ProbeHostFn>(resolve, "ml_engine_probe_host_ipv4")') &&
+    engineApiHeader.includes('ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms)') &&
+    engineUiSource.includes('int ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms)') &&
     hostProtocol.includes('case "stun":') &&
-    hostProtocol.includes('case "wake_on_lan":'),
-    'the native engine ABI and WMP protocol must implement STUN and Wake-on-LAN');
+    hostProtocol.includes('case "wake_on_lan":') &&
+    hostProtocol.includes('case "probe_host":') &&
+    wmpTransport.includes('probeHost: function(address, port, timeoutMs)') &&
+    mdnsBrowserJs.includes('transport.probeHost(ip, 47989, timeoutMs || 1000)') &&
+    mdnsBrowserJs.includes('probeSubnetHost(ip, 1000,'),
+    'the native engine ABI and WMP protocol must implement STUN, Wake-on-LAN and Tizen 5.x subnet discovery');
 
   const resumeStart = utilsJs.indexOf('resumeApp: function(');
   const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);

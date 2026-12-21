@@ -1742,7 +1742,10 @@ function startDirectSmartHubHttpInitialization() {
   // start and validate the supervised service before opening IndexedDB for
   // the saved certificate and unique ID.
   var transport = window.ESPlusPlayerTransport;
-  if (!transport || typeof transport.prepare !== 'function') {
+  var nativeOnlyPlatform = isNativeStreamingEngineRequired();
+  if (!transport ||
+      (nativeOnlyPlatform && typeof transport.startApplicationBackend !== 'function') ||
+      (!nativeOnlyPlatform && typeof transport.prepare !== 'function')) {
     directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
     return;
   }
@@ -1750,10 +1753,9 @@ function startDirectSmartHubHttpInitialization() {
   $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
   Promise.resolve().then(function() {
     return withOperationTimeout(
-      (isNativeStreamingEngineRequired() &&
-       typeof transport.startApplicationBackend === 'function'
+      nativeOnlyPlatform
         ? transport.startApplicationBackend()
-        : transport.prepare()),
+        : transport.prepare(),
       STREAM_OPERATION_TIMEOUTS.streamConnection,
       'Native service preparation'
     );

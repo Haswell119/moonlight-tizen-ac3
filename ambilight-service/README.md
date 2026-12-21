@@ -14,11 +14,11 @@ The .NET service captures the decoded TV video plane through Samsung's `libvideo
 
 The production hybrid workflow builds Ambilight with the same Tizen .NET toolchain and runtime target as WMP:
 
-- `Tizen.NET.Sdk/1.1.6` and `tizen80` (Tizen 6.0 / API 8).
+- `Tizen.NET.Sdk/1.1.6` and `tizen50` (Tizen 5.0 / API 5).
 - Package manifest API `6.0` and service-application API `8`.
 - Tizen Core project profile `tv-samsung-6.0` and project metadata API `6.0`.
 
-WMP and Ambilight therefore share the Tizen 6.0 / API 8 service target. The outer hybrid WGT retains its existing package API floor of 5.5; that outer floor does not change the API level required by either embedded service. The Web UI and the two services retain their distinct application IDs under package ID `MoonLightS`.
+WMP and Ambilight target Tizen .NET API 5 so their service packages can be installed from Tizen 5.0. Ambilight itself remains feature-gated to Tizen 6.0 by the WebApp; the outer hybrid WGT installation floor is 5.0. The Web UI and the two services retain their distinct application IDs under package ID `MoonLightS`.
 
 ## PPI backend (explicit selection; no automatic fallback)
 

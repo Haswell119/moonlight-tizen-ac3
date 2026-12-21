@@ -1559,7 +1559,9 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 #exitAppDialog #cancelExitApp,
 #exitAppDialog #continueExitApp {
-    width: auto;
+    width: 42%;
+    flex: 0 0 42%;
+    box-sizing: border-box;
     margin: 0 12px 20px;
     padding-left: 10px;
     padding-right: 10px;

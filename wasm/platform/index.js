@@ -9449,6 +9449,11 @@ function updateStreamingEngineSelectorAvailability(engine) {
       selector.textContent = option.text();
       selector.setAttribute('data-value', selectedEngine);
       $(selector).data('value', selectedEngine);
+      if (selectedEngine === 'ESPLUSPLAYER') {
+        selector.setAttribute('data-i18n', 'Native engine');
+      } else {
+        selector.removeAttribute('data-i18n');
+      }
     }
     selector.disabled = nativeOnly;
     selector.classList.toggle('mdl-button--disabled', nativeOnly);

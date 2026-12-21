@@ -2061,8 +2061,6 @@
       // its actual ESPlus API and idle state. It never creates, opens, prepares
       // or feeds an ESPlus player instance.
       return connect(true).then(function() {
-        return waitForServiceReady(0);
-      }).then(function() {
         return request('probe_esplus');
       }).then(validatePreflightStatus);
     },

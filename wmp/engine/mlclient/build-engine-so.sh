@@ -168,29 +168,4 @@ if ! readelf -d "$OUT/$ENGINE_BASENAME" | grep -Fq "(SONAME) Library soname: [$E
   echo "Unexpected or missing DT_SONAME in $ENGINE_BASENAME (expected $ENGINE_SONAME)." >&2
   exit 1
 fi
-echo "ManualLoader ELF constraints verified for $ENGINE_BASENAME." || true)
-if [[ -n "$unsupported_relocations" ]]; then
-  echo "Unsupported ARM relocations for ManualLoader in $ENGINE_BASENAME: $unsupported_relocations" >&2
-  exit 1
-fi
-if readelf -lW "$OUT/$ENGINE_BASENAME" | grep -Eq '[[:space:]]TLS[[:space:]]'; then
-  echo "TLS segments are unsupported by ManualLoader: $ENGINE_BASENAME" >&2
-  exit 1
-fi
-if readelf -d "$OUT/$ENGINE_BASENAME" | grep -q TEXTREL; then
-  echo "DT_TEXTREL is unsupported by ManualLoader: $ENGINE_BASENAME" >&2
-  exit 1
-fi
-if ! readelf -d "$OUT/$ENGINE_BASENAME" | grep -q '(HASH)'; then
-  echo "DT_HASH is required by ManualLoader: $ENGINE_BASENAME" >&2
-  exit 1
-fi
-if readelf -d "$OUT/$ENGINE_BASENAME" | grep -Eq 'RELR|RELRSZ|RELRENT'; then
-  echo "DT_RELR packed relocations are unsupported by ManualLoader: $ENGINE_BASENAME" >&2
-  exit 1
-fi
-if ! readelf -d "$OUT/$ENGINE_BASENAME" | grep -Fq "(SONAME) Library soname: [$ENGINE_SONAME]"; then
-  echo "Unexpected or missing DT_SONAME in $ENGINE_BASENAME (expected $ENGINE_SONAME)." >&2
-  exit 1
-fi
 echo "ManualLoader ELF constraints verified for $ENGINE_BASENAME."

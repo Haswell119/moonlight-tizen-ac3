@@ -1,0 +1,51 @@
+name: WMP .NET host harness
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch containing the WMP .NET host harness"
+        required: true
+        default: canary
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  dotnet-host-harness:
+    name: ManualLoader and host failure harness
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out harness source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
+
+      - name: Log in to GitHub Container Registry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Pull Tizen build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull "ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+
+      - name: Run .NET host harness in the v5 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            "$image" \
+            dotnet run --project wmp/dotnet-host/tests/SurroundUpmixFailureTests.csproj --configuration Release

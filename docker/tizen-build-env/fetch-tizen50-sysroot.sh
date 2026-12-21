@@ -4,17 +4,23 @@
 set -euo pipefail
 
 OUT="$(realpath -m "${1:-/opt/wmp-tizen50-deps}")"
-SNAP="https://download.tizen.org/snapshots/TIZEN/Tizen-5.0"
-BASE="$SNAP/Tizen-5.0-Base/latest/repos/standard/packages/armv7l"
-UNIFIED="$SNAP/Tizen-5.0-Unified/latest/repos/standard/packages/armv7l"
+# Tizen 5.0 repositories use the legacy lowercase snapshot aliases.
+# The newer /snapshots/TIZEN/Tizen-5.0/... path is not valid for Base.
+SNAP="https://download.tizen.org/snapshots/tizen"
+BASE="$SNAP/5.0-base/latest/repos/standard/packages/armv7l"
+UNIFIED="$SNAP/5.0-unified/latest/repos/standard/packages/armv7l"
 mkdir -p "$OUT"/{rpm,sysroot}
 declare -A LISTING
 
 pick() {
   local dir="$1" name="$2"
   if [[ -z "${LISTING[$dir]:-}" ]]; then
-    LISTING[$dir]="$(curl -fsS --retry 3 "$dir/" |
+    LISTING[$dir]="$(curl -fLsS --retry 3 --retry-all-errors "$dir/" |
       grep -oE 'href="[^"]+"' | cut -d'"' -f2 | sed 's/%2B/+/g')"
+    if [[ -z "${LISTING[$dir]}" ]]; then
+      echo "Unable to read Tizen package index: $dir/" >&2
+      return 1
+    fi
   fi
   awk -v prefix="$name-" 'index($0, prefix) == 1 && $0 ~ /-[0-9]/ && $0 ~ /[.]armv7l[.]rpm$/' <<<"${LISTING[$dir]}" |
     sort -V | tail -1 || true

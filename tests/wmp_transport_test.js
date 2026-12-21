@@ -1828,8 +1828,9 @@ vm.runInNewContext(source, transportContext);
   const terminationPosition = closingSequence.indexOf('window.ESPlusPlayerTransport.waitForTermination(5000)');
   assert.ok(cancelPosition >= 0 && releasePosition > cancelPosition &&
     terminationPosition > releasePosition &&
-    closingSequence.includes('api._useNativeWmpStreamHttp = false'),
-    'normal WMP shutdown must send native /cancel, release the session, wait for service termination, then return host UI traffic to WASM');
+    closingSequence.includes('if (wmpBelongsToApplication) return null;') &&
+    closingSequence.includes('if (!wmpBelongsToApplication && api) api._useNativeWmpStreamHttp = false'),
+    'stream-scoped WMP must terminate after release, while app-lifetime WMP must remain available for the rest of Moonlight');
   assert.ok(settingsJs.includes("selectedEngineForAudioWarmup !== 'ESPLUSPLAYER'") &&
     settingsJs.includes('startAudioScheduler();'),
     'the WASM stream audio scheduler must not be initialized for native ESPlusPlayer sessions');

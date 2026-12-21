@@ -12,6 +12,7 @@ const hostProtocol = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Ho
 const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/EngineApi.cs'), 'utf8');
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
 const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
+const engineUiSource = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const platformProbeSource = fs.readFileSync(path.join(__dirname, '../res/platform.js'), 'utf8');
 const programSource = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8');
@@ -1799,12 +1800,38 @@ vm.runInNewContext(source, transportContext);
   const nativeHttpStart = utilsJs.indexOf('_openUrlWithTimeout: function(');
   const nativeHttpEnd = utilsJs.indexOf('// Refreshes the server info', nativeHttpStart);
   const nativeHttpMethod = utilsJs.slice(nativeHttpStart, nativeHttpEnd);
-  const nativeSelectionIndex = nativeHttpMethod.indexOf('var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true');
+  const nativeSelectionIndex = nativeHttpMethod.indexOf('var nativeApplicationBackend = requiresNativeWmpApplicationBackend();');
+  const nativeOnlyBranchIndex = nativeHttpMethod.indexOf('if (nativeApplicationBackend) {');
   const fetchCallbackIndex = nativeHttpMethod.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {');
-  assert.ok(nativeSelectionIndex >= 0 && fetchCallbackIndex > nativeSelectionIndex &&
-    nativeHttpMethod.slice(fetchCallbackIndex).includes('if (useNativeWmpHttp) {') &&
-    !nativeHttpMethod.slice(fetchCallbackIndex).includes('this._useNativeWmpStreamHttp'),
-    'native WMP transport selection must capture the NvHTTP instance flag before entering the unbound fetch callback');
+  assert.ok(nativeSelectionIndex >= 0 && nativeOnlyBranchIndex > nativeSelectionIndex &&
+    fetchCallbackIndex > nativeOnlyBranchIndex &&
+    nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('window.ESPlusPlayerTransport.openUrl(url, ppkstr)') &&
+    nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('return Promise.reject(new Error(') &&
+    nativeHttpMethod.slice(fetchCallbackIndex).includes('if (useNativeWmpHttp) {'),
+    'Tizen 5.x HTTP requests must use native WMP directly, fail closed when unavailable, and never run browser/WASM preflight');
+  assert.ok(utilsJs.includes('function requiresNativeWmpApplicationBackend()') &&
+    utilsJs.includes('self._openUrlWithTimeout(url, self.ppkstr, null, true)') &&
+    utilsJs.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)'),
+    'Tizen 5.x app assets and box art must also use the native HTTP backend with binary responses');
+  assert.ok(utilsJs.includes('window.ESPlusPlayerTransport.pair(') &&
+    utilsJs.includes('payload.serverCertPem') &&
+    utilsJs.includes('window.ESPlusPlayerTransport.stun()') &&
+    utilsJs.includes('window.ESPlusPlayerTransport.wakeOnLan(this.macAddress)'),
+    'pairing, STUN and Wake-on-LAN must have native WMP routes on Tizen 5.x');
+  assert.ok(settingsJs.includes('var nativeWmpCredentials = (isNativeStreamingEngineRequired() || directWmpSelected)') &&
+    settingsJs.includes('window.ESPlusPlayerTransport.makeCert()') &&
+    settingsJs.includes('window.ESPlusPlayerTransport.httpInit(') &&
+    settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()'),
+    'Tizen 5.x startup credentials, HTTP identity and pairing cancellation must not depend on WASM');
+  assert.ok(engineApiHeader.includes('ml_engine_stun(char **external_ipv4)') &&
+    engineApiHeader.includes('ml_engine_wake_on_lan(const char *mac_address)') &&
+    engineUiSource.includes('int ml_engine_stun(char **external_ipv4)') &&
+    engineUiSource.includes('int ml_engine_wake_on_lan(const char *mac_address)') &&
+    engineApiCs.includes('Bind<StunFn>(resolve, "ml_engine_stun")') &&
+    engineApiCs.includes('Bind<WakeOnLanFn>(resolve, "ml_engine_wake_on_lan")') &&
+    hostProtocol.includes('case "stun":') &&
+    hostProtocol.includes('case "wake_on_lan":'),
+    'the native engine ABI and WMP protocol must implement STUN and Wake-on-LAN');
 
   const resumeStart = utilsJs.indexOf('resumeApp: function(');
   const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);

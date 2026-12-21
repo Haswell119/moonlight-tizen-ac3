@@ -1825,8 +1825,17 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()') &&
     settingsJs.includes('loadHTTPCerts();') &&
     settingsJs.includes('transport.startApplicationBackend(),') &&
-    settingsJs.includes('Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.'),
-    'Tizen 5.x startup must explicitly initialize native credentials and saved hosts without waiting for moduleDidLoad');
+    settingsJs.includes('Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.') &&
+    messagesJs.includes('function dispatchNativeOnlyMessage(method, params)') &&
+    messagesJs.includes("case 'makeCert':") &&
+    messagesJs.includes("case 'httpInit':") &&
+    messagesJs.includes("case 'openUrl':") &&
+    messagesJs.includes("case 'pair':") &&
+    messagesJs.includes("case 'STUN':") &&
+    messagesJs.includes("case 'wakeOnLan':") &&
+    messagesJs.includes("case 'cancelRequest':") &&
+    messagesJs.includes("if (isNativeOnlyBackendRequired()) {"),
+    'Tizen 5.x startup and the central message dispatcher must route all backend operations through WMP');
   assert.ok(engineApiHeader.includes('ml_engine_stun(char **external_ipv4)') &&
     engineApiHeader.includes('ml_engine_wake_on_lan(const char *mac_address)') &&
     engineUiSource.includes('int ml_engine_stun(char **external_ipv4)') &&

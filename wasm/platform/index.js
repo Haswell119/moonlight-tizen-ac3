@@ -3572,6 +3572,7 @@ function hostMenuDialog(host) {
       class: 'host-menu-button',
       'data-i18n': 'Refresh apps',
       text: t('Refresh apps'),
+      icon: 'refresh',
       disabled: !host.online,
       action: function() {
         // Refresh the list of apps for the target host
@@ -3585,6 +3586,7 @@ function hostMenuDialog(host) {
       class: 'host-menu-button',
       'data-i18n': 'Wake PC',
       text: t('Wake PC'),
+      icon: 'power_settings_new',
       disabled: host.online,
       action: function() {
         // Check if MAC is randomized
@@ -3602,6 +3604,7 @@ function hostMenuDialog(host) {
       class: 'host-menu-button',
       'data-i18n': 'Delete PC',
       text: t('Delete PC'),
+      icon: 'delete_forever',
       action: function() {
         // Remove the selected host from the list
         setTimeout(() => deleteHostDialog(host), 100);
@@ -3612,6 +3615,7 @@ function hostMenuDialog(host) {
       class: 'host-menu-button',
       'data-i18n': 'Network Test',
       text: t('Network Test'),
+      icon: 'network_check',
       disabled: !host.online || !host.paired,
       action: function() {
         // Open the network test after the host menu has been dismissed.
@@ -3623,6 +3627,8 @@ function hostMenuDialog(host) {
       class: 'host-menu-button',
       'data-i18n': 'View Details',
       text: t('View Details'),
+      icon: 'info',
+      iconClass: 'material-symbols-outlined',
       action: function() {
         // View details of the selected host
         setTimeout(() => hostDetailsDialog(host), 100);
@@ -3635,10 +3641,18 @@ function hostMenuDialog(host) {
     var hostMenuDialogOption = $('<button>', {
       type: 'button',
       id: menuOption.id,
-      class: 'mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect',
-      text: menuOption.text,
+      class: 'host-menu-button mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect',
       disabled: menuOption.disabled || false
     });
+    $('<i>', {
+      class: 'host-menu-button-icon ' + (menuOption.iconClass || 'material-icons'),
+      text: menuOption.icon,
+      'aria-hidden': 'true'
+    }).appendTo(hostMenuDialogOption);
+    $('<span>', {
+      class: 'host-menu-button-label',
+      text: menuOption.text
+    }).appendTo(hostMenuDialogOption);
     // Trigger the action if the Option button is pressed
     hostMenuDialogOption.off('click');
     hostMenuDialogOption.click(function() {

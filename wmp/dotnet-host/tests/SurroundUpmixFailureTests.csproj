@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../SurroundUpmixFailureCoordinator.cs" Link="SurroundUpmixFailureCoordinator.cs" />
+    <Compile Include="../ManualLoader.cs" Link="ManualLoader.cs" />
     <Compile Include="../SurroundUpmixPendingRequestDispatcher.cs" Link="SurroundUpmixPendingRequestDispatcher.cs" />
     <Compile Include="Program.cs" />
   </ItemGroup>

@@ -66,11 +66,11 @@ namespace MoonlightWmpHost
             lock (ExitGate)
             {
                 _persistentLifetime = persistent;
-                if (persistent)
-                {
-                    _exitDeferred = false;
-                    _exitPending = false;
-                }
+                // Enabling or explicitly ending the application lifetime starts
+                // a fresh exit policy; do not carry a previous stream's deferral
+                // into the final WebApp shutdown.
+                _exitDeferred = false;
+                _exitPending = false;
             }
             Lifecycle("persistent_lifetime_configured", persistent ? "enabled" : "disabled");
         }

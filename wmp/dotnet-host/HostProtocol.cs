@@ -1879,6 +1879,7 @@ namespace MoonlightWmpHost
                 ", audioSync=" + DiagnosticArgument(bundle, "audioSync", false) +
                 ", videoSync=" + DiagnosticArgument(bundle, "videoSync", false) +
                 ", opticalOutputEnabled=" + DiagnosticArgument(bundle, "opticalOutputEnabled", false) +
+                ", engineVariant=" + DiagnosticArgument(bundle, "engineVariant", false) +
                 ", audioPlaybackMode=" + DiagnosticArgument(bundle, "audioPlaybackMode", false) +
                 ", debugMode=" + DiagnosticArgument(bundle, "debugMode", false) +
                 ", deferExitUntilReleased=" + DiagnosticArgument(bundle, "deferExitUntilReleased", false));

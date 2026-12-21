@@ -144,12 +144,19 @@ jobs:
             moonlight-web-ccache-${{ runner.os }}-
 
 
-      - name: Restore native ARM32 FFmpeg build cache
-        id: restore-ffmpeg-arm-cache
+      - name: Restore native ARM32 FFmpeg legacy build cache
+        id: restore-ffmpeg-arm-legacy-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-5.0-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-5.0-gcc6.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+
+      - name: Restore native ARM32 FFmpeg Tizen 10 build cache
+        id: restore-ffmpeg-arm-tizen10-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ffmpeg-arm-tizen10-install
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-10-gcc14.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
       - name: Build WMP engine and .NET ServiceApp inside optimized v6 image
         shell: bash
@@ -208,6 +215,7 @@ jobs:
               MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" OUT=/runner-temp/wmp-deps-build JOBS=2 bash wmp/engine/build/build-deps-lib.sh
               export FFMPEG_ARM_PREFIX=/runner-temp/ffmpeg-arm-install
               export FFMPEG_ARM_WORK_DIR=/runner-temp/ffmpeg-arm-build
+              export FFMPEG_ARM_BUILD_TAG=tizen50-gcc6.2
               bash scripts/build-ffmpeg-arm.sh
               MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" FFMPEG_ARM_PREFIX="$FFMPEG_ARM_PREFIX" DEPSBUILD=/runner-temp/wmp-deps-build OUT=/runner-temp/wmp-engine-legacy WMP_ENGINE_BASENAME=libmlengine_legacy.so WMP_ENGINE_SONAME=libmlengine_legacy.so WMP_MAX_GLIBC_VERSION=2.24 BUILD_VARIANT=${{ matrix.build_variant }} WMP_MLT_TRACE=${{ matrix.enable_native_traces }} bash wmp/engine/mlclient/build-engine-so.sh
               echo "::group::WMP ARM ccache statistics"
@@ -219,6 +227,18 @@ jobs:
               T10_PREFIX="$(basename "$WMP_TIZEN10_CC")"
               T10_PREFIX="${T10_PREFIX%gcc}"
               for tool in g++ ar nm objdump; do test -x "$T10_BIN/${T10_PREFIX}$tool"; done
+              export WMP_ARM_TOOLCHAIN_DIR="$T10_BIN"
+              export WMP_ARM_CC="$WMP_TIZEN10_CC"
+              export WMP_ARM_CXX="$T10_BIN/${T10_PREFIX}g++"
+              export WMP_ARM_AR="$T10_BIN/${T10_PREFIX}ar"
+              export WMP_ARM_NM="$T10_BIN/${T10_PREFIX}nm"
+              export WMP_ARM_RANLIB="$T10_BIN/${T10_PREFIX}ranlib"
+              export WMP_ARM_CROSS_PREFIX="$T10_BIN/${T10_PREFIX}"
+              export WMP_ARM_SYSROOT="$WMP_TIZEN10_SYSROOT"
+              export FFMPEG_ARM_PREFIX=/runner-temp/ffmpeg-arm-tizen10-install
+              export FFMPEG_ARM_WORK_DIR=/runner-temp/ffmpeg-arm-tizen10-build
+              export FFMPEG_ARM_BUILD_TAG=tizen10-gcc14.2
+              bash scripts/build-ffmpeg-arm.sh
               MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" WMP_ARM_CC="$WMP_TIZEN10_CC" WMP_ARM_CXX="$T10_BIN/${T10_PREFIX}g++" WMP_ARM_AR="$T10_BIN/${T10_PREFIX}ar" WMP_ARM_NM="$T10_BIN/${T10_PREFIX}nm" WMP_ARM_OBJDUMP="$T10_BIN/${T10_PREFIX}objdump" WMP_ARM_TOOLCHAIN_DIR="$T10_BIN" WMP_ARM_SYSROOT="$WMP_TIZEN10_SYSROOT" WMP_ENGINE_BASENAME=libmlengine_tizen10.so WMP_ENGINE_SONAME=libmlengine_tizen10.so WMP_MAX_GLIBC_VERSION=2.40 FFMPEG_ARM_PREFIX="$FFMPEG_ARM_PREFIX" DEPSBUILD=/runner-temp/wmp-deps-build OUT=/runner-temp/wmp-engine-tizen10 BUILD_VARIANT=${{ matrix.build_variant }} WMP_MLT_TRACE=${{ matrix.enable_native_traces }} bash wmp/engine/mlclient/build-engine-so.sh
               for engine in /runner-temp/wmp-engine-legacy/libmlengine_legacy.so /runner-temp/wmp-engine-tizen10/libmlengine_tizen10.so; do
                 test -s "$engine"
@@ -230,12 +250,19 @@ jobs:
               cp /runner-temp/wmp-engine-tizen10/libmlengine_tizen10.so wmp/dotnet-host/lib/
               echo "Both legacy Tizen 5-9 and Tizen 10 native WMP engines built."
             '
-      - name: Save native ARM32 FFmpeg build cache
-        if: success() && steps.restore-ffmpeg-arm-cache.outputs.cache-hit != 'true'
+      - name: Save native ARM32 FFmpeg legacy build cache
+        if: success() && steps.restore-ffmpeg-arm-legacy-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-5.0-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-5.0-gcc6.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+
+      - name: Save native ARM32 FFmpeg Tizen 10 build cache
+        if: success() && steps.restore-ffmpeg-arm-tizen10-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ffmpeg-arm-tizen10-install
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-10-gcc14.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
       - name: Restore compiler cache ownership after WMP build
         if: always()

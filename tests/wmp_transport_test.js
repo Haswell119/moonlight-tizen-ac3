@@ -23,6 +23,9 @@ const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
 const styleCss = fs.readFileSync(path.join(__dirname, '../wasm/static/css/style.css'), 'utf8');
+const streamingEngineDescriptionKey = 'Tizen 5.0 and 5.5 require the Native streaming engine. The WASM streaming engine is not used on these platforms.';
+const streamingEngineLocales = ['en-US', 'es-ES', 'de-DE', 'fr-FR', 'it-IT', 'pt-BR', 'ru-RU'].map(locale =>
+  JSON.parse(fs.readFileSync(path.join(__dirname, '../wasm/static/locales/' + locale + '.json'), 'utf8')));
 const navigationJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
@@ -153,6 +156,12 @@ assert.ok(settingsJs.includes("const defaultStreamingEngine = isNativeStreamingE
   'restoring defaults on native-only platforms must retain the native engine and its compatible audio route');
 assert.ok(indexHtml.includes('id="streamingEngineDescription"'),
   'the streaming-engine description must be addressable for platform-specific localization');
+assert.ok(settingsJs.includes("selector.classList.toggle('mdl-button--disabled', nativeOnly)") &&
+  settingsJs.includes("selector.setAttribute('aria-disabled', nativeOnly ? 'true' : 'false')") &&
+  settingsJs.includes("selector.setAttribute('tabindex', nativeOnly ? '-1' : '0')"),
+  'the disabled engine selector must use MDL disabled styling and be removed from keyboard focus');
+assert.ok(streamingEngineLocales.every(locale => typeof locale[streamingEngineDescriptionKey] === 'string'),
+  'the native-only streaming-engine explanation must be translated in every supported locale');
 assert.ok(packageScript.includes('libmlengine_legacy.so') &&
   packageScript.includes('libmlengine_tizen10.so') &&
   manifestNormalizer.includes('libmlengine_legacy.so') &&

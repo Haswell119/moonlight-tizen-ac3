@@ -2,12 +2,6 @@ name: WMP .NET host harness
 
 on:
   workflow_dispatch:
-    inputs:
-      source_ref:
-        description: "Branch containing the WMP .NET host harness"
-        required: true
-        default: canary
-        type: string
 
 permissions:
   contents: read
@@ -19,10 +13,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
-      - name: Check out harness source
+      - name: Check out selected branch
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_ref }}
           fetch-depth: 1
 
       - name: Log in to GitHub Container Registry

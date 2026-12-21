@@ -8790,10 +8790,16 @@ function setSurroundUpmixEnabled(enabled) {
 function requestManualStreamStop() {
   // Both engines use the same visual closing transition. Only the final stop
   // command differs: WMP must stop through its native Common C session owner.
-  var isWmpStream = (isNativeStreamingEngineRequired() ||
-    window.getStreamingEngineState().active === 'ESPLUSPLAYER') &&
+  var nativeOnlyPlatform = isNativeStreamingEngineRequired();
+  var nativeStreamSelected = nativeOnlyPlatform ||
+    window.getStreamingEngineState().active === 'ESPLUSPLAYER';
+  var isWmpStream = nativeStreamSelected &&
     window.ESPlusPlayerTransport &&
     typeof window.ESPlusPlayerTransport.stopStream === 'function';
+  if (nativeStreamSelected && !isWmpStream) {
+    console.error('[stream] Native stream stop is unavailable; refusing to call the WASM stop path.');
+    return;
+  }
   if (isWmpStream && window._manualStreamStopRequested) return;
   if (isWmpStream) window._manualStreamStopRequested = true;
 

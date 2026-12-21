@@ -1582,6 +1582,25 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     font-size: 1.4rem;
     letter-spacing: 0.5px;
 }
+
+/* Host action buttons: larger touch targets with a leading action icon. */
+.host-menu-button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    box-sizing: border-box;
+    min-height: 56px;
+    padding: 12px 18px;
+}
+.host-menu-button-icon {
+    flex-shrink: 0;
+    margin-right: 10px;
+    font-size: 22px;
+}
+.host-menu-button-label {
+    flex: 1;
+}
 #continueWarning {
     display: none;
 }

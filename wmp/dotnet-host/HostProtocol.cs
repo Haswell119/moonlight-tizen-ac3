@@ -1112,7 +1112,16 @@ namespace MoonlightWmpHost
                             JsonQuote(_ready ? "ready" : "initializing") + "}");
                         return;
                     case "get_status":
+                        SendStatus(appId, remotePort, id);
+                        return;
                     case "probe_esplus":
+                        if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+                        {
+                            Respond(appId, remotePort, id, "error",
+                                "{\"error\":\"native_engine_unavailable\",\"detail\":" +
+                                JsonQuote(_loadError) + "}");
+                            return;
+                        }
                         SendStatus(appId, remotePort, id);
                         return;
                     case "get_logs":
@@ -1129,7 +1138,7 @@ namespace MoonlightWmpHost
                         ToggleStats(appId, remotePort, id);
                         return;
                     case "get_surround_upmix_status":
-                        GetSurroundUpmixStatus(appId, remotePort, id);
+                        GetSurroundUpmixStatus(bundle, appId, remotePort, id);
                         return;
                     case "set_surround_upmix_enabled":
                         SetSurroundUpmixEnabled(bundle, appId, remotePort, id);
@@ -1165,6 +1174,11 @@ namespace MoonlightWmpHost
         private static void HandleNativeHttpCommand(
             string command, Bundle bundle, string appId, string remotePort, string id)
         {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
             EngineApi engine = _engine;
             if (engine == null)
             {
@@ -1357,8 +1371,13 @@ namespace MoonlightWmpHost
             });
         }
 
-        private static void GetSurroundUpmixStatus(string appId, string remotePort, string id)
+        private static void GetSurroundUpmixStatus(Bundle bundle, string appId, string remotePort, string id)
         {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
             EngineApi engine = _engine;
             if (engine == null)
             {
@@ -1371,6 +1390,11 @@ namespace MoonlightWmpHost
 
         private static void SetSurroundUpmixEnabled(Bundle bundle, string appId, string remotePort, string id)
         {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
             EngineApi engine = _engine;
             if (engine == null)
             {

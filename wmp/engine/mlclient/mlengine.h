@@ -42,6 +42,8 @@ int   ml_engine_open_url_with_context(const char *url, const char *ppk, void *co
 int  ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,
                     char **server_cert_pem);
 void ml_engine_cancel_request(void);
+int  ml_engine_stun(char **external_ipv4);
+int  ml_engine_wake_on_lan(const char *mac_address);
 int  ml_engine_start_session(const char *host, int width, int height, int fps, int bitrate_kbps,
                              const char *rikey_hex, int rikeyid, const char *app_version,
                              const char *gfe_version, const char *rtsp_url,

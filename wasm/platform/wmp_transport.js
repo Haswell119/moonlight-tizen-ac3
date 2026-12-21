@@ -24,6 +24,7 @@
   var connectPromise = null;
   var connectionReady = false;
   var applicationLifetimeActive = false;
+  var applicationBackendStartPromise = null;
   var applicationShutdownPromise = null;
   var nextRequestId = 0;
   var pending = Object.create(null);
@@ -2064,8 +2065,9 @@
           return request('probe_esplus');
         }).then(validatePreflightStatus);
       }
+      if (applicationBackendStartPromise) return applicationBackendStartPromise;
 
-      return connect(true).then(function() {
+      var startOperation = connect(true).then(function() {
         return request('set_app_lifetime', {persistent: true});
       }).then(function() {
         applicationLifetimeActive = true;
@@ -2082,6 +2084,14 @@
           throw error;
         });
       });
+
+      applicationBackendStartPromise = startOperation.then(function(value) {
+        return value;
+      }, function(error) {
+        applicationBackendStartPromise = null;
+        throw error;
+      });
+      return applicationBackendStartPromise;
     },
     prepare: function() {
       // A native-only Tizen 5.x app owns WMP for its whole lifetime; streaming
@@ -2094,12 +2104,20 @@
     },
     shutdownApplicationBackend: function() {
       if (applicationShutdownPromise) return applicationShutdownPromise;
+      if (applicationBackendStartPromise && !applicationLifetimeActive) {
+        return applicationBackendStartPromise.then(function() {
+          return global.ESPlusPlayerTransport.shutdownApplicationBackend();
+        }, function() {
+          return global.ESPlusPlayerTransport.abortPreparedStartup();
+        });
+      }
       if (!applicationLifetimeActive) {
         return global.ESPlusPlayerTransport.abortPreparedStartup();
       }
 
       applicationShutdownPromise = request('shutdown_app').then(function() {
         applicationLifetimeActive = false;
+        applicationBackendStartPromise = null;
         close();
         return global.ESPlusPlayerTransport.waitForTermination(5000);
       }).then(function() {
@@ -2107,6 +2125,7 @@
         return true;
       }, function(error) {
         applicationLifetimeActive = false;
+        applicationBackendStartPromise = null;
         close();
         applicationShutdownPromise = null;
         throw error;

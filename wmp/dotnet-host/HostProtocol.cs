@@ -2085,17 +2085,21 @@ namespace MoonlightWmpHost
                 try
                 {
                     Thread worker;
+                    bool sessionWasActive;
                     lock (Gate)
                     {
                         worker = _worker;
-                        if (_workerActive) _stopRequested = true;
+                        sessionWasActive = _workerActive;
+                        if (sessionWasActive) _stopRequested = true;
                     }
 
                     if (worker != null && worker != Thread.CurrentThread && worker.IsAlive)
                         worker.Join();
 
                     NativeHttpIdle.WaitOne();
-                    if (_engine != null)
+                    // RunSession owns Stop() when it had to terminate an active
+                    // stream. Only stop directly when the service was already idle.
+                    if (!sessionWasActive && _engine != null)
                     {
                         try { _engine.Stop(); }
                         catch (Exception ex) { Log.Error("WMP application shutdown engine stop failed: " + ex); }

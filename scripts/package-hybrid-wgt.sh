@@ -119,7 +119,7 @@ cp ambilight-service/TizenAmbilight.csproj "$service_project/AmbilightService.cs
 cat > "$service_project/tizen_dotnet_project.yaml" <<YAML
 csproj_file: AmbilightService.csproj
 profile: tv-samsung
-api_version: "6.0"
+api_version: "5.0"
 build_type: $DOTNET_BUILD_CONFIGURATION
 signing_profile: Moonlight
 files:
@@ -186,19 +186,20 @@ config = ET.parse(config_path).getroot()
 version = config.get("version")
 if not version:
     raise SystemExit("Moonlight config.xml has no package version")
-if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "6.0":
-    raise SystemExit("WMP .NET package must target Tizen 6.0 / API 8")
+if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "5.0":
+    raise SystemExit("WMP .NET package must target Tizen 5.0 / API 5")
 manifest.set("version", version)
 manifest_tree.write(manifest_path, encoding="UTF-8", xml_declaration=True)
 print(f"WMP Tizen Core project manifest version synchronized to {version}.")
 PY
-test -s wmp/dotnet-host/lib/libmlengine.so
+test -s wmp/dotnet-host/lib/libmlengine_legacy.so
+test -s wmp/dotnet-host/lib/libmlengine_tizen10.so
 mkdir -p "$wmp_service_project/res/lib"
-cp wmp/dotnet-host/lib/libmlengine.so "$wmp_service_project/res/lib/libmlengine.so"
+cp wmp/dotnet-host/lib/libmlengine_legacy.so wmp/dotnet-host/lib/libmlengine_tizen10.so "$wmp_service_project/res/lib/"
 cat > "$wmp_service_project/tizen_dotnet_project.yaml" <<YAML
 csproj_file: WmpService.csproj
 profile: tv-samsung
-api_version: "6.0"
+api_version: "5.0"
 build_type: $DOTNET_BUILD_CONFIGURATION
 signing_profile: Moonlight
 files:
@@ -212,7 +213,8 @@ files:
   - ManualLoader.cs
   - WmpSupervisor.cs
   - tizen-manifest.xml
-  - res/lib/libmlengine.so
+  - res/lib/libmlengine_legacy.so
+  - res/lib/libmlengine_tizen10.so
   - shared/res/WmpService.png
 deps: []
 YAML
@@ -277,9 +279,9 @@ run_tz "build-hybrid" "$TIZEN_CORE_CLI" build -w "$web_project" -s Moonlight -b 
 run_tz "build-wmp-service" "$TIZEN_CORE_CLI" build -w "$wmp_service_project" -s Moonlight -b "$DOTNET_BUILD_CONFIGURATION"
 
 # Collect the signed TPKs for the final hybrid pack from the selected .NET configuration.
-mapfile -t service_pkgs < <(find "$service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen80" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
+mapfile -t service_pkgs < <(find "$service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
 if (( ${#service_pkgs[@]} != 1 )); then
-  echo "::error::Expected exactly one Ambilight Tizen 6.0 / API 8 service TPK; found ${#service_pkgs[@]}."
+  echo "::error::Expected exactly one Ambilight Tizen 5.0 / API 5 service TPK; found ${#service_pkgs[@]}."
   printf '%s\\n' "${service_pkgs[@]}"
   exit 1
 fi
@@ -295,9 +297,9 @@ if [[ "$stub_sha" != "f064b7f6eaa3affbc229433179889228cd205fb53226cbf104f8012c3e
 fi
 echo "Verified upstream libtzcapturec.so in Ambilight TPK: $stub_sha"
 
-mapfile -t wmp_pkgs < <(find "$wmp_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen80" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
+mapfile -t wmp_pkgs < <(find "$wmp_service_project/bin/$DOTNET_BUILD_CONFIGURATION/tizen50" -type f -name '*.tpk' -not -path '*/obj/*' | sort)
 if (( ${#wmp_pkgs[@]} != 1 )); then
-  echo "::error::Expected exactly one WMP Tizen 6.0 / API 8 service TPK; found ${#wmp_pkgs[@]}."
+  echo "::error::Expected exactly one WMP Tizen 5.0 / API 5 service TPK; found ${#wmp_pkgs[@]}."
   printf '%s\\n' "${wmp_pkgs[@]}"
   exit 1
 fi
@@ -309,17 +311,17 @@ import sys, zipfile
 import xml.etree.ElementTree as ET
 with zipfile.ZipFile(sys.argv[1]) as package:
     names = set(package.namelist())
-    required = {"bin/MoonlightHost.dll", "res/lib/libmlengine.so", "shared/res/WmpService.png", "tizen-manifest.xml"}
+    required = {"bin/MoonlightHost.dll", "res/lib/libmlengine_legacy.so", "res/lib/libmlengine_tizen10.so", "shared/res/WmpService.png", "tizen-manifest.xml"}
     missing = sorted(required - names)
     if missing:
         raise SystemExit("WMP TPK is missing: " + ", ".join(missing))
-    if not package.read("bin/MoonlightHost.dll") or not package.read("res/lib/libmlengine.so"):
+    if not package.read("bin/MoonlightHost.dll") or not package.read("res/lib/libmlengine_legacy.so") or not package.read("res/lib/libmlengine_tizen10.so"):
         raise SystemExit("WMP TPK contains an empty managed host or engine library")
     manifest = ET.fromstring(package.read("tizen-manifest.xml"))
     apps = [n for n in manifest.iter() if n.tag.endswith("service-application")]
     app_by_id = {app.get("appid"): app for app in apps}
     expected_ids = {"MoonLightS.WmpService", "MoonLightS.WmpSupervisor"}
-    if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "6.0":
+    if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "5.0":
         raise SystemExit("WMP TPK must target Tizen 6.0 / API 8")
     if len(apps) != 2 or set(app_by_id) != expected_ids:
         raise SystemExit(
@@ -327,7 +329,7 @@ with zipfile.ZipFile(sys.argv[1]) as package:
             f"found {sorted(app_by_id)!r}"
         )
     for app_id, app in app_by_id.items():
-        if app.get("exec") != "MoonlightHost.dll" or app.get("type") != "dotnet" or app.get("api-version") != "8":
+        if app.get("exec") != "MoonlightHost.dll" or app.get("type") != "dotnet" or app.get("api-version") != "5":
             raise SystemExit(f"WMP TPK service {app_id} must use the Tizen API 8 .NET host")
         if not any(
             n.tag.endswith("background-category") and n.get("value") == "background-network"
@@ -472,9 +474,10 @@ PY
 
   # Verify the managed WMP service and its private engine payload are present.
   test -s "$project/bin/MoonlightHost.dll"
-  test -s "$project/res/lib/libmlengine.so"
+  test -s "$project/res/lib/libmlengine_legacy.so"
+  test -s "$project/res/lib/libmlengine_tizen10.so"
 
-  # 3. Keep the Web installation floor at Tizen 5.5 and explicitly
+  # 3. Keep the Web installation floor at Tizen 5.0 and explicitly
   #    merge both service-application declarations into the outer manifest.
   #    Tizen Core embeds the referenced TPK payloads, but does not merge
   #    every referenced service application into this manifest.
@@ -569,7 +572,8 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     required = {
         "config.xml", "tizen-manifest.xml", "author-signature.xml",
         "signature1.xml", "bin/MoonlightAmbilight.dll", "res/libtzcapturec.so",
-        "bin/MoonlightHost.dll", "res/lib/libmlengine.so",
+        "bin/MoonlightHost.dll", "res/lib/libmlengine_legacy.so",
+        "res/lib/libmlengine_tizen10.so",
         "shared/res/WmpService.png",
         "res/wgt/config.xml", "res/wgt/index.html",
         "res/wgt/moonlight-wasm.js", "res/wgt/moonlight-wasm.wasm",
@@ -616,7 +620,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
             "Final hybrid manifest must declare Ambilight, WMP and its independent supervisor; "
             f"found {service_app_ids!r}"
         )
-    if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "5.5":
+    if manifest.get("package") != "MoonLightS" or manifest.get("api-version") != "5.0":
         raise SystemExit("Final hybrid package identity/API floor changed")
     root_metadata = {
         "author": "Moonlight Tizen",
@@ -632,7 +636,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     service_apps = {node.get("appid"): node for node in service_app_nodes}
     ambilight_app = service_apps["MoonLightS.MoonlightAmbilight"]
     expected_ambilight = {
-        "api-version": "8",
+        "api-version": "5",
         "exec": "MoonlightAmbilight.dll",
         "type": "dotnet",
         "nodisplay": "true",
@@ -654,7 +658,7 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
     wmp_app = service_apps["MoonLightS.WmpService"]
     expected_wmp = {
         "exec": "MoonlightHost.dll",
-        "api-version": "8",
+        "api-version": "5",
         "nodisplay": "true",
         "on-boot": "false",
         "auto-restart": "false",
@@ -766,31 +770,33 @@ with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path)
 PY
 
   # Validate the native engine from the final signed WGT.
-  local engine="$signature_check/res/lib/libmlengine.so"
+  for engine_name in libmlengine_legacy.so libmlengine_tizen10.so; do
+    local engine="$signature_check/res/lib/$engine_name"
   local symbols="$RUNNER_TEMP/$name-engine-symbols.txt"
   local elf_header="$RUNNER_TEMP/$name-engine-elf-header.txt"
   if ! nm -D --defined-only "$engine" > "$symbols"; then
-    echo "::error::nm failed for libmlengine.so in $output."
+    echo "::error::nm failed for $engine_name in $output."
     return 1
   fi
   if ! grep -Eq 'ml_engine_get_surround_upmix_failure_code$' "$symbols"; then
-    echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $output."
+    echo "::error::Required export ml_engine_get_surround_upmix_failure_code is missing from $engine_name in $output."
     return 1
   fi
   echo "PASS: required native export found in $output."
   if ! readelf -h "$engine" > "$elf_header"; then
-    echo "::error::readelf failed for libmlengine.so in $output."
+    echo "::error::readelf failed for $engine_name in $output."
     return 1
   fi
   if ! grep -Eq 'Class:[[:space:]]+ELF32' "$elf_header"; then
-    echo "::error::libmlengine.so in $output is not ELF32."
+    echo "::error::$engine_name in $output is not ELF32."
     return 1
   fi
   if ! grep -Eq 'Machine:[[:space:]]+ARM([[:space:]]|$)' "$elf_header"; then
-    echo "::error::libmlengine.so in $output is not ARM."
+    echo "::error::$engine_name in $output is not ARM."
     return 1
   fi
-  echo "PASS: ELF32 / ARM verified in $output."
+  echo "PASS: ELF32 / ARM verified for $engine_name in $output."
+  done
 }
 
 mkdir -p "$RUNNER_TEMP/hybrid-output"

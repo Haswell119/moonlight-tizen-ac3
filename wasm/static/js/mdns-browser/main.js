@@ -19,6 +19,37 @@
  * re-enable the original findNvService() and replace this function with a
  * call to sendMessage('startMdnsDiscovery').
  */
+function probeSubnetHost(ip, timeoutMs, signal) {
+  var nativeOnly = window.MoonlightPlatformProbe &&
+    typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+    window.MoonlightPlatformProbe.requiresNativeStreamingEngine();
+
+  if (nativeOnly) {
+    var transport = window.ESPlusPlayerTransport;
+    if (!transport || typeof transport.probeHost !== 'function') {
+      return Promise.resolve({ok: false});
+    }
+    if (signal && signal.aborted) return Promise.resolve({ok: false});
+    return transport.probeHost(ip, 47989, timeoutMs || 1000).then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      return {ok: !!(response && response.status === 'ok' && payload.reachable === true)};
+    }, function() {
+      return {ok: false};
+    });
+  }
+
+  var options = signal ? {signal: signal} : {};
+  try {
+    return fetch('http://' + ip + ':47989/serverinfo', options).then(function(response) {
+      return {ok: !!(response && response.ok)};
+    }, function() {
+      return {ok: false};
+    });
+  } catch (error) {
+    return Promise.resolve({ok: false});
+  }
+}
+
 function findNvService(ipString) {
   // Discovery is IPv4-only: Tizen has no mDNS/NetBIOS/local DNS to resolve
   // .local hostnames, and the HTTP subnet scanner only produces IPv4 addresses.
@@ -249,7 +280,7 @@ function startManualSubnetScanner() {
         }, { once: true });
       }
       try {
-        fetch('http://' + ip + ':47989/serverinfo', requestController ? { signal: requestController.signal } : {})
+        probeSubnetHost(ip, 1000, requestController ? requestController.signal : null)
           .then(completeRequest, function() { completeRequest(null); });
       } catch (error) {
         completeRequest(null);
@@ -476,8 +507,7 @@ function startAutoWolSubnetScanner(targetHost, operation) {
       }
 
       try {
-        fetch('http://' + ip + ':47989/serverinfo',
-          requestController ? { signal: requestController.signal } : {})
+        probeSubnetHost(ip, 1000, requestController ? requestController.signal : null)
           .then(completeRequest, function() { completeRequest(null); });
       } catch (error) {
         completeRequest(null);
@@ -714,7 +744,7 @@ function startSubnetScanner(excludedIPs, trackDiscoveryResults) {
         }, 1000);
 
         try {
-          fetch('http://' + ip + ':47989/serverinfo', localAbort ? { signal: localAbort.signal } : {})
+          probeSubnetHost(ip, 1000, localAbort ? localAbort.signal : null)
             .then(function(res) {
               finishRequest(res);
             })

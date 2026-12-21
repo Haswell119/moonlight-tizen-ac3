@@ -158,7 +158,8 @@ assert.ok(indexHtml.includes('id="streamingEngineDescription"'),
   'the streaming-engine description must be addressable for platform-specific localization');
 assert.ok(settingsJs.includes("selector.classList.toggle('mdl-button--disabled', nativeOnly)") &&
   settingsJs.includes("selector.setAttribute('aria-disabled', nativeOnly ? 'true' : 'false')") &&
-  settingsJs.includes("selector.setAttribute('tabindex', nativeOnly ? '-1' : '0')"),
+  settingsJs.includes("selector.setAttribute('tabindex', nativeOnly ? '-1' : '0')") &&
+  settingsJs.includes("selector.setAttribute('data-i18n', 'Native engine')"),
   'the disabled engine selector must use MDL disabled styling and be removed from keyboard focus');
 var attachListenersStart = settingsJs.indexOf('function attachListeners()');
 var earlyNativeSelectorLock = settingsJs.indexOf("updateStreamingEngineSelectorAvailability('ESPLUSPLAYER')", attachListenersStart);

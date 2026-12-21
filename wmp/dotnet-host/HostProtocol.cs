@@ -193,6 +193,7 @@ namespace MoonlightWmpHost
         private sealed class StartRequest
         {
             internal string Host;
+            internal string EngineVariant;
             internal string Rikey;
             internal string AppVersion;
             internal string GfeVersion;
@@ -510,6 +511,7 @@ namespace MoonlightWmpHost
             invalidField = null;
             var value = new StartRequest();
             value.Host = Arg(bundle, "host");
+            value.EngineVariant = Arg(bundle, "engineVariant");
             value.Rikey = Arg(bundle, "rikey");
             value.AppVersion = Arg(bundle, "appVer") ?? String.Empty;
             value.GfeVersion = Arg(bundle, "gfeVer") ?? String.Empty;
@@ -541,7 +543,9 @@ namespace MoonlightWmpHost
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
-            if (!TryUInt(Arg(bundle, "sessionId"), out value.SessionId) || value.SessionId == 0)
+            if (value.EngineVariant != "legacy" && value.EngineVariant != "tizen10")
+                invalidField = "engineVariant";
+            else if (!TryUInt(Arg(bundle, "sessionId"), out value.SessionId) || value.SessionId == 0)
                 invalidField = "sessionId";
             else if (!TryBool(Arg(bundle, "audioEnabled"), out value.AudioEnabled))
                 invalidField = "audioEnabled";
@@ -1869,6 +1873,31 @@ namespace MoonlightWmpHost
                     "{\"error\":\"service_not_ready\"}");
                 return;
             }
+
+            StartRequest request;
+            string invalidField;
+            if (!ParseStart(bundle, out request, out invalidField))
+            {
+                // Log only the rejected field name; never expose session secrets.
+                Log.Error("WMP_LIFECYCLE start_session_rejected reason=invalid_start_arguments field=" + invalidField);
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"invalid_start_arguments\",\"field\":" +
+                    JsonQuote(invalidField) + "}");
+                return;
+            }
+
+            // The main WebApp selects the ABI from the platform-version probe.
+            // Load exactly that packaged image only after the request reaches the
+            // already-listening service, then keep that image fixed for this process.
+            if (!App.InitializeEngine(request.EngineVariant))
+            {
+                string detail = _loadError ?? "requested backend does not match the loaded engine";
+                Log.Error("WMP_LIFECYCLE start_session_rejected reason=engine_unavailable backend=" +
+                    request.EngineVariant + " detail=" + detail);
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"engine_unavailable\",\"detail\":" + JsonQuote(detail) + "}");
+                return;
+            }
             if (_engine == null)
             {
                 Log.Error("WMP_LIFECYCLE start_session_rejected reason=engine_unavailable detail=" + (_loadError ?? "<none>"));
@@ -1881,18 +1910,6 @@ namespace MoonlightWmpHost
                 Log.Error("WMP_LIFECYCLE start_session_rejected reason=esplus_unavailable state=" + _esplusState);
                 Respond(appId, remotePort, id, "error",
                     "{\"error\":\"esplus_unavailable\"}");
-                return;
-            }
-
-            StartRequest request;
-            string invalidField;
-            if (!ParseStart(bundle, out request, out invalidField))
-            {
-                // Log only the rejected field name; never expose session secrets.
-                Log.Error("WMP_LIFECYCLE start_session_rejected reason=invalid_start_arguments field=" + invalidField);
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"invalid_start_arguments\",\"field\":" +
-                    JsonQuote(invalidField) + "}");
                 return;
             }
 

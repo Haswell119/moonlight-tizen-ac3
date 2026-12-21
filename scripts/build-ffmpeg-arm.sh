@@ -3,7 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="${WMP_DEPS:-/opt/wmp-tizen-deps}"
-TOOL_BIN="$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin"
+TOOL_BIN="${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}"
+SYSROOT="${WMP_ARM_SYSROOT:-$SYSROOT}"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_ARM_WORK_DIR:-$ROOT/ffmpeg-arm-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
@@ -14,12 +15,12 @@ CC="${WMP_ARM_CC:-$TOOL_BIN/arm-linux-gnueabi-gcc}"
 CXX="${WMP_ARM_CXX:-$TOOL_BIN/arm-linux-gnueabi-g++}"
 AR="${WMP_ARM_AR:-$TOOL_BIN/arm-linux-gnueabi-ar}"
 NM="${WMP_ARM_NM:-$TOOL_BIN/arm-linux-gnueabi-nm}"
-RANLIB="$TOOL_BIN/arm-linux-gnueabi-ranlib"
+RANLIB="${WMP_ARM_RANLIB:-$TOOL_BIN/arm-linux-gnueabi-ranlib}"
 
 for tool in "$CC" "$CXX" "$AR" "$NM" "$RANLIB"; do
   test -x "$tool" || { echo "Missing ARM toolchain executable: $tool" >&2; exit 1; }
 done
-test -s "$DEPS/sysroot/usr/include/stdio.h"
+test -s "$SYSROOT/usr/include/stdio.h"
 test -s "$SOURCE_DIR/configure" || {
   echo "Vendored FFmpeg source is missing: $SOURCE_DIR/configure" >&2
   exit 1
@@ -63,8 +64,8 @@ CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
   --enable-static \
   --disable-doc \
   --disable-extra-programs \
-  CFLAGS="$OPUS_ARCH -O2 -fPIC --sysroot=$DEPS/sysroot" \
-  LDFLAGS="--sysroot=$DEPS/sysroot"
+  CFLAGS="$OPUS_ARCH -O2 -fPIC --sysroot=$SYSROOT" \
+  LDFLAGS="--sysroot=$SYSROOT"
 make -j2
 make install
 
@@ -95,7 +96,7 @@ cd "$BUILD_SOURCE_DIR"
   --ar="$AR" \
   --nm="$NM" \
   --ranlib="$RANLIB" \
-  --sysroot="$DEPS/sysroot" \
+  --sysroot="$SYSROOT" \
   --enable-cross-compile \
   --disable-everything \
   --enable-swresample \

@@ -2200,6 +2200,10 @@
         serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
       });
     },
+    stun: function() { return request('stun'); },
+    wakeOnLan: function(macAddress) {
+      return request('wake_on_lan', {macAddress: macAddress});
+    },
     cancelRequest: function() { return request('cancel_request'); },
     ping: function() { return request('ping'); },
     getStatus: function() { return request('get_status'); },

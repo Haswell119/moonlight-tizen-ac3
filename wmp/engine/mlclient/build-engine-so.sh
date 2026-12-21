@@ -164,7 +164,15 @@ if readelf -d "$OUT/$ENGINE_BASENAME" | grep -Eq 'RELR|RELRSZ|RELRENT'; then
   echo "DT_RELR packed relocations are unsupported by ManualLoader: $ENGINE_BASENAME" >&2
   exit 1
 fi
-if ! readelf -d "$OUT/$ENGINE_BASENAME" | grep -Fq "(SONAME) Library soname: [$ENGINE_SONAME]"; then
+if ! readelf -d "$OUT/$ENGINE_BASENAME" | awk -v expected="$ENGINE_SONAME" '
+  index($0, "(SONAME)") {
+    soname = $0
+    sub(/^.*Library soname: \[/, "", soname)
+    sub(/\].*$/, "", soname)
+    if (soname == expected) found = 1
+  }
+  END { exit !found }
+'; then
   echo "Unexpected or missing DT_SONAME in $ENGINE_BASENAME (expected $ENGINE_SONAME)." >&2
   exit 1
 fi

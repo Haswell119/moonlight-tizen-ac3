@@ -1664,8 +1664,8 @@ function startDeferredNormalStartup() {
   };
 
   var startStartupWork = function() {
-    // Restore saved hosts locally after WebAssembly initialization.
-    // Keep this step silent until we know whether there are hosts to check.
+    // Restore saved hosts locally after the platform-specific streaming-engine
+    // startup decision. Keep this step silent until we know whether hosts exist.
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(runStartupWork);
     } else {

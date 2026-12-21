@@ -4,16 +4,14 @@
 set -euo pipefail
 
 OUT="$(realpath -m "${1:-/opt/wmp-tizen50-deps}")"
-# Tizen 5.0 uses the versioned TIZEN snapshot tree and explicit Base/Unified names.
-# The lowercase /snapshots/tizen/5.0-{base,unified} aliases return 404.
 SNAP="https://download.tizen.org/snapshots/TIZEN/Tizen-5.0"
-BASE="$SNAP/Tizen-5.0-Base/latest/repos/standard/packages/armv7l"
-UNIFIED="$SNAP/Tizen-5.0-Unified/latest/repos/standard/packages/armv7l"
+BASE="$SNAP/Tizen-5.0-Base/latest/repos/standard/packages"
+UNIFIED="$SNAP/Tizen-5.0-Unified/latest/repos/standard/packages"
 mkdir -p "$OUT"/{rpm,sysroot}
 declare -A LISTING
 
 pick() {
-  local dir="$1" name="$2"
+  local dir="$1" name="$2" arch="$3"
   if [[ -z "${LISTING[$dir]:-}" ]]; then
     LISTING[$dir]="$(curl -fLsS --retry 3 --retry-all-errors "$dir/" |
       grep -oE 'href="[^"]+"' | cut -d'"' -f2 | sed 's/%2B/+/g')"
@@ -22,20 +20,29 @@ pick() {
       return 1
     fi
   fi
-  awk -v prefix="$name-" 'index($0, prefix) == 1 && $0 ~ /-[0-9]/ && $0 ~ /[.]armv7l[.]rpm$/' <<<"${LISTING[$dir]}" |
-    sort -V | tail -1 || true
+  awk -v prefix="$name-" -v suffix=".$arch.rpm" '
+    index($0, prefix) == 1 &&
+    substr($0, length(prefix) + 1) ~ /^[0-9]/ &&
+    substr($0, length($0) - length(suffix) + 1) == suffix
+  ' <<<"${LISTING[$dir]}" | sort -V | tail -1 || true
 }
 
 fetch_extract() {
-  local dir="$1" name="$2" file
-  file="$(pick "$dir" "$name")"
+  local repo="$1" name="$2" file="" dir="" arch
+  # Prefer an architecture-specific RPM; fall back to noarch for packages
+  # whose Tizen 5.0 build is published independently of target architecture.
+  for arch in armv7l noarch; do
+    dir="$repo/$arch"
+    file="$(pick "$dir" "$name" "$arch")"
+    [[ -n "$file" ]] && break
+  done
   if [[ -z "$file" ]]; then
-    echo "Required Tizen 5.0 ARM package not found: $name ($dir)" >&2
+    echo "Required Tizen 5.0 package not found: $name ($repo/{armv7l,noarch})" >&2
     return 1
   fi
   local rpm="$OUT/rpm/$file"
   if [[ ! -s "$rpm" ]]; then
-    curl -fsS --retry 3 "$dir/$file" -o "$rpm"
+    curl -fLsS --retry 3 --retry-all-errors "$dir/$file" -o "$rpm"
   fi
   bsdtar -xf "$rpm" -C "$OUT/sysroot"
   echo "   $file"

@@ -12665,7 +12665,7 @@ function loadUserDataCb() {
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
     if (isNativeStreamingEngineRequired()) {
       engine = 'ESPLUSPLAYER';
-      if (previousValue.streamingEngine !== 'ESPLUSPLAYER' && previousValue.streamingEngine !== 'WMP') {
+      if (!previousValue || (previousValue.streamingEngine !== 'ESPLUSPLAYER' && previousValue.streamingEngine !== 'WMP')) {
         Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
           console.error('[audio] Could not persist the mandatory native streaming engine:', error);
         });

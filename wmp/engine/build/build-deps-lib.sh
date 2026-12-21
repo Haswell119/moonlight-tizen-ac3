@@ -9,8 +9,10 @@
 #   BPD   = backport-deps dir from fetch-backport-deps.sh
 set -e
 MLT=${MLT:?set MLT}; DEPS=${DEPS:?set DEPS (no spaces)}; BPD=${BPD:?set BPD}
-GCC=${WMP_ARM_CC:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin/arm-linux-gnueabi-gcc}
-OBJD=$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin/arm-linux-gnueabi-objdump
+TOOL_BIN=${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}
+SYSROOT=${WMP_ARM_SYSROOT:-$DEPS/sysroot}
+GCC=${WMP_ARM_CC:-$TOOL_BIN/arm-linux-gnueabi-gcc}
+OBJD=${WMP_ARM_OBJDUMP:-$TOOL_BIN/arm-linux-gnueabi-objdump}
 C=$MLT/moonlight-common-c
 CRYPTO_PREFIX=$BPD/arm-static
 
@@ -58,7 +60,7 @@ cat > "$OUT/shim/emscripten.h" <<'EOF'
 #define emscripten_log(flags, ...) fprintf(stderr, __VA_ARGS__)
 EOF
 ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
-BASE="--sysroot=$DEPS/sysroot $ARCH -O2 -fPIC"
+BASE="--sysroot=$SYSROOT $ARCH -O2 -fPIC"
 
 echo "== moonlight-common-c (core + OpenSSL PlatformCrypto) =="
 # LC_LOG: Limelog goes to the logMessage callback (the engine counts it in the ML-ERROR line),

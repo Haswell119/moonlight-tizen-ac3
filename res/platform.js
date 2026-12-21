@@ -204,3 +204,56 @@ function platformOnLoad(handler) {
     });
   }
 }
+
+// Runtime platform probe used to select the native WMP ABI before a session
+// starts. Do not infer the platform from the TV model or User-Agent: Samsung
+// supports OS upgrades on some models, and the User-Agent can change with them.
+window.MoonlightPlatformProbe = (function() {
+  var cachedInfo = null;
+  var PLATFORM_VERSION_CAPABILITY = 'http://tizen.org/feature/platform.version';
+
+  function detectPlatform() {
+    if (typeof tizen === 'undefined' || !tizen.systeminfo ||
+        typeof tizen.systeminfo.getCapability !== 'function') {
+      throw new Error('Tizen SystemInfo platform-version capability is unavailable.');
+    }
+
+    var version = String(tizen.systeminfo.getCapability(PLATFORM_VERSION_CAPABILITY) || '');
+    var match = /^(\\d+)\\.(\\d+)(?:\\.(\\d+))?/.exec(version);
+    if (!match) {
+      throw new Error('Tizen returned an invalid platform version: ' + version);
+    }
+
+    var major = Number(match[1]);
+    var minor = Number(match[2]);
+    var engineVariant;
+    if (major >= 5 && major <= 9) {
+      engineVariant = 'legacy';
+    } else if (major === 10 && minor === 0) {
+      engineVariant = 'tizen10';
+    } else {
+      throw new Error('Unsupported Tizen platform version for the native WMP engine: ' + version);
+    }
+
+    return {
+      version: version,
+      major: major,
+      minor: minor,
+      engineVariant: engineVariant
+    };
+  }
+
+  return {
+    getInfo: function() {
+      if (cachedInfo === null) cachedInfo = detectPlatform();
+      return cachedInfo;
+    },
+    getEngineVariant: function() {
+      return this.getInfo().engineVariant;
+    },
+    reset: function() {
+      cachedInfo = null;
+    }
+  };
+})();
+

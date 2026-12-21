@@ -1552,6 +1552,14 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     font-size: 1.4rem;
     letter-spacing: 0.5px;
 }
+/* Keep the exit confirmation dialog compact while separating its actions. */
+#exitAppDialog #cancelExitApp,
+#exitAppDialog #continueExitApp {
+    width: 42%;
+}
+#exitAppDialog #cancelExitApp {
+    margin-right: 24px;
+}
 /* Warning dialog buttons - side by side when both visible, full width when only closeWarning is visible */
 #warningDialog .mdl-dialog__actions #continueWarning,
 #warningDialog .mdl-dialog__actions #closeWarning {

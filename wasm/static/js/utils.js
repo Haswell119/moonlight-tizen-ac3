@@ -205,12 +205,19 @@ function _base64ToArrayBuffer(base64) {
   return bytes.buffer;
 }
 
+function requiresNativeWmpApplicationBackend() {
+  return !!(window.MoonlightPlatformProbe &&
+    typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+    window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+}
+
+
 NvHTTP.prototype = {
   getUid: function() {
     return this.isNvidiaServerSoftware ? '0123456789ABCDEF' : this.clientUid;
   },
 
-  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched) {
+  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse) {
     // Pre-flight check using native JS fetch to prevent dead IPs (like unreachable external IPs 
     // or unresolvable .local addresses) from permanently freezing the single-threaded C++ WASM network stack.
     var abortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -236,7 +243,8 @@ NvHTTP.prototype = {
 
     // Capture the transport decision while this still refers to the NvHTTP
     // instance. The fetch callback below is not bound to that instance.
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
+      this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
@@ -264,6 +272,7 @@ NvHTTP.prototype = {
           }
 
           var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
+          if (binaryResponse === true) return responseBuffer;
           var responseBytes = new Uint8Array(responseBuffer);
           var binary = '';
           for (var i = 0; i < responseBytes.length; i++) {
@@ -281,7 +290,7 @@ NvHTTP.prototype = {
 
       // EMSS and ordinary UI requests use the original authenticated WASM
       // HTTP bridge. Normal ESPlusPlayer stream requests were routed natively above.
-      var wasmRequest = sendMessage('openUrl', [url, ppkstr, false, 5000]);
+      var wasmRequest = sendMessage('openUrl', [url, ppkstr, binaryResponse === true, 5000]);
       if (typeof onRequestDispatched === 'function') {
         try {
           onRequestDispatched();
@@ -722,7 +731,10 @@ NvHTTP.prototype = {
       var url = self._baseUrlHttps + '/appasset?' + self._buildUidStr() +
         '&appid=' + encodeURIComponent(appId) + '&AssetType=2&AssetIdx=0';
       var requestStartedAt = performance.now();
-      return sendMessage('openUrl', [url, self.ppkstr, true, 5000]).then(function(buffer) {
+      var assetRequest = requiresNativeWmpApplicationBackend()
+        ? self._openUrlWithTimeout(url, self.ppkstr, null, true)
+        : sendMessage('openUrl', [url, self.ppkstr, true, 5000]);
+      return assetRequest.then(function(buffer) {
         var elapsedMs = Math.max(0, performance.now() - requestStartedAt);
         var byteLength = buffer && typeof buffer.byteLength === 'number'
           ? buffer.byteLength
@@ -859,7 +871,7 @@ NvHTTP.prototype = {
 
   getAppListWithCacheFlush: function(skipMemoryCache) {
     var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
-    var appListRequest = this._useNativeWmpStreamHttp === true
+    var appListRequest = (requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)
       ? this._openUrlWithTimeout(appListUrl, this.ppkstr)
       : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
     return appListRequest.catch(error => {
@@ -917,9 +929,11 @@ NvHTTP.prototype = {
       
       var fetchBoxArt = function() {
         // Fetch the new box art from the network
-        sendMessage('openUrl', [
-          self._baseUrlHttps + '/appasset?' + self._buildUidStr() + '&appid=' + appId + '&AssetType=2&AssetIdx=0', self.ppkstr, true
-        ]).then(function(boxArtBuffer) {
+        var boxArtUrl = self._baseUrlHttps + '/appasset?' + self._buildUidStr() + '&appid=' + appId + '&AssetType=2&AssetIdx=0';
+        var boxArtRequest = requiresNativeWmpApplicationBackend()
+          ? self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)
+          : sendMessage('openUrl', [boxArtUrl, self.ppkstr, true]);
+        boxArtRequest.then(function(boxArtBuffer) {
           // Convert the binary response into a Blob so it can be converted to a data URL
           var blob = new Blob([boxArtBuffer], { type: 'image/png' });
           var reader = new FileReader();
@@ -1355,7 +1369,8 @@ NvHTTP.prototype = {
 
     // An ESPlusPlayer stream uses the native HTTP client for /launch after its
     // TLS identity has been initialized by WMP httpInit().
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
+      this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
@@ -1375,7 +1390,8 @@ NvHTTP.prototype = {
 
     // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
     // use the authenticated native WMP HTTP client for /resume.
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
+      this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
@@ -1392,7 +1408,8 @@ NvHTTP.prototype = {
 
     // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
     // use native WMP HTTP for /cancel before the session is released.
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+    var useNativeWmpHttp = (requiresNativeWmpApplicationBackend() ||
+      this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
@@ -1425,7 +1442,13 @@ NvHTTP.prototype = {
 
   updateExternalAddressIP4: function() {
     console.log('%c[utils.js, updateExternalAddressIP4]', 'color: gray;', 'Looking for the external IPv4 address of ' + this.hostname + '...');
-    return sendMessage('STUN', []).then(function(addr) {
+    var stunRequest = requiresNativeWmpApplicationBackend()
+      ? window.ESPlusPlayerTransport.stun().then(function(response) {
+        var payload = response && response.payload ? response.payload : {};
+        return response && response.status === 'ok' ? payload.address || '' : '';
+      })
+      : sendMessage('STUN', []);
+    return stunRequest.then(function(addr) {
       if (addr) {
         this.externalIP = addr;
         console.log('%c[utils.js, updateExternalAddressIP4]', 'color: gray;', 'External IPv4 address of ' + this.hostname + ' is ' + this.externalIP);
@@ -1445,6 +1468,18 @@ NvHTTP.prototype = {
       if (!parsed) {
         return Promise.reject("Failed to parse server info from HTTP before pairing");
       }
+      if (requiresNativeWmpApplicationBackend()) {
+        return window.ESPlusPlayerTransport.pair(
+          this.serverMajorVersion, this.address, this.httpPort, randomNumber
+        ).then(function(response) {
+          var payload = response && response.payload ? response.payload : {};
+          if (!response || response.status !== 'ok' ||
+              typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) {
+            throw new Error('Native host pairing failed.');
+          }
+          return payload.serverCertPem;
+        });
+      }
       return sendMessage('pair', [
         this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
       ]);
@@ -1452,9 +1487,11 @@ NvHTTP.prototype = {
       // Replace the retained pin only with credentials generated for this pairing.
       this.ppkstr = newPpkstr;
       this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
-      return sendMessage('openUrl', [
-        this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', newPpkstr, false, 5000
-      ]).then(function(ret) {
+      var pairingUrl = this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge';
+      var pairingRequest = requiresNativeWmpApplicationBackend()
+        ? this._openUrlWithTimeout(pairingUrl, newPpkstr)
+        : sendMessage('openUrl', [pairingUrl, newPpkstr, false, 5000]);
+      return pairingRequest.then(function(ret) {
         $xml = this._parseXML(ret);
         this.paired = $xml.find('paired').html() == '1';
         if (this.paired && typeof saveHosts === 'function') saveHosts();
@@ -1464,6 +1501,12 @@ NvHTTP.prototype = {
   },
 
   sendWOL: function() {
+    if (requiresNativeWmpApplicationBackend()) {
+      return window.ESPlusPlayerTransport.wakeOnLan(this.macAddress).then(function(response) {
+        if (!response || response.status !== 'ok') throw new Error('Native Wake-on-LAN request failed.');
+        return true;
+      });
+    }
     return sendMessage('wakeOnLan', [this.macAddress]);
   },
 

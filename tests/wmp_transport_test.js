@@ -1849,9 +1849,12 @@ vm.runInNewContext(source, transportContext);
     hostProtocol.includes('case "wake_on_lan":') &&
     hostProtocol.includes('case "probe_host":') &&
     wmpTransport.includes('probeHost: function(address, port, timeoutMs)') &&
+    wmpTransport.includes('var nativeHttpQueue = Promise.resolve();') &&
+    wmpTransport.includes('if (pairing.cancelled)') &&
+    wmpTransport.includes('if (queuedNativePairing) queuedNativePairing.cancelled = true;') &&
     mdnsBrowserJs.includes('transport.probeHost(ip, 47989, timeoutMs || 1000)') &&
     mdnsBrowserJs.includes('probeSubnetHost(ip, 1000,'),
-    'the native engine ABI and WMP protocol must implement STUN, Wake-on-LAN and Tizen 5.x subnet discovery');
+    'the native engine ABI and WMP protocol must implement STUN, Wake-on-LAN, queued pairing cancellation and Tizen 5.x subnet discovery');
 
   const resumeStart = utilsJs.indexOf('resumeApp: function(');
   const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);

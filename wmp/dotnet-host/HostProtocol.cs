@@ -146,8 +146,14 @@ namespace MoonlightWmpHost
                 int code = -1;
                 try
                 {
-                    code = engine.NetworkTestRun(baseUrl, uidQuery, ppk, durationMs,
-                        NetworkTestProgressCallback, IntPtr.Zero);
+                    // Keep the host's HTTP operations serialized, but the
+                    // network-test cancellation command bypasses this gate and
+                    // cancels only the test's private HTTP context.
+                    lock (NativeHttpGate)
+                    {
+                        code = engine.NetworkTestRun(baseUrl, uidQuery, ppk, durationMs,
+                            NetworkTestProgressCallback, IntPtr.Zero);
+                    }
                     Respond(appId, remotePort, id, code == 0 || code == 1 ? "ok" : "error",
                         "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}");
                 }

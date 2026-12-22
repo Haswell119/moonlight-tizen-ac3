@@ -43,7 +43,7 @@ var common = (function() {
 
       if (/native_engine_unavailable|engine_unavailable|engine load|library.*load/.test(text)) {
         code = 'ENGINE_LOAD_FAILED';
-      } else if (/http_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
+      } else if (/http_not_initialized|http_identity_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
         code = 'HTTP_IDENTITY_NOT_INITIALIZED';
       } else if (/make_cert_failed|http_init_failed|certificate|private key|certificat/.test(text)) {
         code = 'CERTIFICATE_INITIALIZATION_FAILED';

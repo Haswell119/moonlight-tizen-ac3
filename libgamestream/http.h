@@ -28,9 +28,6 @@ extern "C" {
 typedef struct _HTTP_DATA {
   char *memory;
   size_t size;
-  /* Optional streaming mode: consume the response without retaining its body. */
-  size_t bytes_received;
-  int discard_body;
 } HTTP_DATA, *PHTTP_DATA;
 
 typedef struct _HTTP_REQUEST_CONTEXT HTTP_REQUEST_CONTEXT;
@@ -54,9 +51,6 @@ void http_request_context_reset(HTTP_REQUEST_CONTEXT* context);
 void http_request_context_free(HTTP_REQUEST_CONTEXT* context);
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
                               HTTP_REQUEST_CONTEXT* context, int timeout_ms);
-/* Like http_request_with_context, but counts and discards response bytes. */
-int http_request_with_context_discard(const char* url, const char* ppkstr, PHTTP_DATA data,
-                                      HTTP_REQUEST_CONTEXT* context, int timeout_ms);
 void http_free_data(PHTTP_DATA data);
 
 #ifdef __cplusplus

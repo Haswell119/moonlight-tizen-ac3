@@ -263,6 +263,7 @@ const SyncFunctions = {
   },
   // no parameters
   'cancelRequest': (...args) => Module.cancelRequest(...args),
+  'cancelNetworkTest': (...args) => Module.cancelNetworkTest(...args),
   // no parameters
   'toggleStats': (...args) => {
     togglePerformanceStatsOverlay();
@@ -274,6 +275,8 @@ const AsyncFunctions = {
   // url, ppk, binaryResponse, connectTimeoutMs, requestTimeoutMs
   'openUrl': (id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs) =>
     Module.openUrl(id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs),
+  'networkTest': (id, token, baseUrl, uidQuery, ppk, durationMs) =>
+    Module.networkTest(id, token, baseUrl, uidQuery, ppk, durationMs),
   // no parameters
   'STUN': (...args) => Module.stun(...args),
   // serverMajorVersion, address, httpPort, randomNumber
@@ -2739,6 +2742,16 @@ var handlePromiseMessage = function(callbackId, type, msg) {
  * @return {void}
  */
 function handleMessage(msg) {
+  if (msg.indexOf('NetworkTestProgressMsg: ') === 0) {
+    var networkTestMessage = msg.substring('NetworkTestProgressMsg: '.length);
+    var networkTestSeparator = networkTestMessage.indexOf('|');
+    if (networkTestSeparator > 0 && typeof window.handleNetworkTestProgress === 'function') {
+      window.handleNetworkTestProgress(
+        networkTestMessage.substring(0, networkTestSeparator),
+        networkTestMessage.substring(networkTestSeparator + 1));
+    }
+    return;
+  }
   // Avoid console I/O for recurring statistics messages, especially when their overlay is hidden.
   if (msg.indexOf('StatMsg: ') !== 0 &&
       msg.indexOf('StatsSessionInfoMsg: ') !== 0 &&

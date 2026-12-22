@@ -1559,7 +1559,7 @@
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'open_url' ? 30000 :
+    var commandTimeoutMs = command === 'open_url' ? 5000 :
       (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
        command === 'cancel_request' ? 10000 : undefined));

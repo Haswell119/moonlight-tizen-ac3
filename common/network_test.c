@@ -239,9 +239,9 @@ int ml_network_test_run(const ml_network_test_config *config,
     memset(&s, 0, sizeof(s));
     s.config = config;
     s.cb = callbacks;
-    duration = config->duration_ms < ML_NETWORK_TEST_MIN_DURATION_MS
-        ? ML_NETWORK_TEST_MIN_DURATION_MS
-        : (config->duration_ms ? config->duration_ms : ML_NETWORK_TEST_DEFAULT_DURATION_MS);
+    duration = config->duration_ms ? config->duration_ms : ML_NETWORK_TEST_DEFAULT_DURATION_MS;
+    if (duration < ML_NETWORK_TEST_MIN_DURATION_MS)
+        duration = ML_NETWORK_TEST_MIN_DURATION_MS;
 
     snprintf(query, sizeof(query), "applist?%s",
              config->uid_query ? config->uid_query : "");

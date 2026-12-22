@@ -185,9 +185,9 @@ assert.ok(commonJs.includes('isNativeOnlyPlatform()') &&
   'the common startup hooks must block both normal and direct-launch WASM on Tizen 5.0 and 5.5');
 assert.ok(settingsJs.includes('function updateStreamingEngineSelectorAvailability') &&
   settingsJs.includes('selector.disabled = nativeOnly') &&
-  settingsJs.includes('if (isNativeApplicationBackendRequired()) {\n    updateStreamingEngineSelectorAvailability'),
+  settingsJs.includes('if (isNativeStreamingEngineRequired()) {\n    updateStreamingEngineSelectorAvailability'),
   'the streaming-engine selector must be disabled and protected against manual changes on native-only platforms');
-assert.ok(settingsJs.includes("const defaultStreamingEngine = isNativeApplicationBackendRequired() ? 'ESPLUSPLAYER' : 'EMSS'") &&
+assert.ok(settingsJs.includes("const defaultStreamingEngine = isNativeStreamingEngineRequired() ? 'ESPLUSPLAYER' : 'EMSS'") &&
   settingsJs.includes("? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE'"),
   'restoring defaults on native-only platforms must retain the native engine and its compatible audio route');
 assert.ok(indexHtml.includes('id="streamingEngineDescription"'),
@@ -1992,7 +1992,7 @@ vm.runInNewContext(source, transportContext);
     utilsJs.includes('window.ESPlusPlayerTransport.stun()') &&
     utilsJs.includes('window.ESPlusPlayerTransport.wakeOnLan(this.macAddress)'),
     'pairing, STUN and Wake-on-LAN must have native WMP routes on Tizen 5.x');
-  assert.ok(settingsJs.includes('var nativeWmpCredentials = (isNativeApplicationBackendRequired() || directWmpSelected)') &&
+  assert.ok(settingsJs.includes('var nativeWmpCredentials = (isNativeStreamingEngineRequired() || directWmpSelected)') &&
     settingsJs.includes('window.ESPlusPlayerTransport.makeCert()') &&
     settingsJs.includes('window.ESPlusPlayerTransport.httpInit(') &&
     settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()') &&
@@ -2137,7 +2137,7 @@ vm.runInNewContext(source, transportContext);
   const normalStartupEnd = settingsJs.indexOf('function maybeRestoreUiAfterStartup()', normalStartupStart);
   const normalStartup = settingsJs.slice(normalStartupStart, normalStartupEnd);
   assert.ok(normalStartupStart >= 0 && normalStartupEnd > normalStartupStart &&
-    /if\s*\(!isNativeApplicationBackendRequired\(\)\)\s*return;/.test(normalStartup) &&
+    /if\s*\(!isNativeStreamingEngineRequired\(\)\)\s*return;/.test(normalStartup) &&
     normalStartup.includes("typeof transport.startApplicationBackend !== 'function'") &&
     normalStartup.includes('transport.startApplicationBackend()') &&
     settingsJs.includes('transport.prepare()') &&
@@ -2145,7 +2145,7 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('shutdownApplicationBackend()') &&
     messagesJs.includes('if (wmpBelongsToApplication) return null;') &&
     messagesJs.includes('return \'ESPLUSPLAYER\';') &&
-    settingsJs.includes('if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === \'ESPLUSPLAYER\')') &&
+    settingsJs.includes('if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === \'ESPLUSPLAYER\')') &&
     settingsJs.includes('if (nativeStreamSelected && !isWmpStream)') &&
     settingsJs.includes('refusing to call the WASM stop path'),
     'native-only Tizen must start and retain the persistent WMP backend, force ESPlusPlayer centrally and fail closed on missing native stop support');

@@ -37,9 +37,7 @@ function markStreamingEngineVideoReady() {
 function getSelectedStreamingEngine(args) {
   // Tizen 5.0/5.5 have no WASM backend at all. Enforce the native engine at
   // this central decision point, including stale or not-yet-loaded preferences.
-  if (window.MoonlightPlatformProbe &&
-      typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
-      window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) {
+  if (isNativeOnlyBackendRequired()) {
     return 'ESPLUSPLAYER';
   }
   // Protocol callers pass args[34]. Startup/cleanup helpers without protocol
@@ -235,9 +233,7 @@ const SyncFunctions = {
 
     // Stop the engine captured when this session started, not a preference that
     // may have been changed while the stream was running.
-    if ((window.MoonlightPlatformProbe &&
-         typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
-         window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) ||
+    if (isNativeOnlyBackendRequired() ||
         window._activeStreamingEngine === 'ESPLUSPLAYER') {
       if (window.ESPlusPlayerTransport && typeof window.ESPlusPlayerTransport.stopStream === 'function') {
         window.ESPlusPlayerTransport.stopStream().catch(function(error) {
@@ -676,9 +672,7 @@ function abortPerformanceStatsOverlayRequest() {
 }
 
 function setPerformanceStatsCollectionEnabled(enabled) {
-  if ((window.MoonlightPlatformProbe &&
-       typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
-       window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) ||
+  if (isNativeOnlyBackendRequired() ||
       window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (window.ESPlusPlayerTransport && typeof window.ESPlusPlayerTransport.toggleStats === 'function') {
       window.ESPlusPlayerTransport.toggleStats().catch(function(error) {
@@ -2395,9 +2389,11 @@ var _httpLock = Promise.resolve();
 var _queuedPairing = null;
 
 function isNativeOnlyBackendRequired() {
-  return !!(window.MoonlightPlatformProbe &&
-    typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
-    window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+  if (!window.MoonlightPlatformProbe ||
+      typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+    throw new Error('The immutable Moonlight application-backend decision is unavailable.');
+  }
+  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
 }
 
 function nativeTransportResponsePayload(response, operation) {
@@ -2692,9 +2688,7 @@ function handleMessage(msg) {
     window._activeStreamingEngineConfirmed = false;
     // Reset the native gamepad's local mouse mode even if polling has already
     // stopped; it must never leak into the next streaming session.
-    if (!window.MoonlightPlatformProbe ||
-        typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine !== 'function' ||
-        !window.MoonlightPlatformProbe.requiresNativeStreamingEngine()) {
+    if (!isNativeOnlyBackendRequired()) {
       if (window._activeStreamingEngine !== 'ESPLUSPLAYER' &&
           typeof Module !== 'undefined' &&
           typeof Module._resetGamepadMouseEmulation === 'function') {

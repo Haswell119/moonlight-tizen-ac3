@@ -2009,7 +2009,7 @@ vm.runInNewContext(source, transportContext);
   const releaseSessionEnd = wmpTransport.indexOf('waitForTermination: function(', releaseSessionStart);
   const releaseSessionBody = wmpTransport.slice(releaseSessionStart, releaseSessionEnd);
   assert.ok(wmpTransport.includes('requestParameters.deferExitUntilReleased = true;') &&
-    /if\\s*\\(\\s*!sessionAcceptedForRelease\\s*\\)\\s*\\{\\s*sessionLifecycleActive\\s*=\\s*false\\s*;\\s*return\\s+Promise\\.resolve\\s*\\(\\s*\\{/.test(releaseSessionBody) &&
+    /if\s*\(\s*!sessionAcceptedForRelease\s*\)\s*\{\s*sessionLifecycleActive\s*=\s*false\s*;\s*return\s+Promise\.resolve\s*\(\s*\{/.test(releaseSessionBody) &&
     releaseSessionBody.indexOf('if (!sessionAcceptedForRelease)') <
       releaseSessionBody.indexOf("return request('release_session')"),
     'every ESPlusPlayer session must defer WMP exit, while failed pre-acceptance startup must not relaunch WMP during release');

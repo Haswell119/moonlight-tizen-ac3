@@ -146,7 +146,7 @@ static int ml_engine_open_url_internal(const char *url, const char *ppk,
   if (!data) { free(full); return GS_OUT_OF_MEMORY; }
   int rc = context != NULL
     ? http_request_with_context(u, ppk && *ppk ? ppk : NULL, data, context, timeout_ms)
-    : http_request(u, ppk && *ppk ? ppk : NULL, data);
+    : http_request_with_global_cancel(u, ppk && *ppk ? ppk : NULL, data);
   if (rc == 0) {
     *out = malloc(data->size + 1);
     if (!*out) rc = GS_OUT_OF_MEMORY;
@@ -329,6 +329,11 @@ int ml_engine_probe_host_ipv4(const char *address, int port, int timeout_ms) {
 }
 
 void ml_engine_cancel_request(void) { MLT("ml_engine_cancel_request"); http_cancel_request(); }
+
+void ml_engine_reset_cancel_request(void) {
+  MLT("ml_engine_reset_cancel_request");
+  http_reset_cancel();
+}
 
 int ml_engine_running(void);
 

@@ -353,6 +353,13 @@ int http_request_with_global_cancel_timeouts(const char* url, const char* ppkstr
   return http_request_internal(url, ppkstr, data, NULL, connect_timeout_ms, request_timeout_ms, 0);
 }
 
+int http_request_with_timeouts(const char* url, const char* ppkstr, PHTTP_DATA data,
+                               int connect_timeout_ms, int request_timeout_ms) {
+  if (connect_timeout_ms <= 0 || request_timeout_ms <= 0 || connect_timeout_ms > request_timeout_ms)
+    return GS_INVALID;
+  return http_request_internal(url, ppkstr, data, NULL, connect_timeout_ms, request_timeout_ms, 1);
+}
+
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
                               HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
   if (context == NULL) return GS_INVALID;

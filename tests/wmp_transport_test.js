@@ -1569,6 +1569,8 @@ vm.runInNewContext(source, transportContext);
 
   // Native HTTP identity initialization is shared by concurrent requests and
   // is repeated after a fresh WMP process has replaced the old process state.
+  // HTTP remains available during an authorized session, but pairing requires
+  // an application-lifetime backend and must not reach the session-scoped WMP.
   await assert.rejects(
     window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
     /native HTTP client identity has not been configured/
@@ -1582,7 +1584,17 @@ vm.runInNewContext(source, transportContext);
     window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
     window.ESPlusPlayerTransport.openUrl('http://host:47989/applist', null)
   ]);
-  await window.ESPlusPlayerTransport.pair(7, 'host', 47989, '1234');
+  const pairMessagesBeforeRejectedAttempt = pendingMessages
+    .filter(message => message.command === 'pair').length;
+  await assert.rejects(
+    window.ESPlusPlayerTransport.pair(7, 'host', 47989, '1234'),
+    /persistent-backend operations/
+  );
+  assert.strictEqual(
+    pendingMessages.filter(message => message.command === 'pair').length,
+    pairMessagesBeforeRejectedAttempt,
+    'pairing must be rejected before sending a request to a session-scoped WMP backend'
+  );
   await window.ESPlusPlayerTransport.httpInit(
     'test-client-certificate', 'test-client-private-key', '0123456789abcdef'
   );
@@ -1590,8 +1602,8 @@ vm.runInNewContext(source, transportContext);
     .filter(message => ['http_init', 'open_url', 'pair'].includes(message.command))
     .map(message => message.command);
   assert.deepStrictEqual(firstNativeHttpCommands,
-    ['http_init', 'open_url', 'open_url', 'pair'],
-    'concurrent native HTTP requests and pairing must share one completed identity initialization');
+    ['http_init', 'open_url', 'open_url'],
+    'concurrent native HTTP requests must share one completed identity initialization; pairing is not authorized in this lifecycle');
 
   await window.ESPlusPlayerTransport.prepare();
   await window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null);

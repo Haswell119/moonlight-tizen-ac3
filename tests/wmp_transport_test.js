@@ -2055,10 +2055,16 @@ vm.runInNewContext(source, transportContext);
     hybridBuildWorkflow.includes('steps.restore-wmp-crypto-cache.outputs.cache-hit'),
     'the build workflow must persist and restore the isolated native crypto caches between runs');
   assert.ok(buildEngineScript.includes('DEPSBUILD="${DEPSBUILD}-tizen10"') &&
-    buildEngineScript.includes('arm-static-tizen10') &&
+    buildEngineScript.includes('CRYPTO_CACHE_ROOT="${WMP_CRYPTO_CACHE_ROOT:-$BPD}"') &&
+    buildEngineScript.includes('CRYPTO_CACHE_ROOT/arm-static-tizen10') &&
+    buildEngineScript.includes('CRYPTO_CACHE_ROOT/arm-static') &&
+    buildEngineScript.includes('WMP_CRYPTO_PREFIX:-$CRYPTO_CACHE_ROOT') &&
     buildEngineScript.includes('target=$EXPECTED_DEPS_TARGET') &&
     buildEngineScript.includes('sysroot_libc_sha256='),
-    'each engine must reject dependency objects and archives from the other platform');
+    'each engine must resolve the matching isolated crypto cache and reject dependency objects and archives from the other platform');
+  assert.ok(dependencyBuildWrapper.includes('Legacy crypto prefix: $CRYPTO_CACHE_ROOT/arm-static') &&
+    dependencyBuildWrapper.includes('Tizen 10 crypto prefix: $CRYPTO_CACHE_ROOT/arm-static-tizen10'),
+    'dependency build diagnostics must report the actual configured crypto cache paths');
 
   assert.ok(armFfmpegBuild.includes('.ffmpeg-build-manifest') &&
     armFfmpegBuild.includes('COMPILER_SHA256') &&

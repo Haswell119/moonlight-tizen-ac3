@@ -1296,11 +1296,9 @@ namespace MoonlightWmpHost
             string addressArg = Arg(bundle, "address");
             string pinArg = Arg(bundle, "pin");
             int serverMajorArg = 0, httpPortArg = 0;
-            int connectTimeoutMsArg = 3000, requestTimeoutMsArg = 5000, parsedTimeoutArg;
-            if (TryInt(Arg(bundle, "connectTimeoutMs"), out parsedTimeoutArg))
-                connectTimeoutMsArg = parsedTimeoutArg;
-            if (TryInt(Arg(bundle, "timeoutMs"), out parsedTimeoutArg))
-                requestTimeoutMsArg = parsedTimeoutArg;
+            int connectTimeoutMsArg = 0, requestTimeoutMsArg = 0;
+            TryInt(Arg(bundle, "connectTimeoutMs"), out connectTimeoutMsArg);
+            TryInt(Arg(bundle, "timeoutMs"), out requestTimeoutMsArg);
             bool pairNumbersValid = TryInt(Arg(bundle, "serverMajor"), out serverMajorArg) &&
                 TryInt(Arg(bundle, "httpPort"), out httpPortArg);
 

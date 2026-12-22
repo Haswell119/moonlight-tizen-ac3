@@ -1335,11 +1335,31 @@ namespace MoonlightWmpHost
                                     "{\"error\":\"invalid_request\"}");
                                 return;
                             }
+                            // Match the WASM HTTP bridge: every open_url operation has a
+                            // five-second total deadline. A per-request native context makes
+                            // CURLOPT_TIMEOUT_MS effective and prevents one timeout from
+                            // cancelling a different request through the process-global flag.
+                            if (engine.CreateHttpRequestContext == null ||
+                                engine.OpenUrlWithContext == null ||
+                                engine.FreeHttpRequestContext == null)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"http_timeout_unavailable\"}");
+                                return;
+                            }
+                            IntPtr requestContext = engine.CreateHttpRequestContext();
+                            if (requestContext == IntPtr.Zero)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"http_context_creation_failed\"}");
+                                return;
+                            }
                             IntPtr output = IntPtr.Zero;
                             int outputLength = 0;
                             try
                             {
-                                int code = engine.OpenUrl(url, ppk, out output, out outputLength);
+                                int code = engine.OpenUrlWithContext(
+                                    url, ppk, requestContext, 5000, out output, out outputLength);
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",
@@ -1364,6 +1384,7 @@ namespace MoonlightWmpHost
                             finally
                             {
                                 if (output != IntPtr.Zero) engine.Free(output);
+                                engine.FreeHttpRequestContext(requestContext);
                             }
                             return;
                         }

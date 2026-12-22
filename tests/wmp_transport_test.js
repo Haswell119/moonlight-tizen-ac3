@@ -2328,8 +2328,13 @@ vm.runInNewContext(source, transportContext);
     'host-state decisions must read the preserved numeric code, not a category label');
   assert.ok(emssMain.includes('void PostPromiseMessage(int callbackId, const std::string& type, int response)') &&
     wasmHttpSource.includes('PostPromiseMessage(callbackId, "reject", err);') &&
-    !wasmHttpSource.includes('PostPromiseMessage(callbackId, "reject", std::to_string(err));'),
+    !wasmHttpSource.includes('PostPromiseMessage(callbackId, "reject", std::to_string(err));') &&
+    !emssMain.includes('PostPromiseMessage(callbackId, "reject", std::to_string(err));'),
     'WASM HTTP failures must cross the bridge as JavaScript numbers, never decimal strings');
+  assert.ok(hostProtocol.includes('JsonQuote(ex.ToString())') &&
+    hostProtocol.includes('message_dispatch_failed') &&
+    hostProtocol.includes('native_call_failed'),
+    'WMP command exceptions must return their original technical diagnostics over MessagePort');
   assert.ok(wmpTransport.includes('invalidPayloadError.nativeRawPayload = rawResponsePayload') &&
     wmpTransport.includes('error.nativePayload = response.payload') &&
     wmpTransport.includes('error.code = response.payload.code') &&
@@ -2357,11 +2362,11 @@ vm.runInNewContext(source, transportContext);
     'large native HTTP responses must be fragmented for MessagePort instead of being rejected at 4 MB');
 
   assert.ok(utilsJs.includes('function normalizeNativeHttpError(error)') &&
-    utilsJs.includes("typeof error.code === 'number' && isFinite(error.code)") &&
-    utilsJs.includes('return Promise.reject(error.code);') &&
+    utilsJs.includes('classifier.normalize(error, \'HTTP_REQUEST_FAILED\', \'WMP\', \'open_url\')') &&
+    !utilsJs.includes('return Promise.reject(error.code);') &&
     utilsJs.includes('directNativeRequest.then(decodeNativeResponse, normalizeNativeHttpError)') &&
     utilsJs.includes('nativeRequest.then(decodeNativeResponse, normalizeNativeHttpError)'),
-    'both native-only and optional WMP HTTP routes must normalize numeric GS_* failures to the WASM JavaScript contract');
+    'both native-only and optional WMP HTTP routes must enrich errors without unwrapping or discarding their identity');
   assert.ok(settingsJs.includes('function cacheNativeWmpHttpIdentityIfAvailable()') &&
     settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)'),
     'the optional WMP stream backend must receive the same persisted client identity used by the normal HTTP client');

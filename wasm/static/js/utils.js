@@ -1027,7 +1027,12 @@ NvHTTP.prototype = {
           ? self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)
           : sendMessage('openUrl', [boxArtUrl, self.ppkstr, true]);
         boxArtRequest.then(function(boxArtBuffer) {
-          boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);
+          try {
+            boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);
+          } catch (validationError) {
+            reject(validationError);
+            return;
+          }
           // Convert the binary response into a Blob so it can be converted to a data URL
           var blob = new Blob([boxArtBuffer], { type: 'image/png' });
           var reader = new FileReader();

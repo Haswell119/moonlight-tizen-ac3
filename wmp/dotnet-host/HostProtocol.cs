@@ -1250,7 +1250,9 @@ namespace MoonlightWmpHost
         {
             if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
             {
-                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"native_engine_unavailable\",\"detail\":" +
+                    JsonQuote(_loadError ?? "native engine initialization failed") + "}");
                 return;
             }
             EngineApi engine = _engine;

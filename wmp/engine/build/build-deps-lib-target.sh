@@ -57,7 +57,7 @@ echo "Sysroot: $SYSROOT_REAL"
 # Never reuse a static crypto archive across builds. Rebuild OpenSSL/cURL
 # for this target's compiler and sysroot into a platform-private prefix.
 echo "Building isolated static crypto/network stack for $TARGET."
-WMP_ARM_TOOLCHAIN_DIR="$TOOL_BIN" WMP_ARM_CC="$GCC" WMP_ARM_AR="$AR" WMP_ARM_RANLIB="$RANLIB" WMP_ARM_CROSS_PREFIX="${WMP_ARM_CROSS_PREFIX:-${GCC%gcc}}" WMP_ARM_SYSROOT="$SYSROOT" WMP_ARM_HOST="$HOST" WMP_ARM_ARCH_FLAGS="$ARCH" WMP_CRYPTO_PREFIX="$CRYPTO_PREFIX" bash "$HERE/build-static-crypto.sh"
+WMP_ARM_TOOLCHAIN_DIR="$TOOL_BIN" WMP_ARM_CC="$GCC" WMP_ARM_REAL_CC="$COMPILER_REAL" WMP_ARM_AR="$AR" WMP_ARM_RANLIB="$RANLIB" WMP_ARM_CROSS_PREFIX="${WMP_ARM_CROSS_PREFIX:-${GCC%gcc}}" WMP_ARM_SYSROOT="$SYSROOT" WMP_ARM_HOST="$HOST" WMP_ARM_ARCH_FLAGS="$ARCH" WMP_CRYPTO_PREFIX="$CRYPTO_PREFIX" bash "$HERE/build-static-crypto.sh"
 cat > "$OUT/shim/emscripten.h" <<'EOF'
 #include <stdio.h>
 #define EM_LOG_CONSOLE 1

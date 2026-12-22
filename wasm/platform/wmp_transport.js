@@ -1601,10 +1601,12 @@
       // A failed session start must not tear down the persistent Tizen 5.x
       // application backend. Only a stream-scoped WMP process is disposable.
       if (applicationLifetimeActive) {
-        close();
+        // Keep the persistent application backend and its trusted channel
+        // intact; only this session attempt has failed.
         throw error;
       }
 
+      sessionLifecycleActive = false;
       // A failed readiness check or rejected start request must not leave the
       // just-launched service process behind as a partial startup.
       close();

@@ -33,7 +33,7 @@ LIBC_PATH="$SYSROOT/usr/lib/libc.so.6"
 test -e "$LIBC_PATH"
 SYSROOT_LIBC_SHA256="$(sha256sum "$LIBC_PATH" | awk '{print $1}')"
 OPUS_TREE_SHA="$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD:opus)"
-EXPECTED_MANIFEST="$(printf '%s\\n' \
+EXPECTED_MANIFEST="$(printf '%s\n' \
   "build_tag=$BUILD_TAG" \
   "compiler=$REAL_CC" \
   "compiler_sha256=$COMPILER_SHA256" \
@@ -174,4 +174,5 @@ test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
 printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus:$BUILD_TAG" > "$PREFIX/.ffmpeg-version"
+printf '%s\n' "$EXPECTED_MANIFEST" > "$PREFIX/.ffmpeg-build-manifest"
 echo "Built native ARM32 FFmpeg 9.0.2 with libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

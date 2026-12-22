@@ -1102,9 +1102,10 @@ vm.runInNewContext(source, transportContext);
 (async function() {
   runningServiceContexts = [{id: 'stale-wmp-context', appId: expectedServiceAppId}];
   remotePortNotReadyAttempts = 3;
-  const connection = await window.ESPlusPlayerTransport.connect();
-  assert.strictEqual(remotePortRequests, 4, 'ESPlusPlayer transport must retry while the ServiceApp registers its port');
-  assert.strictEqual(connection.trusted, true);
+  await assert.rejects(window.ESPlusPlayerTransport.connect(), /use prepare\(\) or startApplicationBackend\(\)/,
+    'the public connect method must not launch WMP outside an explicit lifecycle entry point');
+  const status = await window.ESPlusPlayerTransport.prepare();
+  assert.strictEqual(remotePortRequests, 4, 'prepare must retry while the ServiceApp registers its port');
   assert.strictEqual(launchedAppId, expectedServiceAppId);
   assert.deepStrictEqual(launchedAppIds.slice(0, 2),
     [expectedSupervisorAppId, expectedServiceAppId],
@@ -1113,8 +1114,6 @@ vm.runInNewContext(source, transportContext);
     'every new connection must terminate a previous WMP service process before relaunching it');
   assert.strictEqual(runningServiceContexts.length, 2,
     'the previous WMP process and supervisor must be confirmed stopped before relaunch');
-
-  const status = await window.ESPlusPlayerTransport.prepare();
   assert.strictEqual(status.service, 'ready');
   assert.strictEqual(status.engine, 'libmlengine');
   assert.strictEqual(status.sessionState, 'idle');
@@ -1180,17 +1179,16 @@ vm.runInNewContext(source, transportContext);
     ['ping', 'probe_esplus'],
     'preflight must load the selected backend and verify ESPlus without starting playback/session commands');
 
-  // Input forwarding depends on the available service channel, not on
-  // stream-session state. The service is already running after preflight.
+  // Input forwarding is authorized only after the native service accepts a
+  // stream session, even when its persistent process is already connected.
   const launchesBeforePreSessionInput = launchedAppIds.length;
   const inputMessagesBeforePreSessionInput = pendingMessages.length;
-  assert.strictEqual(await window.ESPlusPlayerTransport.sendMouseMove(5, 5), true);
-  assert.strictEqual(await window.ESPlusPlayerTransport.sendKey(65, 3, 0), true);
+  assert.strictEqual(await window.ESPlusPlayerTransport.sendMouseMove(5, 5), false);
+  assert.strictEqual(await window.ESPlusPlayerTransport.sendKey(65, 3, 0), false);
   assert.strictEqual(launchedAppIds.length, launchesBeforePreSessionInput,
-    'sending controls before stream acceptance must not make a lifecycle decision or launch processes');
-  assert.deepStrictEqual(pendingMessages.slice(inputMessagesBeforePreSessionInput).map(message => message.command),
-    ['mouse_move', 'input_key'],
-    'controls must be forwarded whenever the service channel is available, regardless of session state');
+    'pre-session input must be rejected without making a lifecycle decision or launching processes');
+  assert.deepStrictEqual(pendingMessages.slice(inputMessagesBeforePreSessionInput).map(message => message.command), [],
+    'pre-session controls must not reach the native service');
 
   const killedBeforeFirstStream = killedServiceContexts.length;
   const start = await window.ESPlusPlayerTransport.startStream({
@@ -2007,6 +2005,15 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('isApplicationBackendActive: function()') &&
     wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');
+  assert.ok(wmpTransport.includes('function getCommandAuthorization(command)') &&
+    wmpTransport.includes('function authorizeCommand(command)') &&
+    wmpTransport.includes('implicit service startup is disabled') &&
+    wmpTransport.includes("if (authorization === 'persistent'") &&
+    wmpTransport.includes("if (authorization === 'session'") &&
+    wmpTransport.includes("if (authorization === 'application-shutdown'") &&
+    wmpTransport.includes('connect rejected: use prepare() or startApplicationBackend()') &&
+    wmpTransport.includes('if (!remotePort || !localPort || !startSessionAccepted)'),
+    'the public WMP transport must enforce persistent, session, and cleanup authorization without implicit startup');
   assert.ok(wmpTransport.includes('function ensureNativeHttpInitializedInQueue()') &&
     wmpTransport.includes("request('http_init', {") &&
     wmpTransport.includes("return ensureNativeHttpInitializedInQueue().then(function()") &&

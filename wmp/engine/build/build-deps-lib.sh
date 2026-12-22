@@ -9,6 +9,8 @@ DEPS=${DEPS:?set DEPS}
 BPD=${BPD:?set BPD}
 OUT=${OUT:-./deps-build}
 HERE=$(cd "$(dirname "$0")" && pwd)
+CRYPTO_CACHE_ROOT="${WMP_CRYPTO_CACHE_ROOT:-$BPD}"
+mkdir -p "$CRYPTO_CACHE_ROOT"
 
 echo "========== Fetch pinned OpenSSL and cURL source revisions =========="
 if [[ ! -s "$BPD/openssl111/Configure" || ! -x "$BPD/curl759/buildconf" ]]; then
@@ -18,7 +20,7 @@ fi
 echo "========== Build legacy Tizen dependencies =========="
 WMP_BUILD_TARGET=legacy \
 WMP_MAX_GLIBC_VERSION=2.24 \
-WMP_CRYPTO_PREFIX="$BPD/arm-static" \
+WMP_CRYPTO_PREFIX="$CRYPTO_CACHE_ROOT/arm-static" \
 MLT="$MLT" DEPS="$DEPS" BPD="$BPD" OUT="$OUT" \
 bash "$HERE/build-deps-lib-target.sh"
 
@@ -53,7 +55,7 @@ WMP_ARM_OBJDUMP="$T10_BIN/${T10_PREFIX}objdump" \
 WMP_ARM_CROSS_PREFIX="$T10_BIN/$T10_PREFIX" \
 WMP_ARM_SYSROOT="$T10_SYSROOT" \
 WMP_ARM_HOST="$("$T10_CC" -dumpmachine)" \
-WMP_CRYPTO_PREFIX="$BPD/arm-static-tizen10" \
+WMP_CRYPTO_PREFIX="$CRYPTO_CACHE_ROOT/arm-static-tizen10" \
 MLT="$MLT" DEPS="$DEPS" BPD="$BPD" OUT="${OUT}-tizen10" \
 bash "$HERE/build-deps-lib-target.sh"
 

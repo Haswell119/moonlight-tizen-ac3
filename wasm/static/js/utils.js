@@ -255,8 +255,8 @@ NvHTTP.prototype = {
   },
 
   _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse) {
-    // Pre-flight check using native JS fetch to prevent dead IPs (like unreachable external IPs 
-    // or unresolvable .local addresses) from permanently freezing the single-threaded C++ WASM network stack.
+    // Pre-flight check using native JS fetch to reject unreachable hosts before spending
+    // the full shared HTTP request budget in the native transport.
     var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(url);
     var nativeTimeoutMs = httpProfile.requestTimeoutMs;
     var nativeConnectTimeoutMs = httpProfile.connectTimeoutMs;

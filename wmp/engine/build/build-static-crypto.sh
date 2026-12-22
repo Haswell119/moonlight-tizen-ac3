@@ -40,7 +40,7 @@ OPENSSL_REV="$(git -C "$BPD/openssl111" rev-parse HEAD 2>/dev/null || echo image
 CURL_REV="$(git -C "$BPD/curl759" rev-parse HEAD 2>/dev/null || echo image-baked)"
 SCRIPT_SHA256="$(sha256sum "$0" | awk '{print $1}')"
 SOURCE_ID="${WMP_CRYPTO_SOURCE_ID:-image-baked}"
-CACHE_ID="$(printf '%s\\n' "$COMPILER_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" "$SOURCE_ID" | sha256sum | awk '{print $1}')"
+CACHE_ID="$(printf '%s\n' "$COMPILER_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" "$SOURCE_ID" | sha256sum | awk '{print $1}')"
 CACHE_MANIFEST="$PREFIX/.wmp-crypto-manifest"
 
 if [[ -s "$CACHE_MANIFEST" &&
@@ -98,7 +98,7 @@ make install
 
 test -s "$PREFIX/lib/libcurl.a"
 test -f "$PREFIX/include/curl/curl.h"
-printf '%s\\n' "$CACHE_ID" > "$CACHE_MANIFEST"
+printf '%s\n' "$CACHE_ID" > "$CACHE_MANIFEST"
 
 echo "Static ARM crypto/network stack ready for $("$GCC" -dumpmachine):"
 file "$PREFIX/lib/libcrypto.a" "$PREFIX/lib/libssl.a" "$PREFIX/lib/libcurl.a"

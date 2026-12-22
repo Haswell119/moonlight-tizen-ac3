@@ -1703,7 +1703,7 @@ vm.runInNewContext(source, transportContext);
     'the Apps view must not restore the themed body before the closing transition fades out');
   assert.ok(indexSource.includes('function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide, reverseStarfield)') &&
     indexSource.includes('streamTransitionReverse = reverseStarfield === true') &&
-    (indexSource.match(/setSpeed\\(streamTransitionReverse \\? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED\\)/g) || []).length === 2,
+    (indexSource.match(/setSpeed\(streamTransitionReverse \? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED\)/g) || []).length === 2,
     'the shared transition starfield must support a caller-selected direction in both WebGL initialization and animation');
   assert.ok(indexSource.includes('star.z += (streamTransitionReverse ? depthStep : -depthStep)') &&
     indexSource.includes('star.z >= STREAM_TRANSITION_MAX_DEPTH') &&

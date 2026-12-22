@@ -2513,25 +2513,35 @@ function dispatchNativeOnlyMessage(method, params) {
             'HTTP_REQUEST_FAILED', 'WMP', 'pair');
         }
         return payload.serverCertPem;
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'pair');
       });
     case 'STUN':
       if (typeof transport.stun !== 'function') break;
       return transport.stun().then(function(response) {
         var payload = nativeTransportResponsePayload(response, 'STUN lookup');
         return payload.address || '';
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'stun');
       });
     case 'wakeOnLan':
       if (typeof transport.wakeOnLan !== 'function') break;
       return transport.wakeOnLan(params[0]).then(function(response) {
         nativeTransportResponsePayload(response, 'Wake-on-LAN');
         return true;
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'wake_on_lan');
       });
     case 'cancelRequest':
       if (typeof transport.cancelRequest !== 'function') break;
-      return transport.cancelRequest();
+      return transport.cancelRequest().catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'cancel_request');
+      });
     case 'setSurroundUpmixEnabled':
       if (typeof transport.setSurroundUpmixEnabled !== 'function') break;
-      return transport.setSurroundUpmixEnabled(params[0] === true || params[0] === 1);
+      return transport.setSurroundUpmixEnabled(params[0] === true || params[0] === 1).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'set_surround_upmix_enabled');
+      });
     default:
       return Promise.reject(normalizeMoonlightBackendError(
         new Error('No native-only handler is registered for operation: ' + method),

@@ -282,6 +282,7 @@ target_compile_definitions(moonlight-wasm PRIVATE
     MOONLIGHT_DEBUG_MODE=${MOONLIGHT_DEBUG_VALUE}
 )
 target_include_directories(moonlight-wasm PUBLIC
+    common
     wasm
     wasm/dispatcher
     moonlight-common-c/src

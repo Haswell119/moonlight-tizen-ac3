@@ -159,7 +159,7 @@ namespace MoonlightWmpHost
         }
 
         private static void StartNativeNetworkTest(
-            EngineApi engine, string baseUrl, string uidQuery, string ppk, uint durationMs,
+            EngineApi engine, string baseUrl, string uniqueId, string ppk, uint durationMs,
             string token, string appId, string remotePort, string id)
         {
             lock (NetworkTestGate)
@@ -1472,12 +1472,12 @@ namespace MoonlightWmpHost
             if (command == "network_test")
             {
                 string baseUrl = Arg(bundle, "baseUrlHttps");
-                string uidQuery = Arg(bundle, "uidQuery");
+                string uniqueId = Arg(bundle, "uniqueId");
                 string ppk = Arg(bundle, "ppk");
                 string token = Arg(bundle, "token");
                 uint duration = 30000;
                 int parsedDuration;
-                if (String.IsNullOrEmpty(baseUrl) || String.IsNullOrEmpty(uidQuery) ||
+                if (String.IsNullOrEmpty(baseUrl) || String.IsNullOrEmpty(uniqueId) ||
                     String.IsNullOrEmpty(ppk) || String.IsNullOrEmpty(token) || token.Length > 64 ||
                     !TryInt(Arg(bundle, "durationMs"), out parsedDuration) ||
                     parsedDuration < 1000 || parsedDuration > 120000)
@@ -1493,7 +1493,7 @@ namespace MoonlightWmpHost
                     return;
                 }
                 duration = (uint)parsedDuration;
-                StartNativeNetworkTest(engine, baseUrl, uidQuery, ppk, duration,
+                StartNativeNetworkTest(engine, baseUrl, uniqueId, ppk, duration,
                     token, appId, remotePort, id);
                 return;
             }

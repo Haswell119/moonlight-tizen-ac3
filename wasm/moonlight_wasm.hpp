@@ -396,6 +396,7 @@ class MoonlightInstance {
   bool m_Running;
   std::atomic<bool> m_ConnectionEstablished{false};
   std::atomic<bool> m_ConnectionStartInProgress{false};
+  // Unsigned modulo-2^32 token; the prior connection worker is reaped before advancing.
   std::atomic<uint32_t> m_ConnectionGeneration{0};
 
   // A startup failure can request teardown before the connection worker exists.

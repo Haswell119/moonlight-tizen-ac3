@@ -1979,10 +1979,12 @@ vm.runInNewContext(source, transportContext);
     dependencyBuildTarget.includes('.wmp-deps-manifest') &&
     dependencyBuildTarget.includes('sysroot_libc_sha256='),
     'each dependency build must record its compiler, sysroot and static-library provenance');
-  assert.ok(staticCryptoBuild.includes('WMP_ARM_CROSS_PREFIX') &&
+  assert.ok(staticCryptoBuild.includes('export CC="$GCC"') &&
+    staticCryptoBuild.includes('export AR="$AR"') &&
     staticCryptoBuild.includes('WMP_CRYPTO_PREFIX') &&
+    !staticCryptoBuild.includes('--cross-compile-prefix=') &&
     staticCryptoBuild.includes('--host="$HOST"'),
-    'OpenSSL and cURL must be built with the selected platform compiler and private prefix');
+    'OpenSSL must use the explicitly selected compiler without prepending a second cross-compile prefix, and cURL must use the same toolchain and private prefix');
   assert.ok(buildEngineScript.includes('DEPSBUILD="${DEPSBUILD}-tizen10"') &&
     buildEngineScript.includes('arm-static-tizen10') &&
     buildEngineScript.includes('target=$EXPECTED_DEPS_TARGET') &&

@@ -14,11 +14,20 @@ X509* g_Cert;
 EVP_PKEY* g_PrivateKey;
 char* g_UniqueId;
 char* g_CertHex;
+static bool g_HttpIdentityInitialized = false;
 
 MessageResult MoonlightInstance::MakeCert() {
   CERT_KEY_PAIR certKeyPair = mkcert_generate();
+  if (!certKeyPair.x509 || !certKeyPair.pkey) {
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
+  }
 
   BIO* bio = BIO_new(BIO_s_mem());
+  if (!bio) {
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
+  }
 
   PEM_write_bio_X509(bio, certKeyPair.x509);
   BUF_MEM* mem = NULL;
@@ -29,12 +38,17 @@ MessageResult MoonlightInstance::MakeCert() {
   BIO_free(bio);
 
   BIO* biokey = BIO_new(BIO_s_mem());
-  PEM_write_bio_PrivateKey(biokey, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL);
+  if (!biokey || !PEM_write_bio_PrivateKey(biokey, certKeyPair.pkey, NULL, NULL, 0, NULL, NULL)) {
+    if (biokey) BIO_free(biokey);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
+  }
   BIO_get_mem_ptr(biokey, &mem);
 
   std::string pkey(mem->data, mem->length);
 
   BIO_free(biokey);
+  mkcert_free(certKeyPair);
 
   emscripten::val ret = emscripten::val::object();
   ret.set("cert", emscripten::val(cert));
@@ -72,6 +86,10 @@ LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) 
 }
 
 MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateKey, std::string myUniqueId) {
+  g_HttpIdentityInitialized = false;
+  if (cert.empty() || privateKey.empty() || myUniqueId.empty()) {
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_INITIALIZATION_FAILED: incomplete identity")));
+  }
   LoadResult res = LoadResult::Success;
   res = LoadCert(cert.c_str(), privateKey.c_str());
   if (res == LoadResult::CertErr) {
@@ -82,8 +100,10 @@ MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateK
 
   g_UniqueId = strdup(myUniqueId.c_str());
 
-  curl_global_init(CURL_GLOBAL_DEFAULT);
-
+  if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_INITIALIZATION_FAILED: curl initialization failed")));
+  }
+  g_HttpIdentityInitialized = true;
   return MessageResult::Resolve();
 }
 
@@ -99,6 +119,10 @@ static std::string GetHttpPathForLog(const std::string& url) {
 
 void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse,
                                          int connectTimeoutMs, int requestTimeoutMs) {
+  if (!g_HttpIdentityInitialized) {
+    PostPromiseMessage(callbackId, "reject", "HTTP_IDENTITY_NOT_INITIALIZED");
+    return;
+  }
   // For launch/resume requests, append the additional query parameters
   if (url.find("/launch?") != std::string::npos || url.find("/resume?") != std::string::npos) {
     url += LiGetLaunchUrlQueryParameters();

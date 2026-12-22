@@ -1473,6 +1473,7 @@ vm.runInNewContext(source, transportContext);
     window.ESPlusPlayerTransport.startStream({host: '192.168.0.10'}),
     /invalid_start_arguments: opticalOutputEnabled/
   );
+  await window.ESPlusPlayerTransport.prepare();
   assert.strictEqual(killedServiceContexts.length, killedBeforeSecondStream + 2,
     'a rejected start must terminate the active WMP service and supervisor exactly once');
   const debugOutput = JSON.stringify(debugEntries);
@@ -1661,7 +1662,7 @@ vm.runInNewContext(source, transportContext);
 
   // Diagnostic output must be completely suppressed outside Debug builds.
   window.DEBUG_MODE = false;
-  await window.ESPlusPlayerTransport.connect();
+  await window.ESPlusPlayerTransport.prepare();
   await window.ESPlusPlayerTransport.ping();
   assert.strictEqual(debugEntries.length, debugEntryCount, 'ESPlusPlayer diagnostics must be Debug-only');
   window.ESPlusPlayerTransport.close();
@@ -1669,6 +1670,7 @@ vm.runInNewContext(source, transportContext);
   // A process exit without a native streamTerminated event must be reported
   // through the shared Moonlight termination path, without a JS watchdog.
   window.DEBUG_MODE = true;
+  await window.ESPlusPlayerTransport.prepare();
   await window.ESPlusPlayerTransport.startStream({host: '192.168.0.10'});
   assert.strictEqual(handledEvents.filter(event => event === 'streamTerminated: -1').length, 1);
   runningServiceContexts = [];
@@ -1682,6 +1684,7 @@ vm.runInNewContext(source, transportContext);
     'the unexpected process exit reason must be retained for the stream error dialog');
 
   // Exercise the supervisor as the first source of an unexpected termination.
+  await window.ESPlusPlayerTransport.prepare();
   await window.ESPlusPlayerTransport.startStream({host: '192.168.0.10'});
   const beforeSupervisorTermination = handledEvents.filter(event => event === 'streamTerminated: -1').length;
   messageListener([

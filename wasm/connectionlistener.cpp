@@ -30,8 +30,8 @@ void MoonlightInstance::ClConnectionStarted(void) {
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, onConnectionStarted);
 }
 
-void onConnectionStoppedWithGeneration(int errorCode, uint32_t generation);
-void onStopStreamRequested(uint32_t generation);
+void onConnectionStoppedWithGeneration(int errorCode, int generation);
+void onStopStreamRequested(int generation);
 
 void MoonlightInstance::ClConnectionTerminated(int errorCode) {
   // The legacy Common C callback does not carry a generation. The application
@@ -64,15 +64,15 @@ void onConnectionStarted() {
   g_Instance->OnConnectionStarted(0);
 }
 
-void onConnectionStoppedWithGeneration(int errorCode, uint32_t generation) {
+void onConnectionStoppedWithGeneration(int errorCode, int generation) {
   if (g_Instance != nullptr) {
-    g_Instance->OnConnectionStopped(static_cast<uint32_t>(errorCode), generation);
+    g_Instance->OnConnectionStopped(static_cast<uint32_t>(errorCode), static_cast<uint32_t>(generation));
   }
 }
 
-void onStopStreamRequested(uint32_t generation) {
+void onStopStreamRequested(int generation) {
   if (g_Instance != nullptr) {
-    g_Instance->StopConnection(generation);
+    g_Instance->StopConnection(static_cast<uint32_t>(generation));
   }
 }
 

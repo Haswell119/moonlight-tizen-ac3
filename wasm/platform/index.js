@@ -13499,10 +13499,10 @@ function loadHTTPCertsCb() {
           }).then(function(ret) {
             return cacheNativeWmpHttpIdentityIfAvailable();
           }).then(function() {
-              isStartupHttpReady = true;
-              maybeRestoreUiAfterStartup();
-              tryStartPendingNormalSmartHubLaunch();
-            });
+            isStartupHttpReady = true;
+            maybeRestoreUiAfterStartup();
+            tryStartPendingNormalSmartHubLaunch();
+          });
         };
 
         if (!pairingCert) {

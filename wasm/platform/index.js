@@ -13314,7 +13314,14 @@ function initializeESPlusNativeHttp() {
       if (!response || response.status !== 'ok' ||
           typeof payload.certPem !== 'string' || !payload.certPem ||
           typeof payload.keyPem !== 'string' || !payload.keyPem) {
-        throw new Error('Native WMP certificate generation returned an invalid response.');
+        var certificateResponseError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          (typeof payload.detail === 'string' ? payload.detail :
+          (typeof payload.error === 'string' ? payload.error :
+          'Native WMP certificate generation returned an invalid response.')));
+        certificateResponseError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) certificateResponseError.code = payload.code;
+        throw certificateResponseError;
       }
       return {
         cert: payload.certPem,
@@ -13335,7 +13342,14 @@ function initializeESPlusNativeHttp() {
       var payload = response && response.payload ? response.payload : {};
       if (!response || response.status !== 'ok' ||
           typeof payload.code !== 'number' || payload.code !== 0) {
-        throw new Error('Native WMP HTTP initialization failed.');
+        var httpInitializationError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          (typeof payload.detail === 'string' ? payload.detail :
+          (typeof payload.error === 'string' ? payload.error :
+          'Native WMP HTTP initialization failed.')));
+        httpInitializationError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) httpInitializationError.code = payload.code;
+        throw httpInitializationError;
       }
       return nativeCert;
     });

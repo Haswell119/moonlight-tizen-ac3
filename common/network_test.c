@@ -185,6 +185,12 @@ static int perform_request(test_state *s, const char *url, int want_body,
     memset(response, 0, sizeof(*response));
     if (cancelled(s)) return 1;
     rc = s->cb->request(s->cb->userdata, url, s->config->ppk, want_body, response);
+    if (cancelled(s)) {
+        if (response->body && s->cb->release_body)
+            s->cb->release_body(s->cb->userdata, response->body);
+        response->body = NULL;
+        return 1;
+    }
     if (rc != 0 || response->transport_error != 0 || response->http_status < 200 ||
         response->http_status >= 300) {
         if (response->body && s->cb->release_body)

@@ -109,7 +109,7 @@ static char *make_uid_query(test_state *s) {
             uuid[i] = c;
         }
     }
-    uuid[36] = '\\0';
+    uuid[36] = '\0';
 
     query_length = 9 + unique_id_length + 6 + 36;
     query = (char *)malloc(query_length + 1);

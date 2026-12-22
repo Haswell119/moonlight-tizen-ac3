@@ -40,7 +40,8 @@ OPENSSL_REV="$(git -C "$BPD/openssl111" rev-parse HEAD 2>/dev/null || echo image
 CURL_REV="$(git -C "$BPD/curl759" rev-parse HEAD 2>/dev/null || echo image-baked)"
 SCRIPT_SHA256="$(sha256sum "$0" | awk '{print $1}')"
 SOURCE_ID="${WMP_CRYPTO_SOURCE_ID:-image-baked}"
-CACHE_ID="$(printf '%s\n' "$COMPILER_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" "$SOURCE_ID" | sha256sum | awk '{print $1}')"
+BUILD_CONFIG_SHA256="${WMP_CRYPTO_BUILD_CONFIG_SHA256:-unknown}"
+CACHE_ID="$(printf '%s\n' "$COMPILER_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" "$SOURCE_ID" "$BUILD_CONFIG_SHA256" | sha256sum | awk '{print $1}')"
 CACHE_MANIFEST="$PREFIX/.wmp-crypto-manifest"
 
 if [[ -s "$CACHE_MANIFEST" &&

@@ -1367,29 +1367,33 @@ namespace MoonlightWmpHost
                                 lock (NativeHttpCancellationGate)
                                     _nativeHttpCancellableOperationActive = false;
                             }
-                            if (code != 0)
+                            try
                             {
-                                Respond(appId, remotePort, id, "error",
-                                    "{\"error\":\"open_url_failed\",\"code\":" +
-                                    code.ToString(CultureInfo.InvariantCulture) + "}");
-                                if (output != IntPtr.Zero) engine.Free(output);
-                                return;
+                                if (code != 0)
+                                {
+                                    Respond(appId, remotePort, id, "error",
+                                        "{\"error\":\"open_url_failed\",\"code\":" +
+                                        code.ToString(CultureInfo.InvariantCulture) + "}");
+                                    return;
+                                }
+                                if (outputLength < 0 || outputLength > 4 * 1024 * 1024 ||
+                                    (outputLength > 0 && output == IntPtr.Zero))
+                                {
+                                    Respond(appId, remotePort, id, "error",
+                                        "{\"error\":\"invalid_native_response\"}");
+                                    return;
+                                }
+                                byte[] bytes = new byte[outputLength];
+                                if (outputLength > 0) Marshal.Copy(output, bytes, 0, outputLength);
+                                string encoded = Convert.ToBase64String(bytes);
+                                Respond(appId, remotePort, id, "ok",
+                                    "{\"dataBase64\":" + JsonQuote(encoded) +
+                                    ",\"length\":" + outputLength.ToString(CultureInfo.InvariantCulture) + "}");
                             }
-                            if (outputLength < 0 || outputLength > 4 * 1024 * 1024 ||
-                                (outputLength > 0 && output == IntPtr.Zero))
+                            finally
                             {
-                                Respond(appId, remotePort, id, "error",
-                                    "{\"error\":\"invalid_native_response\"}");
                                 if (output != IntPtr.Zero) engine.Free(output);
-                                return;
                             }
-                            byte[] bytes = new byte[outputLength];
-                            if (outputLength > 0) Marshal.Copy(output, bytes, 0, outputLength);
-                            string encoded = Convert.ToBase64String(bytes);
-                            Respond(appId, remotePort, id, "ok",
-                                "{\"dataBase64\":" + JsonQuote(encoded) +
-                                ",\"length\":" + outputLength.ToString(CultureInfo.InvariantCulture) + "}");
-                            if (output != IntPtr.Zero) engine.Free(output);
                             return;
                         }
 

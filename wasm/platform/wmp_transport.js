@@ -865,6 +865,12 @@
     }
 
     if (message.type === 'event') {
+      if (String(message.event || '').indexOf('networkTestProgress:') === 0) {
+        var networkTestToken = String(message.event).substring('networkTestProgress:'.length);
+        if (typeof global.handleNetworkTestProgress === 'function')
+          global.handleNetworkTestProgress(networkTestToken, message.detail || '');
+        return;
+      }
       if (message.event === 'surroundUpmixFailed') {
         // This is session state, not a response to any pending request. Keep
         // its reason separate from request IDs and forward only to new UI code.
@@ -1641,7 +1647,8 @@
 
     var engineCommands = command === 'start_session' ||
       command === 'make_cert' || command === 'http_init' ||
-      command === 'open_url' || command === 'pair' ||
+      command === 'open_url' || command === 'network_test' ||
+      command === 'cancel_network_test' || command === 'pair' ||
       command === 'cancel_request' || command === 'probe_esplus' ||
       command === 'stun' || command === 'wake_on_lan' || command === 'probe_host' ||
       command === 'get_surround_upmix_status' ||
@@ -1697,9 +1704,10 @@
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
     var commandTimeoutMs = command === 'open_url' ? Number(requestPayload.timeoutMs) :
+      (command === 'network_test' ? Math.min(180000, Math.max(60000, Number(requestPayload.durationMs) + 45000)) :
       (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined));
+       command === 'cancel_request' || command === 'cancel_network_test' ? 10000 : undefined)));
 
     var completeCommand;
     var nativeRequestDispatched = false;
@@ -2807,6 +2815,19 @@
         storeNativeHttpIdentity(certPem, keyPem, uniqueId);
         return ensureNativeHttpInitializedInQueue();
       });
+    },
+    networkTest: function(token, baseUrlHttps, uidQuery, ppk, durationMs) {
+      var authorization = rejectUnauthorizedCommand('network_test');
+      if (authorization) return authorization;
+      return ensureNativeHttpInitialized().then(function() {
+        return request('network_test', {
+          token: String(token), baseUrlHttps: baseUrlHttps,
+          uidQuery: uidQuery, ppk: ppk, durationMs: durationMs
+        });
+      });
+    },
+    cancelNetworkTest: function(token) {
+      return request('cancel_network_test', {token: String(token || '')});
     },
     openUrl: function(url, ppk, connectTimeoutMs, requestTimeoutMs) {
       var authorization = rejectUnauthorizedCommand('open_url');

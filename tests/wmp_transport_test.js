@@ -885,6 +885,27 @@ const localPort = {
   }
 };
 
+const supervisorRemotePort = {
+  isTrusted: true,
+  sendMessage(items, replyPort) {
+    assert.strictEqual(replyPort, localPort);
+    const request = {};
+    items.forEach(item => { request[item.key] = item.value; });
+    if (request.command === 'configure_mode') {
+      messageListener([
+        {key: 'protocol', value: 'moonlight-wmp/1'},
+        {key: 'type', value: 'event'},
+        {key: 'event', value: 'wmpSupervisorConfigured'}
+      ]);
+    } else if (request.command === 'ensure_backend') {
+      messageListener([
+        {key: 'protocol', value: 'moonlight-wmp/1'},
+        {key: 'type', value: 'event'},
+        {key: 'event', value: 'wmpBackendReady'}
+      ]);
+    }
+  }
+};
 const remotePort = {
   isTrusted: true,
   sendMessage(items, replyPort) {
@@ -992,7 +1013,7 @@ const window = {
       requestTrustedRemoteMessagePort(appId, portName) {
         if (appId === expectedSupervisorAppId) {
           assert.strictEqual(portName, 'MoonlightWmpSupervisorControl');
-          return {isTrusted: true};
+          return supervisorRemotePort;
         }
         assert.strictEqual(appId, expectedServiceAppId);
         assert.strictEqual(portName, 'MoonlightWmpControl');
@@ -1008,7 +1029,8 @@ const window = {
     },
     application: {
       addAppStatusChangeListener(callback, appId) {
-        assert.strictEqual(appId, expectedServiceAppId);
+        assert.strictEqual(appId, undefined,
+          'the transport must subscribe to both WMP and supervisor lifecycle events');
         statusChangeListener = callback;
         statusListenerRemoved = false;
         return 9;
@@ -1031,6 +1053,7 @@ const window = {
         launchedAppIds.push(appId);
         if (appId === expectedSupervisorAppId) {
           runningServiceContexts.push({id: 'wmp-supervisor-context-' + launchedAppIds.length, appId});
+          if (statusChangeListener) statusChangeListener(appId, true);
           success();
           return;
         }

@@ -306,7 +306,7 @@ namespace MoonlightWmpHost
                 _suppressTerminationNotification = true;
             }
 
-            string detail = "ESPlusPlayer startup timed out after "
+            string detail = "ESPlusPlayer startup timed out after " +
                 timeoutSeconds.ToString(CultureInfo.InvariantCulture) +
                 " seconds before WMP reported video readiness";
             LogLifecycle("startup_watchdog_expired",

@@ -543,8 +543,7 @@
             reportUnexpectedServiceExit(reason);
           }
         }
-      },
-      SERVICE_APP_ID
+      }
     );
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('Tizen native service status listener registered', {
       serviceAppId: SERVICE_APP_ID,
@@ -607,11 +606,19 @@
           applicationLifetimeActive = true;
           persistentBackendRecovering = false;
           supervisorTerminationObserved = false;
+          nativeTerminationEventSeen = false;
+          unexpectedServiceExitReported = false;
           if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('persistent WMP backend is ready after recovery', {
             attempts: attempt,
             engineVariant: supervisorEngineVariant
           });
           return status;
+        }).catch(function(error) {
+          remotePort = null;
+          connectionReady = false;
+          connectPromise = null;
+          if (attempt < 50) return delay(200).then(openPort);
+          throw error;
         });
       } catch (error) {
         if (attempt < 50) return delay(200).then(openPort);

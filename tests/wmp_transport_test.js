@@ -13,6 +13,7 @@ const engineApiCs = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Eng
 const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_api.c'), 'utf8');
 const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
 const engineUiSource = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
+const httpSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.c'), 'utf8');
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const platformProbeSource = fs.readFileSync(path.join(__dirname, '../res/platform.js'), 'utf8');
 const programSource = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8');
@@ -2136,13 +2137,21 @@ vm.runInNewContext(source, transportContext);
     'native HTTP and pairing commands must be authorized before entering the queue or initializing credentials, and rechecked when dequeued');
   assert.ok(wmpTransport.includes("var commandTimeoutMs = command === 'open_url' ? (requestPayload.timeoutMs || 5000) :") &&
     wmpTransport.includes("request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs})") &&
+    wmpTransport.includes("request('cancel_request').catch(function(error)") &&
+    wmpTransport.includes('__nativeHttpQueueBarrier') &&
+    wmpTransport.includes('entry.timedOut = true') &&
     utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)') &&
-    hostProtocol.includes('engine.CreateHttpRequestContext()') &&
-    hostProtocol.includes('engine.OpenUrlWithContext(\n                                    url, ppk, requestContext, timeoutMs') &&
-    hostProtocol.includes('engine.FreeHttpRequestContext(requestContext)') &&
-    hostProtocol.includes('timeoutMs > 60000') &&
-    hostProtocol.includes('http_timeout_unavailable'),
-    'WMP open_url must carry the same per-operation deadline as WASM and enforce it in native libcurl');
+    hostProtocol.includes('engine.ResetCancelRequest();') &&
+    hostProtocol.includes('_nativeHttpCancellableOperationActive = true;') &&
+    hostProtocol.includes('if (_nativeHttpCancellableOperationActive)') &&
+    hostProtocol.includes('engine.OpenUrl(url, ppk, out output, out outputLength)') &&
+    engineUiSource.includes('http_request_with_global_cancel') &&
+    engineUiSource.includes('void ml_engine_reset_cancel_request(void)') &&
+    httpSource.includes('__atomic_store_n(&g_CancelHttpRequest, 1, __ATOMIC_SEQ_CST)') &&
+    httpSource.includes('__atomic_load_n(&g_CancelHttpRequest, __ATOMIC_SEQ_CST)') &&
+    engineApiCs.includes('Bind<ResetCancelRequestFn>(resolve, "ml_engine_reset_cancel_request")') &&
+    buildEngineScript.includes('ml_engine_reset_cancel_request'),
+    'WMP open_url must match WASM serialization, timeout, global cancellation and queue-drain semantics');
   assert.ok(hostProtocol.includes('private static bool _httpInitialized;') &&
     hostProtocol.includes('if (!_httpInitialized)') &&
     hostProtocol.includes('if (code == 0) _httpInitialized = true;') &&

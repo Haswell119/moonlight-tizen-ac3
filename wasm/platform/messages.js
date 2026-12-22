@@ -2493,7 +2493,16 @@ function dispatchNativeOnlyMessage(method, params) {
       return transport.pair(params[0], params[1], params[2], params[3]).then(function(response) {
         var payload = nativeTransportResponsePayload(response, 'host pairing');
         if (typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) {
-          throw new Error('Native WMP pairing returned no server certificate.');
+          var missingPairCertificateError = new Error(
+            typeof payload.message === 'string' ? payload.message :
+            (typeof payload.detail === 'string' ? payload.detail :
+            'Native WMP pairing returned no server certificate.'));
+          missingPairCertificateError.nativePayload = payload;
+          if (typeof payload.code === 'number' && isFinite(payload.code)) {
+            missingPairCertificateError.code = payload.code;
+          }
+          throw normalizeMoonlightBackendError(missingPairCertificateError,
+            'HTTP_REQUEST_FAILED', 'WMP', 'pair');
         }
         return payload.serverCertPem;
       });
@@ -2516,7 +2525,9 @@ function dispatchNativeOnlyMessage(method, params) {
       if (typeof transport.setSurroundUpmixEnabled !== 'function') break;
       return transport.setSurroundUpmixEnabled(params[0] === true || params[0] === 1);
     default:
-      return Promise.reject(new Error('No native-only handler is registered for operation: ' + method));
+      return Promise.reject(normalizeMoonlightBackendError(
+        new Error('No native-only handler is registered for operation: ' + method),
+        'BACKEND_UNAVAILABLE', 'WMP', method));
   }
 
   return Promise.reject(normalizeMoonlightBackendError(

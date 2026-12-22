@@ -14,6 +14,8 @@ const engineApi = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/e
 const engineApiHeader = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/mlengine.h'), 'utf8');
 const engineUiSource = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/engine_ui.c'), 'utf8');
 const httpSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.c'), 'utf8');
+const wasmHttpSource = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
+const httpHeaderSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.h'), 'utf8');
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
 const platformProbeSource = fs.readFileSync(path.join(__dirname, '../res/platform.js'), 'utf8');
 const programSource = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8');
@@ -2175,6 +2177,11 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('transport.openUrl(params[0], params[1], params[3], params[4])') &&
     messagesJs.includes('connectMs: 3000') && messagesJs.includes('requestMs: 5000') &&
     messagesJs.includes('appListMs: 10000') && messagesJs.includes('profileForUrl') &&
+    messagesJs.includes('Module.openUrl(id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs)') &&
+    wasmHttpSource.includes('http_request_with_timeouts') &&
+    wasmHttpSource.includes('connectTimeoutMs, requestTimeoutMs') &&
+    httpHeaderSource.includes('http_request_with_global_cancel_timeouts') &&
+    httpHeaderSource.includes('http_request_with_timeouts') &&
     utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false)') &&
     hostProtocol.includes('engine.ResetCancelRequest();') &&
     hostProtocol.includes('_nativeHttpCancellableOperationActive = true;') &&

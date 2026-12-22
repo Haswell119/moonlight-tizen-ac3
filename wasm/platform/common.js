@@ -50,7 +50,7 @@ var common = (function() {
       } else if (/open_url_failed|http request|https request/.test(text) ||
                  typeof error === 'number' || (error && typeof error.code === 'number')) {
         code = 'HTTP_REQUEST_FAILED';
-      } else if (/backend.*unavailable|transport.*unavailable|service.*unavailable|service.*not ready|messageport|could not send command|control port|remote port/.test(text) ||
+      } else if (/backend.*unavailable|transport.*unavailable|service.*unavailable|service.*not ready|messageport|could not send command|control port|remote port|no authorized .*lifecycle/.test(text) ||
                  (stage !== 'open_url' && /response timed out/.test(text))) {
         code = 'BACKEND_UNAVAILABLE';
       }

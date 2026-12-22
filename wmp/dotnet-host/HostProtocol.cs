@@ -57,6 +57,121 @@ namespace MoonlightWmpHost
             internal string MessageId;
             internal bool Enabled;
         }
+
+        private sealed class NetworkTestRequest
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string MessageId;
+        }
+        private static readonly object NetworkTestGate = new object();
+        private static NetworkTestRequest _networkTestRequest;
+        private static readonly EngineApi.NetworkTestProgressFn NetworkTestProgressCallback =
+            OnNetworkTestProgress;
+
+        private static void OnNetworkTestProgress(IntPtr progressPointer, IntPtr userdata)
+        {
+            try
+            {
+                if (progressPointer == IntPtr.Zero) return;
+                NetworkTestRequest request;
+                lock (NetworkTestGate) request = _networkTestRequest;
+                if (request == null) return;
+                EngineApi.NetworkTestProgress p =
+                    (EngineApi.NetworkTestProgress)Marshal.PtrToStructure(
+                        progressPointer, typeof(EngineApi.NetworkTestProgress));
+                string detail = "{\"event\":" + p.Event.ToString(CultureInfo.InvariantCulture) +
+                    ",\"completed\":" + (p.Completed != 0 ? "true" : "false") +
+                    ",\"cancelled\":" + (p.Cancelled != 0 ? "true" : "false") +
+                    ",\"measurementStarted\":" + (p.MeasurementStarted != 0 ? "true" : "false") +
+                    ",\"elapsedMs\":" + p.ElapsedMs.ToString(CultureInfo.InvariantCulture) +
+                    ",\"bytes\":" + p.Bytes.ToString(CultureInfo.InvariantCulture) +
+                    ",\"successfulRequests\":" + p.SuccessfulRequests.ToString(CultureInfo.InvariantCulture) +
+                    ",\"failedRequests\":" + p.FailedRequests.ToString(CultureInfo.InvariantCulture) +
+                    ",\"averageMbps\":" + p.AverageMbps.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"averageLatencyMs\":" + (Double.IsNaN(p.AverageLatencyMs) ? "null" :
+                        p.AverageLatencyMs.ToString("R", CultureInfo.InvariantCulture)) +
+                    ",\"minPassMbps\":" + p.MinPassMbps.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"maxPassMbps\":" + p.MaxPassMbps.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"passCount\":" + p.PassCount.ToString(CultureInfo.InvariantCulture) +
+                    ",\"baselineBytes\":" + p.BaselineBytes.ToString(CultureInfo.InvariantCulture) +
+                    ",\"baselineAssetCount\":" + p.BaselineAssetCount.ToString(CultureInfo.InvariantCulture) +
+                    ",\"baselineErrors\":" + p.BaselineErrors.ToString(CultureInfo.InvariantCulture) +
+                    ",\"currentAsset\":" + p.CurrentAsset.ToString(CultureInfo.InvariantCulture) +
+                    ",\"totalAssets\":" + p.TotalAssets.ToString(CultureInfo.InvariantCulture) +
+                    ",\"errorCode\":" + p.ErrorCode.ToString(CultureInfo.InvariantCulture);
+                if (p.ErrorMessage != IntPtr.Zero)
+                    detail += ",\"errorMessage\":" + JsonQuote(Marshal.PtrToStringAnsi(p.ErrorMessage));
+                detail += "}";
+                Event(request.AppId, request.RemotePort,
+                    "networkTestProgress:" + request.MessageId, detail);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WMP network-test progress callback failed: " + ex.Message);
+            }
+        }
+
+        private static void StartNativeNetworkTest(
+            EngineApi engine, string baseUrl, string uidQuery, string ppk, uint durationMs,
+            string appId, string remotePort, string id)
+        {
+            lock (NetworkTestGate)
+            {
+                if (_networkTestRequest != null)
+                {
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"network_test_already_running\"}");
+                    return;
+                }
+                _networkTestRequest = new NetworkTestRequest {
+                    AppId = appId, RemotePort = remotePort, MessageId = id
+                };
+            }
+
+            BeginNativeHttpOperation();
+            Thread worker = new Thread(delegate()
+            {
+                int code = -1;
+                try
+                {
+                    code = engine.NetworkTestRun(baseUrl, uidQuery, ppk, durationMs,
+                        NetworkTestProgressCallback, IntPtr.Zero);
+                    Respond(appId, remotePort, id, code == 0 || code == 1 ? "ok" : "error",
+                        "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP shared network test failed: " + ex);
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\"error\":\"network_test_failed\",\"message\":" +
+                        JsonQuote(ex.Message) + "}");
+                }
+                finally
+                {
+                    lock (NetworkTestGate) _networkTestRequest = null;
+                    EndNativeHttpOperation();
+                }
+            });
+            worker.IsBackground = true;
+            worker.Name = "WMP-NetworkTest";
+            worker.Start();
+        }
+
+        private static void CancelNativeNetworkTest(string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            bool active;
+            lock (NetworkTestGate) active = _networkTestRequest != null;
+            if (active && engine != null)
+            {
+                try { engine.NetworkTestCancel(); }
+                catch (Exception ex) { Log.Error("WMP network-test cancellation failed: " + ex.Message); }
+            }
+            Respond(appId, remotePort, id, "ok",
+                "{\"cancelled\":" + (active ? "true" : "false") + "}");
+        }
+
         private static readonly object SurroundUpmixRequestGate = new object();
         private static readonly Dictionary<ulong, SurroundUpmixPendingRequest> SurroundUpmixRequests =
             new Dictionary<ulong, SurroundUpmixPendingRequest>();
@@ -1212,6 +1327,8 @@ namespace MoonlightWmpHost
                     case "make_cert":
                     case "http_init":
                     case "open_url":
+                    case "network_test":
+                    case "cancel_network_test":
                     case "pair":
                     case "cancel_request":
                         HandleNativeHttpCommand(command, bundle, appId, remotePort, id);
@@ -1273,6 +1390,38 @@ namespace MoonlightWmpHost
                 Respond(appId, remotePort, id, "error",
                     "{\"error\":\"native_engine_unavailable\",\"detail\":" +
                     JsonQuote(_loadError ?? "native engine is not loaded") + "}");
+                return;
+            }
+
+            if (command == "network_test")
+            {
+                string baseUrl = Arg(bundle, "baseUrlHttps");
+                string uidQuery = Arg(bundle, "uidQuery");
+                string ppk = Arg(bundle, "ppk");
+                uint duration = 30000;
+                int parsedDuration;
+                if (String.IsNullOrEmpty(baseUrl) || String.IsNullOrEmpty(uidQuery) ||
+                    String.IsNullOrEmpty(ppk) || !TryInt(Arg(bundle, "durationMs"), out parsedDuration) ||
+                    parsedDuration < 1000 || parsedDuration > 120000)
+                {
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"invalid_network_test_request\"}");
+                    return;
+                }
+                if (!_httpInitialized)
+                {
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"http_not_initialized\"}");
+                    return;
+                }
+                duration = (uint)parsedDuration;
+                StartNativeNetworkTest(engine, baseUrl, uidQuery, ppk, duration,
+                    appId, remotePort, id);
+                return;
+            }
+            if (command == "cancel_network_test")
+            {
+                CancelNativeNetworkTest(appId, remotePort, id);
                 return;
             }
 

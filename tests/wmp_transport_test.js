@@ -2229,6 +2229,7 @@ vm.runInNewContext(source, transportContext);
     wasmHttpSource.includes('HTTP_IDENTITY_NOT_INITIALIZED') &&
     wasmHttpSource.includes('CERTIFICATE_GENERATION_FAILED') &&
     wasmHttpSource.includes('X509_check_private_key') &&
+    wasmHttpSource.includes('LoadResult::MemoryErr') &&
     hostProtocol.includes('native_engine_unavailable') &&
     hostProtocol.includes('_loadError ?? "native engine initialization failed"') &&
     wmpTransport.includes('backendErrors.normalize(error, fallbackErrorCode, \'WMP\', command)'),
@@ -2253,6 +2254,10 @@ vm.runInNewContext(source, transportContext);
     message: 'identity rejected',
     nativePayload: {error: 'http_init_failed', code: 3}
   }, 'BACKEND_UNAVAILABLE', 'WMP', 'http_init').code, 'CERTIFICATE_INITIALIZATION_FAILED');
+  assert.strictEqual(backendErrors.normalize({
+    message: 'native HTTP initialization failed',
+    nativePayload: {error: 'http_init_failed', code: -1}
+  }, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init').code, 'BACKEND_UNAVAILABLE');
   assert.strictEqual(backendErrors.normalize({
     message: 'request failed',
     nativePayload: {error: 'open_url_failed', code: -101}

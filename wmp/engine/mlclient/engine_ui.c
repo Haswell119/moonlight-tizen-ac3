@@ -169,8 +169,6 @@ int ml_engine_open_url_with_timeouts(const char *url, const char *ppk,
                                       unsigned char **out, int *out_len) {
   if (connect_timeout_ms <= 0 || request_timeout_ms <= 0 ||
       connect_timeout_ms > request_timeout_ms) return GS_INVALID;
-  if (connect_timeout_ms <= 0 || request_timeout_ms <= 0 ||
-      connect_timeout_ms > request_timeout_ms) return GS_INVALID;
   return ml_engine_open_url_internal(url, ppk, NULL, connect_timeout_ms,
                                      request_timeout_ms, out, out_len);
 }

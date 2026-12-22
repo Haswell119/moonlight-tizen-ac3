@@ -905,7 +905,7 @@ NvHTTP.prototype = {
           throw new Error('The native WMP network-test backend is unavailable.');
         }
         request = window.ESPlusPlayerTransport.networkTest(
-          token, self._baseUrlHttps, self._buildUidStr(), self.ppkstr, duration
+          token, self._baseUrlHttps, self.getUid(), self.ppkstr, duration
         );
       } else {
         request = sendMessage('networkTest', [

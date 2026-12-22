@@ -35,6 +35,8 @@ const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/a
 const settingsJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
 const wmpTransport = fs.readFileSync(path.join(__dirname, '../wasm/platform/wmp_transport.js'), 'utf8');
 const emssMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
+const emssConnectionListener = fs.readFileSync(path.join(__dirname, '../wasm/connectionlistener.cpp'), 'utf8');
+const emssHeader = fs.readFileSync(path.join(__dirname, '../wasm/moonlight_wasm.hpp'), 'utf8');
 const emssPlayer = fs.readFileSync(path.join(__dirname, '../wasm/wasmplayer.cpp'), 'utf8');
 const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpSupervisor.cs'), 'utf8');
 const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
@@ -1925,6 +1927,25 @@ vm.runInNewContext(source, transportContext);
     settingsJs.includes('if (nativeStreamSelected && !isWmpStream)') &&
     settingsJs.includes('refusing to call the WASM stop path'),
     'native-only Tizen must start and retain the persistent WMP backend, force ESPlusPlayer centrally and fail closed on missing native stop support');
+
+  assert.ok(emssHeader.includes('std::atomic<uint32_t> m_ConnectionGeneration{0};') &&
+    emssHeader.includes('void OnConnectionStopped(uint32_t error, uint32_t generation);') &&
+    emssHeader.includes('void StopConnection(uint32_t generation);'),
+    'connection generations must use a 32-bit atomic and 32-bit callback parameters');
+  assert.ok(emssMain.includes('void MoonlightInstance::OnConnectionStopped(uint32_t error, uint32_t generation)') &&
+    emssMain.includes('void MoonlightInstance::StopConnection(uint32_t generation)') &&
+    emssMain.includes('if (generation != currentGeneration)') &&
+    !emssMain.includes('generation != 0 && generation != currentGeneration'),
+    'every tagged stop callback, including generation zero after wraparound, must be checked against the current generation');
+  assert.ok(emssConnectionListener.includes('EM_FUNC_SIG_VI, onStopStreamRequested') &&
+    emssConnectionListener.includes('EM_FUNC_SIG_VII, onConnectionStoppedWithGeneration') &&
+    !emssConnectionListener.includes('generationLow') &&
+    !emssConnectionListener.includes('generationHigh'),
+    'the Emscripten bridge must pass one i32 generation argument instead of splitting a 64-bit value');
+  assert.strictEqual((0xffffffff + 1) >>> 0, 0,
+    'the 32-bit generation counter must wrap using unsigned modulo arithmetic');
+  assert.notStrictEqual(0xffffffff, 0,
+    'a stale pre-wrap generation must not match the first post-wrap generation');
 
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {

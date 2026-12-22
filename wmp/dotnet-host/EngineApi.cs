@@ -287,6 +287,10 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         internal delegate int OpenUrlFn(string url, string ppk, out IntPtr output, out int outputLength);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int OpenUrlWithTimeoutsFn(string url, string ppk, int connectTimeoutMs,
+            int requestTimeoutMs, out IntPtr output, out int outputLength);
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate IntPtr HttpRequestContextCreateFn();
 
@@ -382,6 +386,7 @@ namespace MoonlightWmpHost
         internal readonly MakeCertFn MakeCert;
         internal readonly HttpInitFn HttpInit;
         internal readonly OpenUrlFn OpenUrl;
+        internal readonly OpenUrlWithTimeoutsFn OpenUrlWithTimeouts;
         internal readonly HttpRequestContextCreateFn CreateHttpRequestContext;
         internal readonly HttpRequestContextActionFn CancelHttpRequestContext;
         internal readonly HttpRequestContextActionFn ResetHttpRequestContext;
@@ -476,6 +481,7 @@ namespace MoonlightWmpHost
             MakeCert = Bind<MakeCertFn>(resolve, "ml_engine_make_cert");
             HttpInit = Bind<HttpInitFn>(resolve, "ml_engine_http_init");
             OpenUrl = Bind<OpenUrlFn>(resolve, "ml_engine_open_url");
+            OpenUrlWithTimeouts = Bind<OpenUrlWithTimeoutsFn>(resolve, "ml_engine_open_url_with_timeouts");
             CreateHttpRequestContext = BindOptional<HttpRequestContextCreateFn>(
                 resolve, "ml_engine_http_request_context_create");
             CancelHttpRequestContext = BindOptional<HttpRequestContextActionFn>(

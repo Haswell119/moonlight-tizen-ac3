@@ -52,8 +52,7 @@ var common = (function() {
 
     function normalize(error, fallbackCategory, backend, stage) {
       // Idempotence matters: several transport layers enrich the same failure.
-      if (error && error.name === 'MoonlightBackendError' &&
-          error.__moonlightBackendError === true) return error;
+      if (error && error.__moonlightBackendError === true) return error;
 
       var sourceObject = error && typeof error === 'object' ? error : null;
       var payload = sourceObject && sourceObject.nativePayload &&

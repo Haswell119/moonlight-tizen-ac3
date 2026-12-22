@@ -1285,7 +1285,9 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native HTTP cancellation failed: " + ex);
-                    Respond(appId, remotePort, id, "error", "{\"error\":\"native_call_failed\"}");
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"native_call_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
                 }
                 return;
             }
@@ -1616,7 +1618,8 @@ namespace MoonlightWmpHost
                 {
                     Log.Error("WMP native host reachability probe failed: " + ex);
                     Respond(appId, remotePort, id, "error",
-                        "{\"error\":\"native_probe_failed\"}");
+                        "{\"error\":\"native_probe_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
                 }
                 finally
                 {

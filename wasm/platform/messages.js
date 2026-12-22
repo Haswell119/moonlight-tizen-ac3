@@ -2462,7 +2462,15 @@ function dispatchNativeOnlyMessage(method, params) {
       return transport.makeCert().then(function(response) {
         var payload = nativeTransportResponsePayload(response, 'certificate generation');
         if (!payload.certPem || !payload.keyPem) {
-          throw new Error('Native WMP returned incomplete client credentials.');
+          var incompleteCredentialsError = new Error(
+            typeof payload.message === 'string' ? payload.message :
+            (typeof payload.detail === 'string' ? payload.detail :
+            'Native WMP returned incomplete client credentials.'));
+          incompleteCredentialsError.nativePayload = payload;
+          if (typeof payload.code === 'number' && isFinite(payload.code)) {
+            incompleteCredentialsError.code = payload.code;
+          }
+          throw incompleteCredentialsError;
         }
         return {cert: payload.certPem, privateKey: payload.keyPem};
       }).catch(function(error) {

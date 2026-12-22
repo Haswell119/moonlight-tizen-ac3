@@ -2546,6 +2546,9 @@
           return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
         }
         return ensureNativeHttpInitializedInQueue().then(function() {
+          if (pairing.cancelled) {
+            return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
+          }
           return request('pair', {
             serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
           });

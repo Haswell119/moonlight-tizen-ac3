@@ -184,7 +184,7 @@ void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::st
                callbackId, requestPath.c_str(), err, data->size);
   if (err) {
     http_free_data(data);
-    PostPromiseMessage(callbackId, "reject", std::to_string(err));
+    PostPromiseMessage(callbackId, "reject", err);
     return;
   }
 

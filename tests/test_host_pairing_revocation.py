@@ -81,7 +81,8 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")
         end = PLATFORM.index("}).then(function() {", start)
         initial_refresh = PLATFORM[start:end]
-        self.assertIn("if (getMoonlightBackendErrorCode(failedRefreshInfo) === -101 || getMoonlightBackendErrorCode(failedRefreshInfo) === -100)", initial_refresh)
+        self.assertIn("var failedRefreshCode = window.MoonlightBackendErrors", initial_refresh)
+        self.assertIn("if (failedRefreshCode === -101 || failedRefreshCode === -100)", initial_refresh)
         self.assertIn("refreshServerInfoSucceeded = true;", initial_refresh)
         self.assertNotIn("host.paired =", initial_refresh)
         self.assertNotIn("host.online =", initial_refresh)

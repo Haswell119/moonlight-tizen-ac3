@@ -65,6 +65,48 @@ namespace MoonlightWmpHost
             internal string MessageId;
             internal string Token;
         }
+        private sealed class NetworkTestProgressMessage
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string EventName;
+            internal string Detail;
+        }
+        private static readonly object NetworkTestProgressDispatchGate = new object();
+        private static readonly Queue<NetworkTestProgressMessage> NetworkTestProgressMessages =
+            new Queue<NetworkTestProgressMessage>();
+        private static bool _networkTestProgressDispatchScheduled;
+        private static void QueueNetworkTestProgress(
+            string appId, string remotePort, string eventName, string detail)
+        {
+            lock (NetworkTestProgressDispatchGate)
+            {
+                NetworkTestProgressMessages.Enqueue(new NetworkTestProgressMessage {
+                    AppId = appId, RemotePort = remotePort,
+                    EventName = eventName, Detail = detail
+                });
+                if (_networkTestProgressDispatchScheduled) return;
+                _networkTestProgressDispatchScheduled = true;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    while (true)
+                    {
+                        NetworkTestProgressMessage next;
+                        lock (NetworkTestProgressDispatchGate)
+                        {
+                            if (NetworkTestProgressMessages.Count == 0)
+                            {
+                                _networkTestProgressDispatchScheduled = false;
+                                return;
+                            }
+                            next = NetworkTestProgressMessages.Dequeue();
+                        }
+                        Event(next.AppId, next.RemotePort, next.EventName, next.Detail);
+                    }
+                });
+            }
+        }
+
         private static readonly object NetworkTestGate = new object();
         private static NetworkTestRequest _networkTestRequest;
         private static readonly EngineApi.NetworkTestProgressFn NetworkTestProgressCallback =
@@ -104,7 +146,7 @@ namespace MoonlightWmpHost
                 if (p.ErrorMessage != IntPtr.Zero)
                     detail += ",\"errorMessage\":" + JsonQuote(Marshal.PtrToStringAnsi(p.ErrorMessage));
                 detail += "}";
-                Event(request.AppId, request.RemotePort,
+                QueueNetworkTestProgress(request.AppId, request.RemotePort,
                     "networkTestProgress:" + request.Token, detail);
             }
             catch (Exception ex)

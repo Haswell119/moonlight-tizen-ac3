@@ -2235,7 +2235,8 @@ vm.runInNewContext(source, transportContext);
     wasmHttpSource.includes('LoadResult::MemoryErr') &&
     hostProtocol.includes('native_engine_unavailable') &&
     hostProtocol.includes('_loadError ?? "native engine initialization failed"') &&
-    wmpTransport.includes('backendErrors.normalize(error, fallbackErrorCode, \'WMP\', command)'),
+    wmpTransport.includes('function normalizeWmpCommandError(error, command)') &&
+    wmpTransport.includes('backendErrors.normalize(error, fallbackCategory, \'WMP\', command)'),
     'native initialization boundaries must preserve engine, certificate and HTTP identity failure details');
 
   const backendErrorStart = commonJs.indexOf('window.MoonlightBackendErrors =');

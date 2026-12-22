@@ -1549,14 +1549,23 @@ vm.runInNewContext(source, transportContext);
 
   // Native HTTP identity initialization is shared by concurrent requests and
   // is repeated after a fresh WMP process has replaced the old process state.
-  await window.ESPlusPlayerTransport.httpInit(
+  await assert.rejects(
+    window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
+    /native HTTP client identity has not been configured/
+  );
+  await window.ESPlusPlayerTransport.setHttpIdentity(
     'test-client-certificate', 'test-client-private-key', '0123456789abcdef'
   );
+  assert.strictEqual(pendingMessages.filter(message => message.command === 'http_init').length, 0,
+    'registering the persisted identity must not start WMP or perform native I/O');
   await Promise.all([
     window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
     window.ESPlusPlayerTransport.openUrl('http://host:47989/applist', null)
   ]);
   await window.ESPlusPlayerTransport.pair(7, 'host', 47989, '1234');
+  await window.ESPlusPlayerTransport.httpInit(
+    'test-client-certificate', 'test-client-private-key', '0123456789abcdef'
+  );
   const firstNativeHttpCommands = pendingMessages
     .filter(message => ['http_init', 'open_url', 'pair'].includes(message.command))
     .map(message => message.command);

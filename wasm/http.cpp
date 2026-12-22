@@ -13,6 +13,7 @@
 #include <mkcert.h>
 #include <openssl/bio.h>
 #include <openssl/pem.h>
+#include <openssl/rand.h>
 
 #include <curl/curl.h>
 
@@ -237,7 +238,7 @@ void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryRe
 
 
 void networkTest(int callbackId, std::string token, std::string baseUrl,
-                 std::string uidQuery, std::string ppk, unsigned int durationMs);
+                 std::string uniqueId, std::string ppk, unsigned int durationMs);
 void cancelNetworkTest();
 
 EMSCRIPTEN_BINDINGS(http) {
@@ -254,7 +255,7 @@ typedef struct wasm_network_test_job {
   int callback_id;
   std::string token;
   std::string base_url;
-  std::string uid_query;
+  std::string unique_id;
   std::string ppk;
   uint32_t duration_ms;
 } wasm_network_test_job;
@@ -274,6 +275,11 @@ static uint64_t wasm_network_test_now_ms(void *userdata) {
   (void)userdata;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+static int wasm_network_test_random_bytes(void *userdata, unsigned char *buffer, size_t length) {
+  (void)userdata;
+  if (!buffer || length > 0x7fffffffU) return -1;
+  return RAND_bytes(buffer, (int)length) == 1 ? 0 : -1;
 }
 static int wasm_network_test_is_cancelled(void *userdata) {
   (void)userdata;
@@ -376,11 +382,12 @@ static void* wasm_network_test_worker(void *arg) {
   callbacks.userdata = &ctx;
   callbacks.request = wasm_network_test_request;
   callbacks.release_body = wasm_network_test_release_body;
+  callbacks.random_bytes = wasm_network_test_random_bytes;
   callbacks.now_ms = wasm_network_test_now_ms;
   callbacks.is_cancelled = wasm_network_test_is_cancelled;
   callbacks.on_progress = wasm_network_test_progress;
   config.base_url_https = job->base_url.c_str();
-  config.uid_query = job->uid_query.c_str();
+  config.unique_id = job->unique_id.c_str();
   config.ppk = job->ppk.c_str();
   config.duration_ms = job->duration_ms;
   result = ml_network_test_run(&config, &callbacks);
@@ -402,8 +409,8 @@ finish_without_context:
   return NULL;
 }
 void networkTest(int callbackId, std::string token, std::string baseUrl,
-                 std::string uidQuery, std::string ppk, unsigned int durationMs) {
-  if (!g_HttpIdentityInitialized || baseUrl.empty() || uidQuery.empty() || ppk.empty()) {
+                 std::string uniqueId, std::string ppk, unsigned int durationMs) {
+  if (!g_HttpIdentityInitialized || baseUrl.empty() || uniqueId.empty() || ppk.empty()) {
     PostPromiseMessageAsync(callbackId, "reject", "HTTP_IDENTITY_NOT_INITIALIZED");
     return;
   }
@@ -420,7 +427,7 @@ void networkTest(int callbackId, std::string token, std::string baseUrl,
   job->callback_id = callbackId;
   job->token = token;
   job->base_url = baseUrl;
-  job->uid_query = uidQuery;
+  job->unique_id = uniqueId;
   job->ppk = ppk;
   job->duration_ms = durationMs;
   pthread_t thread;

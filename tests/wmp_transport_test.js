@@ -1560,7 +1560,8 @@ vm.runInNewContext(source, transportContext);
   assert.deepStrictEqual(
     foregroundCommands,
     ['ping', 'probe_esplus', 'ping', 'get_surround_upmix_status', 'ping',
-      'start_session', 'ping', 'start_session', 'stop_session', 'toggle_stats'],
+      'start_session', 'ping', 'start_session', 'ping', 'probe_esplus',
+      'stop_session', 'toggle_stats'],
     'foreground transport requests must retain their order independently of passive diagnostic polling'
   );
   assert.ok(pendingMessages.some(message => message.command === 'get_new_logs'),

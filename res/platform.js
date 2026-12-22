@@ -205,9 +205,9 @@ function platformOnLoad(handler) {
   }
 }
 
-// Runtime platform probe used to select the native WMP ABI before a session
-// starts. Do not infer the platform from the TV model or User-Agent: Samsung
-// supports OS upgrades on some models, and the User-Agent can change with them.
+// Runtime platform probe used to fix the application backend at WebApp startup
+// and select the optional native WMP ABI when needed. Do not infer the platform
+// from the TV model or User-Agent: Samsung supports OS upgrades on some models.
 window.MoonlightPlatformProbe = (function() {
   var cachedInfo = null;
   var cachedApplicationBackend = null;

@@ -1161,8 +1161,12 @@ vm.runInNewContext(source, transportContext);
 
   const launchesBeforeUnauthorizedPersistentCalls = launchedAppIds.length;
   const messagesBeforeUnauthorizedPersistentCalls = pendingMessages.length;
-  await assert.rejects(window.ESPlusPlayerTransport.makeCert(), /persistent-backend operations/,
-    'a session-scoped WMP process must reject persistent identity creation');
+  const sessionCertificateResponse = await window.ESPlusPlayerTransport.makeCert();
+  assert.strictEqual(sessionCertificateResponse.status, 'ok',
+    'a session-scoped WMP process must be allowed to create the identity needed by a direct native stream');
+  assert.strictEqual(pendingMessages[messagesBeforeUnauthorizedPersistentCalls].command, 'make_cert',
+    'session-scoped certificate creation must use the already-running WMP service');
+  const messagesAfterSessionCertificate = pendingMessages.length;
   await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend operations/,
     'a session-scoped WMP process must reject host pairing before attempting HTTP identity initialization');
   await assert.rejects(window.ESPlusPlayerTransport.stun(), /persistent-backend operations/,
@@ -1171,7 +1175,7 @@ vm.runInNewContext(source, transportContext);
     'the raw public request method must reject commands outside its classified contract');
   assert.strictEqual(launchedAppIds.length, launchesBeforeUnauthorizedPersistentCalls,
     'rejected persistent operations must never start or restart a WMP process');
-  assert.strictEqual(pendingMessages.length, messagesBeforeUnauthorizedPersistentCalls,
+  assert.strictEqual(pendingMessages.length, messagesAfterSessionCertificate,
     'rejected persistent operations must never reach the native service');
 
   // The unsolicited terminal event carries its reason in detail and must not

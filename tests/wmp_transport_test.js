@@ -2005,8 +2005,13 @@ vm.runInNewContext(source, transportContext);
     resumeAndQuit.includes('this._openUrlWithTimeout(cancelUrl, this.ppkstr, onRequestDispatched)'),
     'normal ESPlusPlayer resume and cancel requests must select the native WMP HTTP path during the stream lifecycle');
 
+  const releaseSessionStart = wmpTransport.indexOf('releaseSession: function()');
+  const releaseSessionEnd = wmpTransport.indexOf('waitForTermination: function(', releaseSessionStart);
+  const releaseSessionBody = wmpTransport.slice(releaseSessionStart, releaseSessionEnd);
   assert.ok(wmpTransport.includes('requestParameters.deferExitUntilReleased = true;') &&
-    wmpTransport.includes('if (!sessionAcceptedForRelease) return Promise.resolve({'),
+    /if\\s*\\(\\s*!sessionAcceptedForRelease\\s*\\)\\s*\\{\\s*sessionLifecycleActive\\s*=\\s*false\\s*;\\s*return\\s+Promise\\.resolve\\s*\\(\\s*\\{/.test(releaseSessionBody) &&
+    releaseSessionBody.indexOf('if (!sessionAcceptedForRelease)') <
+      releaseSessionBody.indexOf("return request('release_session')"),
     'every ESPlusPlayer session must defer WMP exit, while failed pre-acceptance startup must not relaunch WMP during release');
   const closingStart = messagesJs.indexOf('var runClosingSequence = function()');
   const closingEnd = messagesJs.indexOf("      sequence.then(function() {\n        $('#loadingSpinnerMessage').text(t('Loading Apps...'));", closingStart);

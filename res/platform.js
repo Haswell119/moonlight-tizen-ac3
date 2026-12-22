@@ -210,6 +210,7 @@ function platformOnLoad(handler) {
 // supports OS upgrades on some models, and the User-Agent can change with them.
 window.MoonlightPlatformProbe = (function() {
   var cachedInfo = null;
+  var cachedApplicationBackend = null;
   var PLATFORM_VERSION_CAPABILITY = 'http://tizen.org/feature/platform.version';
 
   function detectPlatform() {
@@ -226,37 +227,54 @@ window.MoonlightPlatformProbe = (function() {
 
     var major = Number(match[1]);
     var minor = Number(match[2]);
-    var engineVariant;
-    if (major >= 5 && major <= 9) {
-      engineVariant = 'legacy';
-    } else if (major === 10 && minor === 0) {
-      engineVariant = 'tizen10';
-    } else {
-      throw new Error('Unsupported Tizen platform version for the native WMP engine: ' + version);
+    if (major < 5) {
+      throw new Error('Unsupported Tizen platform version: ' + version);
     }
+
+    // The application backend is a platform decision, not a streaming-engine
+    // preference. Resolve it once and retain it for the lifetime of this WebApp.
+    var applicationBackend = major === 5 && (minor === 0 || minor === 5)
+      ? 'WMP' : 'WASM';
+    var engineVariant = major >= 5 && major <= 9
+      ? 'legacy'
+      : (major === 10 && minor === 0 ? 'tizen10' : null);
 
     return {
       version: version,
       major: major,
       minor: minor,
+      applicationBackend: applicationBackend,
       engineVariant: engineVariant
     };
   }
 
   return {
+    initializeApplicationBackend: function() {
+      if (cachedInfo === null) {
+        cachedInfo = detectPlatform();
+        cachedApplicationBackend = cachedInfo.applicationBackend;
+      }
+      return cachedApplicationBackend;
+    },
+    getApplicationBackend: function() {
+      if (cachedApplicationBackend === null) {
+        return this.initializeApplicationBackend();
+      }
+      return cachedApplicationBackend;
+    },
     getInfo: function() {
-      if (cachedInfo === null) cachedInfo = detectPlatform();
+      if (cachedInfo === null) this.initializeApplicationBackend();
       return cachedInfo;
     },
     getEngineVariant: function() {
-      return this.getInfo().engineVariant;
+      var info = this.getInfo();
+      if (!info.engineVariant) {
+        throw new Error('The native WMP engine ABI is not supported on Tizen ' + info.version + '.');
+      }
+      return info.engineVariant;
     },
     requiresNativeStreamingEngine: function() {
-      var info = this.getInfo();
-      return info.major === 5 && (info.minor === 0 || info.minor === 5);
-    },
-    reset: function() {
-      cachedInfo = null;
+      return this.getApplicationBackend() === 'WMP';
     }
   };
 })();

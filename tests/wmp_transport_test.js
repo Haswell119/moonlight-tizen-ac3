@@ -72,6 +72,36 @@ assert.strictEqual(getPlatformProbeInfo('9.0.0').requiresNativeStreamingEngine()
   'Tizen 9.0 must retain the selectable WASM/EMSS engine');
 assert.strictEqual(getPlatformProbeInfo('10.0.0').requiresNativeStreamingEngine(), false,
   'Tizen 10.0 must retain the selectable WASM/EMSS engine');
+assert.strictEqual(getPlatformProbeInfo('5.0.0').getApplicationBackend(), 'WMP',
+  'Tizen 5.0 must permanently select WMP as the application backend');
+assert.strictEqual(getPlatformProbeInfo('5.5.0').getApplicationBackend(), 'WMP',
+  'Tizen 5.5 must permanently select WMP as the application backend');
+assert.strictEqual(getPlatformProbeInfo('6.0.0').getApplicationBackend(), 'WASM',
+  'Tizen 6.0 must permanently select WASM as the application backend');
+assert.strictEqual(getPlatformProbeInfo('11.0.0').getApplicationBackend(), 'WASM',
+  'newer Tizen versions must retain the WASM application backend even without a known optional WMP ABI');
+assert.throws(function() {
+  getPlatformProbeInfo('11.0.0').getEngineVariant();
+}, /native WMP engine ABI is not supported/,
+  'an unsupported optional WMP ABI must not prevent the WASM application backend from starting');
+
+var mutablePlatformVersion = '5.5.0';
+var capabilityReadCount = 0;
+var immutableProbeContext = {
+  tizen: {systeminfo: {getCapability: function() {
+    capabilityReadCount++;
+    return mutablePlatformVersion;
+  }}}
+};
+immutableProbeContext.window = immutableProbeContext;
+vm.runInNewContext(platformProbeSource, immutableProbeContext);
+var immutableProbe = immutableProbeContext.MoonlightPlatformProbe;
+assert.strictEqual(immutableProbe.initializeApplicationBackend(), 'WMP');
+mutablePlatformVersion = '6.0.0';
+assert.strictEqual(immutableProbe.getApplicationBackend(), 'WMP',
+  'the application backend must not change after its startup decision');
+assert.strictEqual(capabilityReadCount, 1,
+  'the platform version must be read only once for the application-backend decision');
 
 function runCommonStartup(nativeOnly, directLaunch) {
   var state = {scriptCreated: false, bridgeAttached: false, uiListenersAttached: 0};
@@ -2035,7 +2065,8 @@ vm.runInNewContext(source, transportContext);
     'WMP must suppress stream-scoped process exit while it is owned by the WebApp lifetime');
   assert.ok(hostProtocol.includes('case "set_app_lifetime":') &&
     hostProtocol.includes('case "shutdown_app":') &&
-    hostProtocol.includes('App.SetPersistentLifetime(value == "true");') &&
+    hostProtocol.includes('Application-lifetime ownership is a one-way promotion') &&
+    hostProtocol.includes('App.SetPersistentLifetime(true);') &&
     hostProtocol.includes('NativeHttpIdle.WaitOne();') &&
     hostProtocol.includes('App.RequestExitAfterSession();'),
     'the native protocol must configure persistent lifetime and provide an explicit orderly app shutdown');
@@ -2051,6 +2082,7 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'),
     'persistent WMP lifecycle must be restricted to Tizen 5.0 and 5.5 while later generations remain session-scoped');
   assert.ok(wmpTransport.includes('function getCommandAuthorization(command)') &&
+    wmpTransport.includes("if (command === 'make_cert' || command === 'http_init' || command === 'open_url')") &&
     wmpTransport.includes('function authorizeCommand(command)') &&
     wmpTransport.includes('implicit service startup is disabled') &&
     wmpTransport.includes("if (authorization === 'persistent'") &&

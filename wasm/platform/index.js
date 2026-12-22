@@ -164,15 +164,11 @@ var modelGroup = null;
 var startupDeviceInfoInitialized = false;
 
 function isNativeStreamingEngineRequired() {
-  try {
-    return !!(window.MoonlightPlatformProbe &&
-      typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
-      window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
-  } catch (error) {
-    console.warn('%c[index.js, streaming engine]', 'color: gray;',
-      'Could not determine whether the platform requires the native streaming engine:', error);
-    return false;
+  if (!window.MoonlightPlatformProbe ||
+      typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+    throw new Error('The immutable Moonlight application-backend decision is unavailable.');
   }
+  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
 }
 
 function initializeStartupDeviceInfo() {
@@ -14696,6 +14692,26 @@ function onWindowLoad() {
       (window._normalLaunchSplashPreparing ||
        (window._normalLaunchSplashActive && !window._normalLaunchSplashFinished))) {
     window._normalLaunchWindowLoadPending = true;
+    return;
+  }
+
+  // Resolve the application backend once, before either normal startup or a
+  // direct Smart Hub launch can issue platform-dependent operations. A failed
+  // probe must stop startup; silently falling back to WASM is unsafe on Tizen 5.x.
+  try {
+    if (!window.MoonlightPlatformProbe ||
+        typeof window.MoonlightPlatformProbe.initializeApplicationBackend !== 'function') {
+      throw new Error('The Tizen application-backend probe is unavailable.');
+    }
+    var applicationBackend = window.MoonlightPlatformProbe.initializeApplicationBackend();
+    console.info('[index.js, onWindowLoad] Application backend fixed for this WebApp:', applicationBackend);
+  } catch (backendProbeError) {
+    console.error('[index.js, onWindowLoad] Could not establish the application backend:', backendProbeError);
+    if (_directSmartHubLaunch && typeof directSmartHubLaunchFailure === 'function') {
+      directSmartHubLaunchFailure(t('Moonlight could not initialize the streaming interface.'));
+    } else if (typeof snackbarLogPersistent === 'function') {
+      snackbarLogPersistent(t('Moonlight could not load its saved streaming settings.'));
+    }
     return;
   }
 

@@ -1443,9 +1443,10 @@
   }
 
   function getCommandAuthorization(command) {
-    if (command === 'make_cert' || command === 'pair' || command === 'stun' ||
+    if (command === 'pair' || command === 'stun' ||
         command === 'wake_on_lan' || command === 'probe_host') return 'persistent';
-    if (command === 'http_init' || command === 'open_url') return 'persistent-or-session';
+    if (command === 'make_cert' || command === 'http_init' || command === 'open_url')
+      return 'persistent-or-session';
     if (command === 'start_session' || command === 'stop_session' ||
         command === 'toggle_stats' || command === 'get_surround_upmix_status' ||
         command === 'set_surround_upmix_enabled') return 'session';

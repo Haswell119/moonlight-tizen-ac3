@@ -2238,16 +2238,17 @@ namespace MoonlightWmpHost
             Bundle bundle, string appId, string remotePort, string id)
         {
             string value = Arg(bundle, "persistent");
-            if (value != "true" && value != "false")
+            // Application-lifetime ownership is a one-way promotion. The only
+            // supported downgrade is the explicit shutdown_app teardown path.
+            if (value != "true")
             {
                 Respond(appId, remotePort, id, "error",
                     "{\"error\":\"invalid_request\"}");
                 return;
             }
 
-            App.SetPersistentLifetime(value == "true");
-            Respond(appId, remotePort, id, "ok",
-                "{\"persistent\":" + value + "}");
+            App.SetPersistentLifetime(true);
+            Respond(appId, remotePort, id, "ok", "{\"persistent\":true}");
         }
 
         private static void ShutdownApplication(string appId, string remotePort, string id)

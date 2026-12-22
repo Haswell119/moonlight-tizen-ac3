@@ -196,15 +196,17 @@ namespace MoonlightWmpHost
                 Log.Error("WMP control port initialization failed: " + ex);
             }
 
-            // The native backend is selected by the main WebApp at stream
-            // startup. Keep the service responsive while that probe runs.
+            // WMP is started as the permanent application backend on Tizen
+            // 5.0/5.5, or on demand as an optional stream engine on later Tizen
+            // versions. The WebApp has already fixed the application-backend
+            // decision; this service waits for its explicit native lifecycle.
             HostProtocol.UpdateEngine(null, "pending", "none", null);
-            Lifecycle("on_create_complete", "engine=pending_backend_selection");
+            Lifecycle("on_create_complete", "engine=pending_native_lifecycle");
         }
 
-        // The WebApp probes the actual Tizen platform version and includes the
-        // selected backend in start_session. Load only that image, after the
-        // trusted control port is ready and before the first native session.
+        // The WebApp's startup platform probe selects one ABI variant. Every
+        // native command carries that same cached variant; this guard prevents
+        // a running service from silently switching native engine binaries.
         internal static bool InitializeEngine(string engineVariant)
         {
             lock (EngineLoadGate)

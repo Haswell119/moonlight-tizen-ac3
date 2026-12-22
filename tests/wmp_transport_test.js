@@ -2167,7 +2167,7 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.indexOf("rejectUnauthorizedCommand('pair')", pairQueueIndex) <
       wmpTransport.indexOf('ensureNativeHttpInitializedInQueue()', pairQueueIndex),
     'native HTTP and pairing commands must be authorized before entering the queue or initializing credentials, and rechecked when dequeued');
-  assert.ok(wmpTransport.includes("var commandTimeoutMs = command === 'open_url' ? (requestPayload.timeoutMs || 5000) :") &&
+  assert.ok(wmpTransport.includes("var commandTimeoutMs = command === 'open_url' ? Number(requestPayload.timeoutMs) :") &&
     wmpTransport.includes('connectTimeoutMs: connectTimeoutMs, timeoutMs: requestTimeoutMs') &&
     wmpTransport.includes("request('cancel_request').catch(function(error)") &&
     wmpTransport.includes('__nativeHttpQueueBarrier') &&

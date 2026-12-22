@@ -10,7 +10,7 @@ window.MoonlightHttpTimeouts = window.MoonlightHttpTimeouts || {
     var path = String(url || '').split(/[?#]/)[0];
     return {
       connectTimeoutMs: this.connectMs,
-      requestTimeoutMs: /\\/applist$/i.test(path) ? this.appListMs : this.requestMs
+      requestTimeoutMs: /\/applist$/i.test(path) ? this.appListMs : this.requestMs
     };
   }
 };
@@ -2549,10 +2549,8 @@ var sendMessage = function(method, params) {
       }
     });
   } else if (method === 'openUrl') {
-    // We MUST enforce the timeout in JavaScript because Emscripten's libcurl wrapper
-    // completely ignores native timeouts (e.g., CURLOPT_CONNECTTIMEOUT) and relies on
-    // the browser's native XHR timeout, which can take up to 1 minute.
-    var connect_timeout_ms = params[3] || window.MoonlightHttpTimeouts.connectMs;
+    // libcurl enforces both deadlines natively; this queued JS watchdog remains a
+    // final guard and cancels the active request if the bridge fails to complete.
     var timeout_ms = params[4] || window.MoonlightHttpTimeouts.requestMs;
 
     return new Promise(function(resolve, reject) {

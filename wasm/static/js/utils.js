@@ -967,7 +967,7 @@ NvHTTP.prototype = {
   getAppListWithCacheFlush: function(skipMemoryCache) {
     var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
     var appListRequest = (requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)
-      ? this._openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)
+      ? this._openUrlWithTimeout(appListUrl, this.ppkstr, null, false)
       : sendMessage('openUrl', [appListUrl, this.ppkstr, false]);
     return appListRequest.catch(error => {
       throw error;

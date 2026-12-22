@@ -2011,6 +2011,7 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes("request('http_init', {") &&
     wmpTransport.includes("return ensureNativeHttpInitializedInQueue().then(function()") &&
     wmpTransport.includes("invalidateNativeHttpInitialization('persistent WMP backend process lost')") &&
+    wmpTransport.includes("supervisorLifecycleMode !== 'application-scoped' || !persistentBackendRecovering") &&
     wmpTransport.includes('return ensureNativeHttpInitialized().then(function()'),
     'all native HTTP requests must be gated by one identity initialization that is restored after backend recovery');
   assert.ok(hostProtocol.includes('private static bool _httpInitialized;') &&

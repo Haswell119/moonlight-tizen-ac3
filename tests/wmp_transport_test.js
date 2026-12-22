@@ -34,6 +34,8 @@ const streamingEngineLocales = ['en-US', 'es-ES', 'de-DE', 'fr-FR', 'it-IT', 'pt
   JSON.parse(fs.readFileSync(path.join(__dirname, '../wasm/static/locales/' + locale + '.json'), 'utf8')));
 const navigationJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/navigation.js'), 'utf8');
 const utilsJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/utils.js'), 'utf8');
+const commonNetworkTestSource = fs.readFileSync(path.join(__dirname, '../common/network_test.c'), 'utf8');
+const commonNetworkTestHeader = fs.readFileSync(path.join(__dirname, '../common/network_test.h'), 'utf8');
 const mdnsBrowserJs = fs.readFileSync(path.join(__dirname, '../wasm/static/js/mdns-browser/main.js'), 'utf8');
 
 const audioOpus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/audio_opus.c'), 'utf8');
@@ -2032,11 +2034,25 @@ vm.runInNewContext(source, transportContext);
   const appListEnd = utilsJs.indexOf('getAppList: function(', appListStart);
   const appListBody = utilsJs.slice(appListStart, appListEnd);
   assert.ok(networkTestStart >= 0 && networkTestEnd > networkTestStart &&
-    networkTestBody.includes('var assetRequest = requiresNativeWmpApplicationBackend()') &&
-    networkTestBody.includes('self._openUrlWithTimeout(url, self.ppkstr, null, true)') &&
-    networkTestBody.includes("sendMessage('openUrl', [url, self.ppkstr, true])") &&
-    messagesJs.includes('profileForUrl(params[0])'),
-    'the network test must use the immutable application backend: native WMP on Tizen 5.x and WASM on Tizen 6+');
+    networkTestBody.includes('window.ESPlusPlayerTransport.networkTest(') &&
+    networkTestBody.includes("sendMessage('networkTest', [") &&
+    networkTestBody.includes('cancelNetworkTest(token)') &&
+    !networkTestBody.includes("sendMessage('openUrl', [url, self.ppkstr, true])") &&
+    !networkTestBody.includes('getAppListWithCacheFlush(true)') &&
+    commonNetworkTestSource.includes('int ml_network_test_run(') &&
+    commonNetworkTestHeader.includes('ml_network_test_callbacks') &&
+    wasmHttpSource.includes('http_request_with_context') &&
+    wasmHttpSource.includes('http_free_data(data)') &&
+    engineUiSource.includes('ml_engine_network_test_run(') &&
+    engineUiSource.includes('http_request_with_context') &&
+    engineUiSource.includes('http_free_data(data)') &&
+    engineApiHeader.includes('ml_engine_network_test_run') &&
+    hostProtocol.includes('NetworkTestProgressCallback') &&
+    hostProtocol.includes('networkTestProgress:') &&
+    wmpTransport.includes("command === 'network_test'") &&
+    messagesJs.includes("'networkTest':") &&
+    messagesJs.includes('NetworkTestProgressMsg: '),
+    'both application backends must execute the shared C algorithm, discard asset bodies natively, and forward only progress/results');
   assert.ok(appListBody.includes('(requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)') &&
     appListBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])") &&
     messagesJs.includes('appListMs: 10000'),
@@ -2143,6 +2159,8 @@ vm.runInNewContext(source, transportContext);
     'persistent WMP lifecycle must be restricted to Tizen 5.0 and 5.5 while later generations remain session-scoped');
   assert.ok(wmpTransport.includes('function getCommandAuthorization(command)') &&
     wmpTransport.includes("if (command === 'make_cert' || command === 'http_init' || command === 'open_url')\n      return 'persistent-or-session';") &&
+    wmpTransport.includes("if (command === 'network_test') return 'persistent-or-session';") &&
+    wmpTransport.includes("command === 'cancel_network_test') return 'cleanup';") &&
     wmpTransport.includes('function authorizeCommand(command)') &&
     wmpTransport.includes('implicit service startup is disabled') &&
     wmpTransport.includes("if (authorization === 'persistent'") &&

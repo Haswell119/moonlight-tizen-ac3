@@ -63,6 +63,7 @@ namespace MoonlightWmpHost
             internal string AppId;
             internal string RemotePort;
             internal string MessageId;
+            internal string Token;
         }
         private static readonly object NetworkTestGate = new object();
         private static NetworkTestRequest _networkTestRequest;
@@ -104,7 +105,7 @@ namespace MoonlightWmpHost
                     detail += ",\"errorMessage\":" + JsonQuote(Marshal.PtrToStringAnsi(p.ErrorMessage));
                 detail += "}";
                 Event(request.AppId, request.RemotePort,
-                    "networkTestProgress:" + request.MessageId, detail);
+                    "networkTestProgress:" + request.Token, detail);
             }
             catch (Exception ex)
             {
@@ -114,7 +115,7 @@ namespace MoonlightWmpHost
 
         private static void StartNativeNetworkTest(
             EngineApi engine, string baseUrl, string uidQuery, string ppk, uint durationMs,
-            string appId, string remotePort, string id)
+            string token, string appId, string remotePort, string id)
         {
             lock (NetworkTestGate)
             {
@@ -125,7 +126,7 @@ namespace MoonlightWmpHost
                     return;
                 }
                 _networkTestRequest = new NetworkTestRequest {
-                    AppId = appId, RemotePort = remotePort, MessageId = id
+                    AppId = appId, RemotePort = remotePort, MessageId = id, Token = token
                 };
             }
 
@@ -1398,10 +1399,12 @@ namespace MoonlightWmpHost
                 string baseUrl = Arg(bundle, "baseUrlHttps");
                 string uidQuery = Arg(bundle, "uidQuery");
                 string ppk = Arg(bundle, "ppk");
+                string token = Arg(bundle, "token");
                 uint duration = 30000;
                 int parsedDuration;
                 if (String.IsNullOrEmpty(baseUrl) || String.IsNullOrEmpty(uidQuery) ||
-                    String.IsNullOrEmpty(ppk) || !TryInt(Arg(bundle, "durationMs"), out parsedDuration) ||
+                    String.IsNullOrEmpty(ppk) || String.IsNullOrEmpty(token) || token.Length > 64 ||
+                    !TryInt(Arg(bundle, "durationMs"), out parsedDuration) ||
                     parsedDuration < 1000 || parsedDuration > 120000)
                 {
                     Respond(appId, remotePort, id, "error",
@@ -1416,7 +1419,7 @@ namespace MoonlightWmpHost
                 }
                 duration = (uint)parsedDuration;
                 StartNativeNetworkTest(engine, baseUrl, uidQuery, ppk, duration,
-                    appId, remotePort, id);
+                    token, appId, remotePort, id);
                 return;
             }
             if (command == "cancel_network_test")

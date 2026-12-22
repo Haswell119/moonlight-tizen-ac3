@@ -115,8 +115,13 @@
 
   function enqueueNativeHttp(operation) {
     var result = nativeHttpQueue.catch(function() {}).then(operation);
-    nativeHttpQueue = result.then(function() {}, function() {});
-    return result;
+    // Keep the queue locked until a timed-out native request has actually drained.
+    nativeHttpQueue = result.then(function(value) {
+      if (value && value.__nativeHttpQueueBarrier) return value.__nativeHttpQueueBarrier;
+    }, function() {}).then(function() {}, function() {});
+    return result.then(function(value) {
+      return value && value.__nativeHttpQueueResult ? value.__nativeHttpQueueResult : value;
+    });
   }
   var nextRequestId = 0;
   var pending = Object.create(null);
@@ -1035,6 +1040,8 @@
       payload: response.payload
     });
 
+    if (pendingRequest.complete) pendingRequest.complete();
+    if (pendingRequest.timedOut) return;
     if (response.status === 'ok') {
       pendingRequest.resolve(response);
     } else {
@@ -1240,19 +1247,30 @@
   }
 
   function sendConnectedRequest(command, serializedPayload, payload, timeoutMs) {
-    return new Promise(function(resolve, reject) {
+    var completeNativeOperation;
+    var nativeCompletion = new Promise(function(resolve) { completeNativeOperation = resolve; });
+    var requestPromise = new Promise(function(resolve, reject) {
       var id = String(++nextRequestId);
       var timeoutId = timeoutMs > 0 ? global.setTimeout(function() {
-        if (!pending[id]) return;
-        delete pending[id];
-        reject(makeError(command + ' response timed out'));
+        var entry = pending[id];
+        if (!entry || entry.timedOut) return;
+        entry.timedOut = true;
+        entry.reject(makeError(command + ' response timed out'));
+        if (command === 'open_url') {
+          // Bypass the queue to interrupt the operation that currently owns it.
+          request('cancel_request').catch(function(error) {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE)
+              debugLog('native HTTP cancellation after timeout failed', errorDetails(error));
+          });
+        } else {
+          delete pending[id];
+          if (entry.complete) entry.complete();
+        }
       }, timeoutMs) : null;
       pending[id] = {
-        resolve: resolve,
-        reject: reject,
-        command: command,
-        startedAt: Date.now(),
-        timeoutId: timeoutId
+        resolve: resolve, reject: reject, command: command,
+        startedAt: Date.now(), timeoutId: timeoutId,
+        timedOut: false, complete: completeNativeOperation
       };
 
       try {
@@ -1285,8 +1303,11 @@
           error: errorDetails(error)
         });
         reject(makeError('could not send command: ' + error.message));
+        completeNativeOperation();
       }
     });
+    requestPromise.nativeCompletion = nativeCompletion;
+    return requestPromise;
   }
 
   function validatePreflightStatus(response) {
@@ -1564,7 +1585,9 @@
       (command === 'make_cert' || command === 'http_init' ||
        command === 'cancel_request' ? 10000 : undefined));
 
-    return Promise.resolve().then(function() {
+    var completeCommand;
+    var nativeCompletion = new Promise(function(resolve) { completeCommand = resolve; });
+    var commandPromise = Promise.resolve().then(function() {
       if (command === 'start_session') {
         startSessionPending = true;
         startSessionAccepted = false;
@@ -1584,7 +1607,9 @@
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));
       }
-      return sendConnectedRequest(command, serializedPayload, requestPayload, commandTimeoutMs);
+      var sentRequest = sendConnectedRequest(command, serializedPayload, requestPayload, commandTimeoutMs);
+      sentRequest.nativeCompletion.then(completeCommand, completeCommand);
+      return sentRequest;
     }).then(function(response) {
       if (command === 'start_session' && response.status === 'ok' &&
           response.payload && response.payload.accepted === true) {
@@ -1614,6 +1639,7 @@
           });
         }
       }
+      completeCommand();
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command failed before receiving a response', {
         command: command,
         error: errorDetails(error)
@@ -1649,6 +1675,10 @@
         throw error;
       });
     });
+    Object.defineProperty(commandPromise, 'nativeCompletion', {
+      get: function() { return nativeCompletion; }
+    });
+    return commandPromise;
   }
 
   // Input is high-frequency and does not need a response. Keep it on the
@@ -2662,7 +2692,11 @@
         var queuedAuthorization = rejectUnauthorizedCommand('open_url');
         if (queuedAuthorization) return queuedAuthorization;
         return ensureNativeHttpInitializedInQueue().then(function() {
-          return request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs});
+          var openRequest = request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs});
+          return {
+            __nativeHttpQueueResult: openRequest,
+            __nativeHttpQueueBarrier: openRequest.nativeCompletion
+          };
         });
       });
     },

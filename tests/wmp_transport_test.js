@@ -1638,7 +1638,7 @@ vm.runInNewContext(source, transportContext);
   // HTTP remains available during an authorized session, but pairing requires
   // an application-lifetime backend and must not reach the session-scoped WMP.
   await assert.rejects(
-    window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
+    window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null, 3000, 5000),
     /native HTTP client identity has not been configured/
   );
   await window.ESPlusPlayerTransport.setHttpIdentity(
@@ -1647,8 +1647,8 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(pendingMessages.filter(message => message.command === 'http_init').length, 0,
     'registering the persisted identity must not start WMP or perform native I/O');
   await Promise.all([
-    window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
-    window.ESPlusPlayerTransport.openUrl('http://host:47989/applist', null)
+    window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null, 3000, 5000),
+    window.ESPlusPlayerTransport.openUrl('http://host:47989/applist', null, 3000, 10000)
   ]);
   const pairMessagesBeforeRejectedAttempt = pendingMessages
     .filter(message => message.command === 'pair').length;
@@ -1672,11 +1672,11 @@ vm.runInNewContext(source, transportContext);
     'concurrent native HTTP requests must share one completed identity initialization; pairing is not authorized in this lifecycle');
 
   await window.ESPlusPlayerTransport.prepare();
-  await window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null);
+  await window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null, 3000, 5000);
   const largeBase64Payload = 'A'.repeat(9000);
   nextNativeChunkedResponse = {dataBase64: largeBase64Payload, length: 6750};
   const chunkedHttpResponse = await window.ESPlusPlayerTransport.openUrl(
-    'http://host:47989/appasset', null
+    'http://host:47989/appasset', null, 3000, 5000
   );
   assert.strictEqual(chunkedHttpResponse.payload.dataBase64, largeBase64Payload,
     'WMP transport must reassemble large, out-of-order MessagePort response chunks');

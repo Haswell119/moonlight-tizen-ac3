@@ -11,7 +11,6 @@ TOOLBIN="${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-g
 GCC="${WMP_ARM_CC:-$TOOLBIN/arm-linux-gnueabi-gcc}"
 AR="${WMP_ARM_AR:-$TOOLBIN/arm-linux-gnueabi-ar}"
 RANLIB="${WMP_ARM_RANLIB:-$TOOLBIN/arm-linux-gnueabi-ranlib}"
-CROSS="${WMP_ARM_CROSS_PREFIX:-${GCC%gcc}}"
 SYSROOT="${WMP_ARM_SYSROOT:-$DEPS/sysroot}"
 PREFIX="${WMP_CRYPTO_PREFIX:-$BPD/arm-static}"
 ARCH="${WMP_ARM_ARCH_FLAGS:--mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp}"
@@ -41,7 +40,6 @@ if [[ -f "$BPD/curl759/Makefile" ]]; then make -C "$BPD/curl759" distclean || tr
 echo "== OpenSSL 1.1.1d (static ARM libraries: $PREFIX) =="
 cd "$BPD/openssl111"
 ./Configure linux-armv4 no-shared no-tests no-async no-engine \
-  --cross-compile-prefix="$CROSS" \
   --prefix="$PREFIX" \
   --openssldir=/etc/ssl \
   $ARCH -fPIC

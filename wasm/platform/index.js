@@ -1937,7 +1937,7 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
     host._statusVerified = true;
   }, function(failedRefreshInfo) {
     if (isCurrentCycle()) {
-      if (failedRefreshInfo == -101 || failedRefreshInfo == -100) {
+      if (getMoonlightBackendErrorCode(failedRefreshInfo) === -101 || getMoonlightBackendErrorCode(failedRefreshInfo) === -100) {
         // The host is reachable. -101 is an explicit client-certificate
         // rejection; -100 is only a server public-key pin mismatch.
         refreshServerInfoSucceeded = true;

@@ -1435,10 +1435,9 @@
   }
 
   function getCommandAuthorization(command) {
-    if (command === 'make_cert' || command === 'http_init' ||
-        command === 'pair' || command === 'stun' ||
+    if (command === 'make_cert' || command === 'pair' || command === 'stun' ||
         command === 'wake_on_lan' || command === 'probe_host') return 'persistent';
-    if (command === 'open_url') return 'persistent-or-session';
+    if (command === 'http_init' || command === 'open_url') return 'persistent-or-session';
     if (command === 'start_session' || command === 'stop_session' ||
         command === 'toggle_stats' || command === 'get_surround_upmix_status' ||
         command === 'set_surround_upmix_enabled') return 'session';
@@ -1651,7 +1650,7 @@
     // never call connect(), which can launch the service and its supervisor.
     // If the service/port is unavailable, this input simply fails; later input
     // can succeed once the lifecycle owner has made the service available.
-    if (!remotePort || !localPort) return Promise.resolve(false);
+    if (!remotePort || !localPort || !startSessionAccepted) return Promise.resolve(false);
 
     try {
       return sendInputNow(command, payload);

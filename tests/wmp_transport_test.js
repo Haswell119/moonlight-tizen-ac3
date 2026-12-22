@@ -2140,6 +2140,7 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes("request('cancel_request').catch(function(error)") &&
     wmpTransport.includes('__nativeHttpQueueBarrier') &&
     wmpTransport.includes('entry.timedOut = true') &&
+    messagesJs.includes('transport.openUrl(params[0], params[1], params[3])') &&
     utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)') &&
     hostProtocol.includes('engine.ResetCancelRequest();') &&
     hostProtocol.includes('_nativeHttpCancellableOperationActive = true;') &&

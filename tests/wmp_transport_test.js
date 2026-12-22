@@ -2041,6 +2041,12 @@ vm.runInNewContext(source, transportContext);
     !networkTestBody.includes('getAppListWithCacheFlush(true)') &&
     commonNetworkTestSource.includes('int ml_network_test_run(') &&
     commonNetworkTestHeader.includes('ml_network_test_callbacks') &&
+    commonNetworkTestHeader.includes('random_bytes') &&
+    commonNetworkTestSource.includes('make_uid_query') &&
+    networkTestBody.includes('self.getUid()') &&
+    !networkTestBody.includes('self._buildUidStr()') &&
+    wasmHttpSource.includes('RAND_bytes') &&
+    engineUiSource.includes('RAND_bytes') &&
     wasmHttpSource.includes('http_request_with_context') &&
     wasmHttpSource.includes('http_free_data(data)') &&
     engineUiSource.includes('ml_engine_network_test_run(') &&

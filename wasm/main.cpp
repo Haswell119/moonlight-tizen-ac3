@@ -1190,6 +1190,17 @@ void PostPromiseMessage(int callbackId, const std::string& type, const std::stri
   }, callbackId, type.c_str(), response.c_str());
 }
 
+// Numeric backend failures must cross the WASM bridge as JavaScript numbers.
+// Converting them to decimal strings breaks strict code comparisons and can
+// cause authorization failures to be mistaken for transport failures.
+void PostPromiseMessage(int callbackId, const std::string& type, int response) {
+  MAIN_THREAD_EM_ASM({
+    const type = UTF8ToString($1);
+    const response = $2;
+    window['handlePromiseMessage']($0, type, response);
+  }, callbackId, type.c_str(), response);
+}
+
 void PostPromiseMessage(int callbackId, const std::string& type, const std::vector<uint8_t>& response) {
   MAIN_THREAD_EM_ASM({
     const type = UTF8ToString($1);

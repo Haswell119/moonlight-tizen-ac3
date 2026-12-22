@@ -1663,6 +1663,11 @@ NvHTTP.prototype = {
               : pairingResponseError;
           }
           return payload.serverCertPem;
+        }).catch(function(error) {
+          var classifier = window.MoonlightBackendErrors;
+          throw classifier && typeof classifier.normalize === 'function'
+            ? classifier.normalize(error, 'HTTP_REQUEST_FAILED', 'WMP', 'pair')
+            : error;
         });
       }
       return sendMessage('pair', [
@@ -1713,6 +1718,11 @@ NvHTTP.prototype = {
             : wakeError;
         }
         return true;
+      }).catch(function(error) {
+        var classifier = window.MoonlightBackendErrors;
+        throw classifier && typeof classifier.normalize === 'function'
+          ? classifier.normalize(error, 'BACKEND_UNAVAILABLE', 'WMP', 'wake_on_lan')
+          : error;
       });
     }
     return sendMessage('wakeOnLan', [this.macAddress]);

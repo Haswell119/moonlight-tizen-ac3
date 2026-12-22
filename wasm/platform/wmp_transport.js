@@ -1646,7 +1646,10 @@
         command: command,
         error: errorDetails(error)
       });
-      return Promise.reject(makeError('payload is not JSON serializable'));
+      var serializationError = makeError('payload is not JSON serializable');
+      serializationError.cause = error;
+      serializationError.originalError = error;
+      return Promise.reject(serializationError);
     }
 
     if (serializedPayload.length > 2048) {
@@ -1716,8 +1719,14 @@
         startSessionPending = false;
         sessionAcceptedForRelease = false;
         if (serviceExitObservedDuringStart || supervisorTerminationObserved) {
-          error = makeError('native service exited unexpectedly while starting the stream: ' +
+          var originalStartError = error;
+          var serviceExitError = makeError('native service exited unexpectedly while starting the stream: ' +
             (supervisorTerminationDetail || 'Tizen process termination notification received'));
+          // Preserve the command's original error intact when adding the
+          // higher-level process-termination diagnosis.
+          serviceExitError.cause = originalStartError;
+          serviceExitError.originalError = originalStartError;
+          error = serviceExitError;
           serviceExitObservedDuringStart = false;
         }
         if (global.console && typeof global.console.error === 'function') {

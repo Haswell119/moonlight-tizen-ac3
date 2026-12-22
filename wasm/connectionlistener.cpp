@@ -30,25 +30,23 @@ void MoonlightInstance::ClConnectionStarted(void) {
   emscripten_sync_run_in_main_runtime_thread(EM_FUNC_SIG_V, onConnectionStarted);
 }
 
-void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh);
-void onStopStreamRequested(int generationLow, int generationHigh);
+void onConnectionStoppedWithGeneration(int errorCode, uint32_t generation);
+void onStopStreamRequested(uint32_t generation);
 
 void MoonlightInstance::ClConnectionTerminated(int errorCode) {
   // The legacy Common C callback does not carry a generation. The application
   // assigns one before starting each connection worker; the worker is joined
   // before another session can start, so this identifies the terminating
   // session while retaining the stale-callback guard in the main-thread path.
-  const uint64_t generation =
+  const uint32_t generation =
     g_Instance->m_ConnectionGeneration.load(std::memory_order_acquire);
-  const int generationLow = static_cast<int32_t>(static_cast<uint32_t>(generation));
-  const int generationHigh = static_cast<int32_t>(static_cast<uint32_t>(generation >> 32));
   if (errorCode == ML_ERROR_GRACEFUL_TERMINATION) {
     emscripten_sync_run_in_main_runtime_thread(
-      EM_FUNC_SIG_VII, onStopStreamRequested, generationLow, generationHigh);
+      EM_FUNC_SIG_VI, onStopStreamRequested, static_cast<int32_t>(generation));
     return;
   }
   emscripten_sync_run_in_main_runtime_thread(
-    EM_FUNC_SIG_VIII, onConnectionStoppedWithGeneration, errorCode, generationLow, generationHigh);
+    EM_FUNC_SIG_VII, onConnectionStoppedWithGeneration, errorCode, static_cast<int32_t>(generation));
 }
 
 void MoonlightInstance::ClDisplayMessage(const char* message) {
@@ -66,19 +64,13 @@ void onConnectionStarted() {
   g_Instance->OnConnectionStarted(0);
 }
 
-void onConnectionStoppedWithGeneration(int errorCode, int generationLow, int generationHigh) {
-  const uint64_t generation =
-    static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
-    (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);
+void onConnectionStoppedWithGeneration(int errorCode, uint32_t generation) {
   if (g_Instance != nullptr) {
     g_Instance->OnConnectionStopped(static_cast<uint32_t>(errorCode), generation);
   }
 }
 
-void onStopStreamRequested(int generationLow, int generationHigh) {
-  const uint64_t generation =
-    static_cast<uint64_t>(static_cast<uint32_t>(generationLow)) |
-    (static_cast<uint64_t>(static_cast<uint32_t>(generationHigh)) << 32);
+void onStopStreamRequested(uint32_t generation) {
   if (g_Instance != nullptr) {
     g_Instance->StopConnection(generation);
   }

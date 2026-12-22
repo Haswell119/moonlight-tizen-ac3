@@ -1124,6 +1124,21 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(status.esplus, 'symbols_detected');
   assert.strictEqual(status.streamApi, 'set');
 
+  const launchesBeforeUnauthorizedPersistentCalls = launchedAppIds.length;
+  const messagesBeforeUnauthorizedPersistentCalls = pendingMessages.length;
+  await assert.rejects(window.ESPlusPlayerTransport.makeCert(), /persistent-backend WMP backend/,
+    'a session-scoped WMP process must reject persistent identity creation');
+  await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend WMP backend/,
+    'a session-scoped WMP process must reject host pairing');
+  await assert.rejects(window.ESPlusPlayerTransport.stun(), /persistent-backend WMP backend/,
+    'a session-scoped WMP process must reject persistent STUN operations');
+  await assert.rejects(window.ESPlusPlayerTransport.request('unclassified_command'), /authorized transport contract/,
+    'the raw public request method must reject commands outside its classified contract');
+  assert.strictEqual(launchedAppIds.length, launchesBeforeUnauthorizedPersistentCalls,
+    'rejected persistent operations must never start or restart a WMP process');
+  assert.strictEqual(pendingMessages.length, messagesBeforeUnauthorizedPersistentCalls,
+    'rejected persistent operations must never reach the native service');
+
   // The unsolicited terminal event carries its reason in detail and must not
   // consume or resolve an unrelated request that is still pending.
   const upmixFailureReasons = [];

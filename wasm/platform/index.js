@@ -9365,7 +9365,7 @@ function storeData(key, data, callbackFunction) {
 // Unfortunately, objects with function instances (classes) are stripped of their function instances
 // when converted to a raw object, so we cannot forget to revive the object after we load it.
 function saveHosts() {
-  storeData('hosts', hosts, null);
+  return storeData('hosts', hosts, null);
 }
 
 function savePreviewApps() {

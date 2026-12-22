@@ -120,15 +120,13 @@ if "$OBJD" -p "$OUT/linktest" | grep -Eq 'NEEDED.*lib(ssl|crypto|curl)\.so'; the
   echo "ERROR: linktest acquired a firmware OpenSSL/cURL dependency." >&2
   exit 1
 fi
-bad=$("$OBJD" -T "$OUT/linktest" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | awk -v max="$MAX_GLIBC_VERSION" '
-  function version_gt(a,b, aa,bb,n,i) {
-    split(a,aa,"."); split(b,bb,"."); n=(length(aa)>length(bb)?length(aa):length(bb));
-    for(i=1;i<=n;i++){ if((aa[i]+0)>(bb[i]+0)) return 1; if((aa[i]+0)<(bb[i]+0)) return 0; }
-    return 0;
-  }
-  { sub(/^GLIBC_/,""); if(version_gt($0,max)) print "GLIBC_"$0 }
-' || true)
-[ -z "$bad" ] && echo "glibc symbols: all <= $MAX_GLIBC_VERSION OK" || { echo "TOO-NEW glibc: $bad"; exit 1; }
+max_required=$("$OBJD" -T "$OUT/linktest" | grep -oE 'GLIBC_[0-9]+\\.[0-9]+' | sort -Vu | tail -1 || true)
+max_allowed="GLIBC_$MAX_GLIBC_VERSION"
+if [[ -n "$max_required" && "$(printf '%s\\n' "$max_required" "$max_allowed" | sort -V | tail -1)" != "$max_allowed" ]]; then
+  echo "TOO-NEW glibc requirement: $max_required (maximum allowed: $max_allowed)" >&2
+  exit 1
+fi
+echo "glibc symbols: all <= $MAX_GLIBC_VERSION OK"
 
 {
   echo "target=$TARGET"
@@ -138,6 +136,8 @@ bad=$("$OBJD" -T "$OUT/linktest" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | 
   echo "machine=$HOST"
   echo "sysroot=$SYSROOT_REAL"
   echo "sysroot_libc_sha256=$LIBC_SHA256"
+  echo "openssl_source_commit=$(git -C "$BPD/openssl111" rev-parse HEAD 2>/dev/null || echo image-baked)"
+  echo "curl_source_commit=$(git -C "$BPD/curl759" rev-parse HEAD 2>/dev/null || echo image-baked)"
   echo "crypto_prefix=$(readlink -f "$CRYPTO_PREFIX")"
   echo "libcrypto_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libcrypto.a" | awk '{print $1}')"
   echo "libssl_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libssl.a" | awk '{print $1}')"

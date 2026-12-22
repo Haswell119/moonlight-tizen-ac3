@@ -17,6 +17,7 @@ const httpSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.c
 const wasmHttpSource = fs.readFileSync(path.join(__dirname, '../wasm/http.cpp'), 'utf8');
 const httpHeaderSource = fs.readFileSync(path.join(__dirname, '../libgamestream/http.h'), 'utf8');
 const buildEngineScript = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/build-engine-so.sh'), 'utf8');
+const cmakeSource = fs.readFileSync(path.join(__dirname, '../CMakeLists.txt'), 'utf8');
 const platformProbeSource = fs.readFileSync(path.join(__dirname, '../res/platform.js'), 'utf8');
 const programSource = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8');
 const packageScript = fs.readFileSync(path.join(__dirname, '../scripts/package-hybrid-wgt.sh'), 'utf8');
@@ -2041,6 +2042,9 @@ vm.runInNewContext(source, transportContext);
     !networkTestBody.includes('getAppListWithCacheFlush(true)') &&
     commonNetworkTestSource.includes('int ml_network_test_run(') &&
     commonNetworkTestHeader.includes('ml_network_test_callbacks') &&
+    cmakeSource.includes('add_library(moonlight-network-test STATIC') &&
+    cmakeSource.includes('moonlight-network-test') &&
+    buildEngineScript.includes('libnetworktest.a') &&
     commonNetworkTestHeader.includes('random_bytes') &&
     commonNetworkTestSource.includes('make_uid_query') &&
     networkTestBody.includes('self.getUid()') &&

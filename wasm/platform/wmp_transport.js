@@ -1705,6 +1705,14 @@
         }
       }
       if (!nativeRequestDispatched) completeCommand();
+      var backendErrors = global.MoonlightBackendErrors;
+      if (backendErrors && typeof backendErrors.normalize === 'function') {
+        var fallbackErrorCode = command === 'open_url' ? 'HTTP_REQUEST_FAILED' :
+          (command === 'make_cert' || command === 'http_init'
+            ? 'CERTIFICATE_INITIALIZATION_FAILED' :
+            (engineCommands ? 'ENGINE_LOAD_FAILED' : 'BACKEND_UNAVAILABLE'));
+        error = backendErrors.normalize(error, fallbackErrorCode, 'WMP', command);
+      }
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command failed before receiving a response', {
         command: command,
         error: errorDetails(error)

@@ -2403,10 +2403,18 @@ function normalizeMoonlightBackendError(error, fallbackCode, backend, stage) {
 function nativeTransportResponsePayload(response, operation) {
   if (!response || response.status !== 'ok') {
     var payload = response && response.payload ? response.payload : {};
-    var nativeError = new Error('Native WMP ' + operation + ' failed' +
-      (payload.error ? ': ' + payload.error : '.'));
+    // Prefer a descriptive native message verbatim. Machine-readable error
+    // identifiers and every other payload field remain separately available.
+    var message = typeof payload.message === 'string' ? payload.message :
+      (typeof payload.detail === 'string' ? payload.detail :
+      (typeof payload.error === 'string' ? payload.error : 'Native WMP operation failed.'));
+    var nativeError = new Error(message);
     nativeError.nativePayload = payload;
-    if (payload.code !== undefined) nativeError.code = Number(payload.code);
+    if (typeof payload.code === 'number' && isFinite(payload.code)) {
+      nativeError.code = payload.code;
+    } else if (typeof payload.code === 'string') {
+      nativeError.symbolicCode = payload.code;
+    }
     throw normalizeMoonlightBackendError(nativeError,
       operation === 'HTTP request' ? 'HTTP_REQUEST_FAILED' : 'ENGINE_LOAD_FAILED',
       'WMP', operation);
@@ -2646,7 +2654,7 @@ var sendMessage = function(method, params) {
               innerResolve(); // Unlock the JS queue
             },
             'reject': function(err) {
-              reject(err);
+              reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'pair'));
               innerResolve(); // Unlock the JS queue
             }
           };

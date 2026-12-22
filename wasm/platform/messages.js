@@ -2450,7 +2450,7 @@ function dispatchNativeOnlyMessage(method, params) {
       });
     case 'openUrl':
       if (typeof transport.openUrl !== 'function') break;
-      return transport.openUrl(params[0], params[1]).then(function(response) {
+      return transport.openUrl(params[0], params[1], params[3]).then(function(response) {
         return decodeNativeWmpHttpResponse(response, params[2] === true);
       });
     case 'pair':

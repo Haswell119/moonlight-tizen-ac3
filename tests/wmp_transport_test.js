@@ -2223,6 +2223,45 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes("normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url')") &&
     messagesJs.includes("normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method)"),
     'WASM and WMP initialization and HTTP failures must expose the shared five-category JavaScript error contract');
+  assert.ok(
+    wasmHttpSource.includes('g_HttpIdentityInitialized') &&
+    wasmHttpSource.includes('HTTP_IDENTITY_NOT_INITIALIZED') &&
+    wasmHttpSource.includes('CERTIFICATE_GENERATION_FAILED') &&
+    wasmHttpSource.includes('X509_check_private_key') &&
+    hostProtocol.includes('native_engine_unavailable') &&
+    hostProtocol.includes('_loadError ?? "native engine initialization failed"') &&
+    wmpTransport.includes('backendErrors.normalize(error, fallbackErrorCode, \'WMP\', command)'),
+    'native initialization boundaries must preserve engine, certificate and HTTP identity failure details');
+
+  const backendErrorStart = commonJs.indexOf('window.MoonlightBackendErrors =');
+  const backendErrorEnd = commonJs.indexOf('})();', backendErrorStart) + 5;
+  assert.ok(backendErrorStart >= 0 && backendErrorEnd > backendErrorStart,
+    'the shared backend error classifier must be present in common.js');
+  const backendErrorContext = {window: {console: {error: function() {}}}};
+  vm.runInNewContext(commonJs.slice(backendErrorStart, backendErrorEnd), backendErrorContext);
+  const backendErrors = backendErrorContext.window.MoonlightBackendErrors;
+  assert.strictEqual(backendErrors.normalize({
+    message: 'native engine unavailable',
+    nativePayload: {error: 'native_engine_unavailable', detail: 'dlopen failed'}
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'probe_esplus').code, 'ENGINE_LOAD_FAILED');
+  assert.strictEqual(backendErrors.normalize({
+    message: 'HTTP not initialized',
+    nativePayload: {error: 'http_not_initialized', code: -1}
+  }, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url').code, 'HTTP_IDENTITY_NOT_INITIALIZED');
+  assert.strictEqual(backendErrors.normalize({
+    message: 'identity rejected',
+    nativePayload: {error: 'http_init_failed', code: 3}
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'http_init').code, 'CERTIFICATE_INITIALIZATION_FAILED');
+  assert.strictEqual(backendErrors.normalize({
+    message: 'request failed',
+    nativePayload: {error: 'open_url_failed', code: -101}
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'open_url').code, 'HTTP_REQUEST_FAILED');
+  assert.strictEqual(backendErrors.normalize(new Error('could not send command: no port'),
+    'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'make_cert').code, 'BACKEND_UNAVAILABLE');
+  assert.strictEqual(backendErrors.normalize('HTTP_IDENTITY_NOT_INITIALIZED',
+    'HTTP_REQUEST_FAILED', 'WASM', 'open_url').code, 'HTTP_IDENTITY_NOT_INITIALIZED',
+    'the shared classifier must distinguish all five backend error categories');
+
   assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
     'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
 

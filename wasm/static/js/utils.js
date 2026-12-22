@@ -909,7 +909,7 @@ NvHTTP.prototype = {
         );
       } else {
         request = sendMessage('networkTest', [
-          token, self._baseUrlHttps, self._buildUidStr(), self.ppkstr, duration
+          token, self._baseUrlHttps, self.getUid(), self.ppkstr, duration
         ]);
       }
     } catch (error) {

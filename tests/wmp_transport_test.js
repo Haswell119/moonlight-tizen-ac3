@@ -1591,14 +1591,14 @@ vm.runInNewContext(source, transportContext);
     entry[1] === 'ml_log_cb video registration callback ENTER'),
     'Independent native diagnostic markers must be forwarded to the debug log');
   const foregroundCommands = pendingMessages
-    .filter(message => !['gamepad_arrival', 'gamepad_state', 'mouse_move', 'mouse_button', 'mouse_scroll', 'input_key', 'get_new_logs'].includes(message.command))
+    .filter(message => !['gamepad_arrival', 'gamepad_state', 'mouse_move', 'mouse_button',
+      'mouse_scroll', 'input_key', 'ping', 'get_new_logs'].includes(message.command))
     .map(message => message.command);
   assert.deepStrictEqual(
     foregroundCommands,
-    ['ping', 'probe_esplus', 'ping', 'get_surround_upmix_status', 'ping',
-      'start_session', 'ping', 'start_session', 'ping', 'probe_esplus',
-      'stop_session', 'toggle_stats'],
-    'foreground transport requests must retain their order independently of passive diagnostic polling'
+    ['probe_esplus', 'make_cert', 'get_surround_upmix_status',
+      'start_session', 'start_session', 'probe_esplus', 'stop_session', 'toggle_stats'],
+    'foreground functional commands must retain their relative order independently of lifecycle pings and passive diagnostic polling'
   );
   assert.ok(pendingMessages.some(message => message.command === 'get_new_logs'),
     'incremental diagnostic retrieval must issue get_new_logs');

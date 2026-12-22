@@ -13317,6 +13317,17 @@ function initializeESPlusNativeHttp() {
   });
 }
 
+function cacheNativeWmpHttpIdentityIfAvailable() {
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.setHttpIdentity !== 'function') {
+    return Promise.resolve(false);
+  }
+  if (!pairingCert || !pairingCert.cert || !pairingCert.privateKey || !myUniqueid) {
+    return Promise.reject(new Error('The saved client identity is incomplete.'));
+  }
+  return transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid);
+}
+
 function loadHTTPCerts() {
   console.log('%c[index.js, loadHTTPCerts]', 'color: green;', 'Loading stored HTTP certificates...');
   openIndexDB(loadHTTPCertsCb);
@@ -13478,30 +13489,34 @@ function loadHTTPCertsCb() {
             : t('Moonlight could not initialize its streaming credentials.'));
         });
       } else {
-        if (!pairingCert) { // We couldn't load a cert. Let's attempt to generate a new one.
-          console.warn('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Warning: Local certificate not found! Generating a new one...');
-          sendMessage('makeCert', []).then(function(cert) {
-            storeData('cert', cert, null);
-            pairingCert = cert;
-            console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated new certificate: ', cert);
-          }, function(failedCert) {
-            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error: Failed to generate a new certificate! Returned error was: \n', failedCert + '!');
-          }).then(function(ret) {
-            sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]).then(function(ret) {
+        var initializeWasmHttpAndCacheNativeIdentity = function() {
+          return sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid])
+            .then(function(ret) {
+              return cacheNativeWmpHttpIdentityIfAvailable();
+            }).then(function() {
               isStartupHttpReady = true;
               maybeRestoreUiAfterStartup();
               tryStartPendingNormalSmartHubLaunch();
-            }, function(failedInit) {
-              console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error: Failed HTTP initialization! Returned error was: ', failedInit + '!');
             });
+        };
+
+        if (!pairingCert) {
+          console.warn('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Warning: Local certificate not found! Generating a new one...');
+          sendMessage('makeCert', []).then(function(cert) {
+            if (!cert || !cert.cert || !cert.privateKey) {
+              throw new Error('WASM certificate generation returned an invalid response.');
+            }
+            return storeData('cert', cert, null).then(function() {
+              pairingCert = cert;
+              console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and stored a new certificate.');
+              return initializeWasmHttpAndCacheNativeIdentity();
+            });
+          }).catch(function(error) {
+            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Could not generate or initialize the HTTP client identity:', error);
           });
         } else {
-          sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]).then(function(ret) {
-            isStartupHttpReady = true;
-            maybeRestoreUiAfterStartup();
-            tryStartPendingNormalSmartHubLaunch();
-          }, function(failedInit) {
-            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error: Failed HTTP initialization! Returned error was: ', failedInit + '!');
+          initializeWasmHttpAndCacheNativeIdentity().catch(function(error) {
+            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error initializing the HTTP client identity:', error);
           });
         }
       }

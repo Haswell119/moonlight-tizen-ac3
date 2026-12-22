@@ -1134,7 +1134,11 @@ vm.runInNewContext(source, transportContext);
   await assert.rejects(window.ESPlusPlayerTransport.makeCert(), /persistent-backend operations/,
     'a session-scoped WMP process must reject persistent identity creation');
   await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend operations/,
-    'a session-scoped WMP process must reject host pairing');
+    'a session-scoped WMP process must reject host pairing before attempting HTTP identity initialization');
+  await assert.rejects(window.ESPlusPlayerTransport.httpInit('cert', 'key', 'uid'), /persistent-backend operations/,
+    'HTTP identity initialization must be authorized before changing cached credentials');
+  await assert.rejects(window.ESPlusPlayerTransport.openUrl('https://192.0.2.1/', 'ppk'), /persistent-backend operations/,
+    'HTTP requests must be authorized before attempting lazy identity initialization');
   await assert.rejects(window.ESPlusPlayerTransport.stun(), /persistent-backend operations/,
     'a session-scoped WMP process must reject persistent STUN operations');
   await assert.rejects(window.ESPlusPlayerTransport.request('unclassified_command'), /authorized transport contract/,

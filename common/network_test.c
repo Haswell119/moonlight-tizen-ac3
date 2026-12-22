@@ -124,17 +124,28 @@ static int parse_uint_tag(const char *begin, const char *end,
 }
 
 static int parse_app_list(test_state *s, const unsigned char *body, size_t length) {
-    const char *p = (const char *)body;
-    const char *end = p + length;
-    const char *status = strstr(p, "status_code");
+    char *xml;
+    const char *p, *end, *status;
     size_t capacity = 0;
-    if (!body || !length || !status || status >= end) return ML_NET_ERR_APP_LIST;
+    int result = 0;
+    if (!body || !length) return ML_NET_ERR_APP_LIST;
+    xml = (char *)malloc(length + 1);
+    if (!xml) return ML_NET_ERR_MEMORY;
+    memcpy(xml, body, length);
+    xml[length] = '\\0';
+    p = xml;
+    end = xml + length;
+    status = strstr(p, "status_code");
+    if (!status || status >= end) { result = ML_NET_ERR_APP_LIST; goto done; }
     status = strchr(status, '=');
-    if (!status || status >= end) return ML_NET_ERR_APP_LIST;
+    if (!status || status >= end) { result = ML_NET_ERR_APP_LIST; goto done; }
     ++status;
-    while (status < end && (*status == ' ' || *status == '\t')) ++status;
-    if (status < end && (*status == '"' || *status == '\'')) ++status;
-    if (status + 3 > end || strncmp(status, "200", 3) != 0) return ML_NET_ERR_APP_LIST;
+    while (status < end && (*status == ' ' || *status == '\\t')) ++status;
+    if (status < end && (*status == '"' || *status == '\\'')) ++status;
+    if (status + 3 > end || strncmp(status, "200", 3) != 0) {
+        result = ML_NET_ERR_APP_LIST;
+        goto done;
+    }
 
     while (p < end) {
         const char *app = strstr(p, "<App");
@@ -152,7 +163,7 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
                 if (s->app_count == capacity) {
                     size_t next = capacity ? capacity * 2 : 16;
                     uint32_t *grown = (uint32_t *)realloc(s->app_ids, next * sizeof(uint32_t));
-                    if (!grown) return ML_NET_ERR_MEMORY;
+                    if (!grown) { result = ML_NET_ERR_MEMORY; goto done; }
                     s->app_ids = grown;
                     capacity = next;
                 }
@@ -161,7 +172,10 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
         }
         p = app_end + 6;
     }
-    return s->app_count ? 0 : ML_NET_ERR_NO_APPS;
+    result = s->app_count ? 0 : ML_NET_ERR_NO_APPS;
+done:
+    free(xml);
+    return result;
 }
 
 static int perform_request(test_state *s, const char *url, int want_body,

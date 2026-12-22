@@ -510,16 +510,18 @@ function streamStartupTimeoutFailure(stage, customMessage) {
         });
       });
     };
-    if (typeof showStreamTransitionBackground === 'function') showStreamTransitionBackground(finishFailure, false, true);
-    else {
+    if (typeof showStreamTransitionBackground === 'function') {
+      showStreamTransitionBackground(finishFailure, false, true);
+      reverseStreamTransitionStarfield();
+    } else {
       var layer = document.getElementById('stream-transition-layer');
       if (layer) {
         layer.classList.add('stream-transition-compositing');
         layer.style.display = 'block';
       }
+      reverseStreamTransitionStarfield();
       finishFailure();
     }
-    reverseStreamTransitionStarfield();
   };
   // Keep the native service alive until the best-effort remote /cancel has
   // completed; only then may WMP be terminated.

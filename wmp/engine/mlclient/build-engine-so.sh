@@ -85,12 +85,15 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
 FLAGS="--sysroot=$SYSROOT $ARCH $OPT -std=gnu11 -Wall -Wextra -fPIC -DWMP_NUDGE_OBSERVER_ENABLE"
-INC="-I$C/src -I$OUT -I$HERE -I$MLT/wmp/service/src -I$MLT/libgamestream -I$MLT/opus/include -I$MLT/opus/src -I$MLT/opus/silk -I$MLT/opus/celt -I$MLT/opus/silk/fixed -I$CRYPTO_PREFIX/include"
+INC="-I$MLT/common -I$C/src -I$OUT -I$HERE -I$MLT/wmp/service/src -I$MLT/libgamestream -I$MLT/opus/include -I$MLT/opus/src -I$MLT/opus/silk -I$MLT/opus/celt -I$MLT/opus/silk/fixed -I$CRYPTO_PREFIX/include"
 FFMPEG_INC="-I$FFMPEG_PREFIX/include"
 test -s "$FFMPEG_PREFIX/lib/libavcodec.a"
 test -s "$FFMPEG_PREFIX/lib/libavutil.a"
 test -s "$FFMPEG_PREFIX/lib/libswresample.a"
 test -s "$FFMPEG_PREFIX/lib/libavfilter.a"
+
+# The same project-owned network-test algorithm is compiled into both backends.
+"$GCC" $FLAGS $INC -c "$MLT/common/network_test.c" -o "$OUT/network_test.o"
 
 for src in client_credentials engine_api engine_ui engine_pad video_esplus audio_opus engine_pulseaudio esplus_player nudge_obs nudge_obs_queue nudge_obs_transport mldiag ctlcrypto; do
   "$GCC" $FLAGS $INC -c "$HERE/$src.c" -o "$OUT/$src.o"
@@ -132,7 +135,7 @@ fi
 "$GCC" --sysroot=$SYSROOT $ARCH $LOPT -shared -Wl,-soname,$ENGINE_SONAME \
   -Wl,--hash-style=both -Wl,--wrap=PltEncryptMessage \
   -o "$OUT/$ENGINE_BASENAME" \
-  "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
+  "$OUT"/network_test.o "$OUT"/client_credentials.o "$OUT"/engine_api.o "$OUT"/engine_ui.o "$OUT"/engine_pad.o "$OUT"/video_esplus.o "$OUT"/audio_opus.o \
   "$OUT"/engine_pulseaudio.o "$OUT"/esplus_player.o "$OUT"/nudge_obs.o "$OUT"/nudge_obs_queue.o "$OUT"/nudge_obs_transport.o "$OUT"/mldiag.o "$OUT"/ctlcrypto.o \
   "$OUT"/wmp_esplus_abi.o "$OUT"/wmp_esplus_adapter.o \
   "$OUT"/dolby_pcm_decoder.o \
@@ -150,7 +153,7 @@ echo "built: $(file "$OUT/$ENGINE_BASENAME" | cut -d, -f1-3)"
 
 miss=""
 for s in ml_engine_running ml_engine_wait ml_engine_stop \
-         ml_engine_make_cert ml_engine_http_init ml_engine_open_url ml_engine_open_url_with_timeouts ml_engine_pair \
+         ml_network_test_run ml_engine_make_cert ml_engine_http_init ml_engine_open_url ml_engine_open_url_with_timeouts ml_engine_pair \
          ml_engine_http_request_context_create ml_engine_http_request_context_cancel \
          ml_engine_http_request_context_reset ml_engine_http_request_context_free ml_engine_open_url_with_context \
          ml_engine_cancel_request ml_engine_reset_cancel_request ml_engine_start_session ml_engine_send_key ml_engine_free \

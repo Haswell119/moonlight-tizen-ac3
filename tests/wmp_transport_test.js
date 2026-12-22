@@ -25,6 +25,8 @@ const appConfig = fs.readFileSync(path.join(__dirname, '../res/config.xml'), 'ut
 const esplusPlayer = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/esplus_player.c'), 'utf8');
 const videoEsplus = fs.readFileSync(path.join(__dirname, '../wmp/engine/mlclient/video_esplus.c'), 'utf8');
 const messagesJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/messages.js'), 'utf8');
+const commonJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/common.js'), 'utf8');
+const wasmIndexJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(__dirname, '../wasm/index.html'), 'utf8');
 const styleCss = fs.readFileSync(path.join(__dirname, '../wasm/static/css/style.css'), 'utf8');
 const streamingEngineDescriptionKey = 'Tizen 5.0 and 5.5 require the Native streaming engine. The WASM streaming engine is not used on these platforms.';
@@ -2032,10 +2034,12 @@ vm.runInNewContext(source, transportContext);
   assert.ok(networkTestStart >= 0 && networkTestEnd > networkTestStart &&
     networkTestBody.includes('var assetRequest = requiresNativeWmpApplicationBackend()') &&
     networkTestBody.includes('self._openUrlWithTimeout(url, self.ppkstr, null, true)') &&
-    networkTestBody.includes("sendMessage('openUrl', [url, self.ppkstr, true, 5000])"),
+    networkTestBody.includes("sendMessage('openUrl', [url, self.ppkstr, true])") &&
+    messagesJs.includes('profileForUrl(params[0])'),
     'the network test must use the immutable application backend: native WMP on Tizen 5.x and WASM on Tizen 6+');
   assert.ok(appListBody.includes('(requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)') &&
-    appListBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000])"),
+    appListBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])") &&
+    messagesJs.includes('appListMs: 10000'),
     'app-list requests may use session-scoped WMP only while a native WMP stream is explicitly being prepared or active');
   assert.ok(utilsJs.includes('window.ESPlusPlayerTransport.pair(') &&
     utilsJs.includes('payload.serverCertPem') &&
@@ -2206,6 +2210,19 @@ vm.runInNewContext(source, transportContext);
     engineUiSource.includes('curl_global_init(CURL_GLOBAL_DEFAULT)'),
     'the WMP service and native engine must reject HTTP and pairing calls until the client identity is installed');
 
+  assert.ok(
+    commonJs.includes("BACKEND_UNAVAILABLE: 'BACKEND_UNAVAILABLE'") &&
+    commonJs.includes("HTTP_IDENTITY_NOT_INITIALIZED: 'HTTP_IDENTITY_NOT_INITIALIZED'") &&
+    commonJs.includes("ENGINE_LOAD_FAILED: 'ENGINE_LOAD_FAILED'") &&
+    commonJs.includes("CERTIFICATE_INITIALIZATION_FAILED: 'CERTIFICATE_INITIALIZATION_FAILED'") &&
+    commonJs.includes("HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED'") &&
+    commonJs.includes('function normalize(error, fallbackCode, backend, stage)') &&
+    commonJs.includes("create('ENGINE_LOAD_FAILED', 'WASM', 'runtime-abort'") &&
+    wasmIndexJs.includes('classifyBackendStartupError(error,') &&
+    wasmIndexJs.includes("'CERTIFICATE_INITIALIZATION_FAILED', 'WMP'") &&
+    messagesJs.includes("normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url')") &&
+    messagesJs.includes("normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method)"),
+    'WASM and WMP initialization and HTTP failures must expose the shared five-category JavaScript error contract');
   assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
     'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
 

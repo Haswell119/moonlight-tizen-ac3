@@ -131,6 +131,9 @@ var common = (function() {
       }
       if (payload && Object.keys(payload).length) normalized.nativePayload = payload;
       if (sourceObject && sourceObject.cause !== undefined) normalized.cause = sourceObject.cause;
+      if (sourceObject && sourceObject.originalError !== undefined) {
+        normalized.sourceOriginalError = sourceObject.originalError;
+      }
       normalized.originalError = error;
       return normalized;
     }

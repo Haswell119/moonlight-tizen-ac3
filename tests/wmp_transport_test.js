@@ -2221,7 +2221,8 @@ vm.runInNewContext(source, transportContext);
     wasmIndexJs.includes('classifyBackendStartupError(error,') &&
     wasmIndexJs.includes("'CERTIFICATE_INITIALIZATION_FAILED', 'WMP'") &&
     messagesJs.includes("normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url')") &&
-    messagesJs.includes("normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method)"),
+    messagesJs.includes("normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method)") &&
+    messagesJs.includes("normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch')"),
     'WASM and WMP initialization and HTTP failures must expose the shared five-category JavaScript error contract');
   assert.ok(
     wasmHttpSource.includes('g_HttpIdentityInitialized') &&

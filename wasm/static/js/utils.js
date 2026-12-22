@@ -546,7 +546,7 @@ NvHTTP.prototype = {
         finishPoll();
         return;
       }
-      if (DEBUG_MODE) {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
         console.warn('%c[utils.js, pollServer]', 'color: orange;',
           'Host address selection failed; original per-address errors are retained:', candidateFailures);
       }

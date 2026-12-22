@@ -28,6 +28,9 @@
 #include "mldiag.h"
 #include "mltrace.h"
 #include "pairing.h"
+#include "network_test.h"
+#include <time.h>
+#include <pthread.h>
 
 extern X509 *g_Cert;          /* client_credentials.c */
 extern EVP_PKEY *g_PrivateKey;
@@ -391,3 +394,107 @@ void ml_engine_send_mouse_scroll(int amount) {
 }
 
 void ml_engine_free(void *p) { free(p); }
+
+/* Adapter for the shared algorithm in common/network_test.c. */
+typedef void (*ml_engine_network_test_progress_fn)(
+    const ml_network_test_progress *progress, void *userdata);
+typedef struct ml_engine_network_test_context {
+  HTTP_REQUEST_CONTEXT *http;
+  ml_engine_network_test_progress_fn progress;
+  void *progress_userdata;
+} ml_engine_network_test_context;
+
+static pthread_mutex_t g_network_test_gate = PTHREAD_MUTEX_INITIALIZER;
+static HTTP_REQUEST_CONTEXT *g_network_test_active_http = NULL;
+static volatile int g_network_test_cancelled = 0;
+
+static uint64_t ml_network_test_now_ms(void *userdata) {
+  struct timespec ts;
+  (void)userdata;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+static int ml_network_test_is_cancelled(void *userdata) {
+  (void)userdata;
+  return __sync_fetch_and_add(&g_network_test_cancelled, 0) != 0;
+}
+static int ml_network_test_http_request(void *userdata, const char *url,
+                                        const char *ppk, int want_body,
+                                        ml_network_test_response *response) {
+  ml_engine_network_test_context *ctx = (ml_engine_network_test_context*)userdata;
+  PHTTP_DATA data;
+  uint64_t started;
+  int rc;
+  if (!ctx || !ctx->http || !response) return GS_INVALID;
+  data = http_create_data();
+  if (!data) return GS_OUT_OF_MEMORY;
+  started = ml_network_test_now_ms(NULL);
+  rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http, 30000);
+  response->elapsed_ms = (double)(ml_network_test_now_ms(NULL) - started);
+  response->transport_error = rc;
+  response->http_status = rc == 0 ? 200 : 0;
+  response->bytes_received = data->size;
+  if (rc == 0 && want_body) {
+    response->body = (unsigned char*)malloc(data->size + 1);
+    if (!response->body) { http_free_data(data); return GS_OUT_OF_MEMORY; }
+    if (data->size) memcpy(response->body, data->memory, data->size);
+    response->body[data->size] = 0;
+    response->body_length = data->size;
+  }
+  /* Asset bodies are discarded here and never cross the backend boundary. */
+  http_free_data(data);
+  return rc;
+}
+static void ml_network_test_release_body(void *userdata, unsigned char *body) {
+  (void)userdata;
+  free(body);
+}
+static void ml_network_test_on_progress(void *userdata,
+                                        const ml_network_test_progress *progress) {
+  ml_engine_network_test_context *ctx = (ml_engine_network_test_context*)userdata;
+  if (ctx && ctx->progress) ctx->progress(progress, ctx->progress_userdata);
+}
+
+int ml_engine_network_test_run(const char *base_url_https, const char *uid_query,
+                               const char *ppk, unsigned int duration_ms,
+                               ml_engine_network_test_progress_fn progress,
+                               void *progress_userdata) {
+  ml_engine_network_test_context ctx;
+  ml_network_test_callbacks callbacks;
+  ml_network_test_config config;
+  int result;
+  if (!base_url_https || !uid_query || !ppk || !*ppk) return GS_INVALID;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.http = http_request_context_create();
+  if (!ctx.http) return GS_FAILED;
+  ctx.progress = progress;
+  ctx.progress_userdata = progress_userdata;
+  __sync_lock_test_and_set(&g_network_test_cancelled, 0);
+  pthread_mutex_lock(&g_network_test_gate);
+  g_network_test_active_http = ctx.http;
+  pthread_mutex_unlock(&g_network_test_gate);
+  memset(&callbacks, 0, sizeof(callbacks));
+  callbacks.userdata = &ctx;
+  callbacks.request = ml_network_test_http_request;
+  callbacks.release_body = ml_network_test_release_body;
+  callbacks.now_ms = ml_network_test_now_ms;
+  callbacks.is_cancelled = ml_network_test_is_cancelled;
+  callbacks.on_progress = ml_network_test_on_progress;
+  config.base_url_https = base_url_https;
+  config.uid_query = uid_query;
+  config.ppk = ppk;
+  config.duration_ms = duration_ms;
+  result = ml_network_test_run(&config, &callbacks);
+  pthread_mutex_lock(&g_network_test_gate);
+  g_network_test_active_http = NULL;
+  pthread_mutex_unlock(&g_network_test_gate);
+  http_request_context_free(ctx.http);
+  return result;
+}
+void ml_engine_network_test_cancel(void) {
+  pthread_mutex_lock(&g_network_test_gate);
+  __sync_lock_test_and_set(&g_network_test_cancelled, 1);
+  if (g_network_test_active_http)
+    http_request_context_cancel(g_network_test_active_http);
+  pthread_mutex_unlock(&g_network_test_gate);
+}

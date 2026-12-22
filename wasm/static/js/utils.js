@@ -829,189 +829,109 @@ NvHTTP.prototype = {
 
   // Runs an indicative host-to-client download test using the host's existing app assets.
   // The first complete pass establishes the asset set; only subsequent downloads are measured.
+  // The download-test algorithm is implemented once in common/network_test.c.
+  // JavaScript only forwards lifecycle events to the existing dialog.
   runNetworkTest: function(durationMs, onProgress, shouldCancel) {
     var self = this;
     var duration = Math.max(1000, Number(durationMs) || 30000);
-    var appIds = [];
-    var baselineIds = [];
-    var totalBytes = 0;
-    var successfulRequests = 0;
-    var failedRequests = 0;
-    var passRates = [];
-    var passStartedAt = 0;
-    var passBytes = 0;
-    var passCount = 0;
-    var responseTimeTotalMs = 0;
-    var responseTimeSamples = 0;
-    var startedAt = 0;
-    var deadline = 0;
-    var baselineBytes = 0;
-    var baselineErrors = 0;
+    var token = 'net-' + Date.now().toString(36) + '-' +
+      (++window._networkTestSequence || (window._networkTestSequence = 1)).toString(36);
+    var cancelTimer = null;
+    var cancelDispatched = false;
+    var lastProgress = null;
+    var handlers = window._networkTestProgressHandlers ||
+      (window._networkTestProgressHandlers = Object.create(null));
 
-    var isCancelled = function() {
-      return typeof shouldCancel === 'function' && shouldCancel();
-    };
-
-    var report = function(extra) {
-      var elapsedMs = startedAt ? Math.max(1, performance.now() - startedAt) : 0;
-      var result = {
-        elapsedMs: elapsedMs,
-        bytes: totalBytes,
-        successfulRequests: successfulRequests,
-        failedRequests: failedRequests,
-        averageMbps: elapsedMs > 0 ? totalBytes * 8 / (elapsedMs * 1000) : 0,
-        averageLatencyMs: responseTimeSamples > 0 ? responseTimeTotalMs / responseTimeSamples : null,
-        minPassMbps: passRates.length ? Math.min.apply(Math, passRates) : 0,
-        maxPassMbps: passRates.length ? Math.max.apply(Math, passRates) : 0,
-        passCount: passCount
+    if (!window.handleNetworkTestProgress) {
+      window.handleNetworkTestProgress = function(progressToken, rawProgress) {
+        var callback = window._networkTestProgressHandlers &&
+          window._networkTestProgressHandlers[String(progressToken)];
+        if (!callback) return;
+        var progress;
+        try {
+          progress = typeof rawProgress === 'string' ? JSON.parse(rawProgress) : rawProgress;
+        } catch (error) {
+          console.warn('[network-test] Ignoring malformed backend progress:', error);
+          return;
+        }
+        callback(progress);
       };
-      if (extra) Object.keys(extra).forEach(function(key) { result[key] = extra[key]; });
-      if (typeof onProgress === 'function') onProgress(result);
-      return result;
-    };
-
-    // Use the same one-shot HTTP request path as the rest of the application.
-    var requestAsset = function(appId) {
-      var url = self._baseUrlHttps + '/appasset?' + self._buildUidStr() +
-        '&appid=' + encodeURIComponent(appId) + '&AssetType=2&AssetIdx=0';
-      var requestStartedAt = performance.now();
-      var assetRequest = requiresNativeWmpApplicationBackend()
-        ? self._openUrlWithTimeout(url, self.ppkstr, null, true)
-        : sendMessage('openUrl', [url, self.ppkstr, true]);
-      return assetRequest.then(function(buffer) {
-        validateBinaryHttpResponse(buffer);
-        var elapsedMs = Math.max(0, performance.now() - requestStartedAt);
-        var byteLength = buffer && typeof buffer.byteLength === 'number'
-          ? buffer.byteLength
-          : (buffer && typeof buffer.length === 'number' ? buffer.length : 0);
-        if (byteLength <= 0) throw new Error('Empty app asset response');
-        return { byteLength: byteLength, elapsedMs: elapsedMs };
-      }).catch(function(error) {
-        if (!error || typeof error !== 'object') error = new Error(String(error));
-        error.elapsedMs = Math.max(0, performance.now() - requestStartedAt);
-        throw error;
-      });
-    };
+    }
 
     if (!self._baseUrlHttps || !self.ppkstr) {
       return Promise.reject(new Error('The host must be online and paired before running the network test.'));
     }
 
-    return self.getAppListWithCacheFlush(true).then(function(apps) {
-      appIds = (Array.isArray(apps) ? apps : []).map(function(app) {
-        return Number(app && app.id);
-      }).filter(function(id, index, ids) {
-        return Number.isInteger(id) && id > 0 && ids.indexOf(id) === index;
-      });
-      // The temporary app-list objects are no longer needed. The shared app-list
-      // cache is deliberately not populated by this request.
-      if (Array.isArray(apps)) apps.length = 0;
+    handlers[token] = function(progress) {
+      lastProgress = progress;
+      if (typeof onProgress === 'function') onProgress(progress);
+    };
 
-      if (!appIds.length) throw new Error('The host did not return any applications to test.');
-
-      var baselineIndex = 0;
-      var downloadBaselineNext = function() {
-        if (isCancelled() || baselineIndex >= appIds.length) return Promise.resolve();
-        var appId = appIds[baselineIndex++];
-        return requestAsset(appId).then(function(response) {
-          baselineIds.push(appId);
-          baselineBytes += response.byteLength;
-        }, function(error) {
-          baselineErrors++;
-          console.warn('%c[utils.js, runNetworkTest]', 'color: gray;', 'Initial app asset download failed for app ID ' + appId + ':', error);
-        }).then(downloadBaselineNext);
-      };
-
-      return downloadBaselineNext().then(function() {
-        if (isCancelled()) {
-          return report({
-            completed: true,
-            cancelled: true,
-            measurementStarted: false,
-            baselineBytes: baselineBytes,
-            baselineAssetCount: baselineIds.length,
-            baselineErrors: baselineErrors
-          });
-        }
-        if (baselineErrors > 0 || !baselineIds.length) {
-          throw new Error('The required data could not be retrieved from the host. The test has been aborted.');
-        }
-
-        // Start the timed measurement only after every baseline asset is available.
-        startedAt = performance.now();
-        deadline = startedAt + duration;
-        passStartedAt = startedAt;
-        report({
-          started: true,
-          measurementStarted: true,
-          baselineBytes: baselineBytes,
-          baselineAssetCount: baselineIds.length,
-          baselineErrors: baselineErrors
-        });
-
-        var assetIndex = 0;
-        var downloadMeasuredNext = function() {
-          if (isCancelled() || performance.now() >= deadline) return Promise.resolve();
-          var appId = baselineIds[assetIndex++];
-
-          return requestAsset(appId).then(function(response) {
-            totalBytes += response.byteLength;
-            passBytes += response.byteLength;
-            successfulRequests++;
-            responseTimeTotalMs += response.elapsedMs;
-            responseTimeSamples++;
-          }, function(error) {
-            failedRequests++;
-            if (Number.isFinite(error.elapsedMs)) {
-              responseTimeTotalMs += error.elapsedMs;
-              responseTimeSamples++;
-            }
-            console.warn('%c[utils.js, runNetworkTest]', 'color: gray;', 'Measured app asset download failed for app ID ' + appId + ':', error);
-          }).then(function() {
-            if (assetIndex >= baselineIds.length) {
-              var passNow = performance.now();
-              var passElapsed = Math.max(1, passNow - passStartedAt);
-              passRates.push(passBytes * 8 / (passElapsed * 1000));
-              passCount++;
-              passBytes = 0;
-              passStartedAt = passNow;
-              assetIndex = 0;
-            }
-            report({
-              currentAsset: assetIndex,
-              totalAssets: baselineIds.length,
-              baselineBytes: baselineBytes,
-              baselineAssetCount: baselineIds.length,
-              baselineErrors: baselineErrors
+    var cancelNativeTest = function() {
+      if (cancelDispatched) return;
+      cancelDispatched = true;
+      try {
+        if (requiresNativeWmpApplicationBackend()) {
+          if (window.ESPlusPlayerTransport &&
+              typeof window.ESPlusPlayerTransport.cancelNetworkTest === 'function') {
+            window.ESPlusPlayerTransport.cancelNetworkTest(token).catch(function(error) {
+              console.warn('[network-test] Native cancellation request failed:', error);
             });
-            return downloadMeasuredNext();
+          }
+        } else {
+          sendMessage('cancelNetworkTest', []).catch(function(error) {
+            console.warn('[network-test] WASM cancellation request failed:', error);
           });
-        };
+        }
+      } catch (error) {
+        console.warn('[network-test] Could not dispatch cancellation:', error);
+      }
+    };
 
-        return downloadMeasuredNext().then(function() {
-          return report({
-            completed: true,
-            cancelled: isCancelled(),
-            measurementStarted: true,
-            baselineBytes: baselineBytes,
-            baselineAssetCount: baselineIds.length,
-            baselineErrors: baselineErrors
-          });
-        });
-      });
+    if (typeof shouldCancel === 'function') {
+      cancelTimer = window.setInterval(function() {
+        var cancelRequested = false;
+        try { cancelRequested = shouldCancel() === true; } catch (error) {}
+        if (cancelRequested) cancelNativeTest();
+      }, 100);
+    }
+
+    var request;
+    try {
+      if (requiresNativeWmpApplicationBackend()) {
+        if (!window.ESPlusPlayerTransport ||
+            typeof window.ESPlusPlayerTransport.networkTest !== 'function') {
+          throw new Error('The native WMP network-test backend is unavailable.');
+        }
+        request = window.ESPlusPlayerTransport.networkTest(
+          token, self._baseUrlHttps, self._buildUidStr(), self.ppkstr, duration
+        );
+      } else {
+        request = sendMessage('networkTest', [
+          token, self._baseUrlHttps, self._buildUidStr(), self.ppkstr, duration
+        ]);
+      }
+    } catch (error) {
+      request = Promise.reject(error);
+    }
+
+    return Promise.resolve(request).then(function(response) {
+      if (typeof response === 'string') {
+        try { response = JSON.parse(response); } catch (error) {}
+      }
+      if (response && response.status === 'error') {
+        var nativeError = response.payload || {};
+        throw new Error(nativeError.message || nativeError.error || 'The network test failed.');
+      }
+      if (response && response.status === 'ok' && response.payload &&
+          typeof response.payload.code === 'number' && response.payload.code < 0) {
+        throw new Error('The network test failed (code ' + response.payload.code + ').');
+      }
+      return lastProgress || response;
     }).finally(function() {
-        // Release all test-only collections and counters on success, cancellation,
-        // or failure. No app-list or image data is persisted by this test.
-        appIds.length = 0;
-        baselineIds.length = 0;
-        passRates.length = 0;
-        totalBytes = 0;
-        successfulRequests = 0;
-        failedRequests = 0;
-        responseTimeTotalMs = 0;
-        responseTimeSamples = 0;
-        passBytes = 0;
-      });
+      if (cancelTimer !== null) window.clearInterval(cancelTimer);
+      delete handlers[token];
+    });
   },
 
   getAppListWithCacheFlush: function(skipMemoryCache) {

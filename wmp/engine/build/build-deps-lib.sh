@@ -61,5 +61,5 @@ bash "$HERE/build-deps-lib-target.sh"
 
 echo "Legacy dependency objects: $OUT"
 echo "Tizen 10 dependency objects: ${OUT}-tizen10"
-echo "Legacy crypto prefix: $BPD/arm-static"
-echo "Tizen 10 crypto prefix: $BPD/arm-static-tizen10"
+echo "Legacy crypto prefix: $CRYPTO_CACHE_ROOT/arm-static"
+echo "Tizen 10 crypto prefix: $CRYPTO_CACHE_ROOT/arm-static-tizen10"

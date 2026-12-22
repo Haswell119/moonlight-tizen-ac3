@@ -3,6 +3,11 @@
 #include <http.h>
 #include <errors.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <pthread.h>
+#include "network_test.h"
 
 #include <mkcert.h>
 #include <openssl/bio.h>
@@ -234,4 +239,198 @@ EMSCRIPTEN_BINDINGS(http) {
   emscripten::function("makeCert", &makeCert);
   emscripten::function("httpInit", &httpInit);
   emscripten::function("openUrl", &openUrl);
+  emscripten::function("networkTest", &networkTest);
+  emscripten::function("cancelNetworkTest", &cancelNetworkTest);
+}
+
+/* The shared C algorithm is also used by WASM. This adapter keeps all asset
+   response bodies inside the backend and reports only counters to JavaScript. */
+typedef struct wasm_network_test_job {
+  int callback_id;
+  std::string token;
+  std::string base_url;
+  std::string uid_query;
+  std::string ppk;
+  uint32_t duration_ms;
+} wasm_network_test_job;
+
+typedef struct wasm_network_test_context {
+  HTTP_REQUEST_CONTEXT *http;
+  std::string token;
+} wasm_network_test_context;
+
+static pthread_mutex_t g_network_test_mutex = PTHREAD_MUTEX_INITIALIZER;
+static HTTP_REQUEST_CONTEXT *g_network_test_http = NULL;
+static volatile int g_network_test_cancelled = 0;
+static int g_network_test_active = 0;
+
+static uint64_t wasm_network_test_now_ms(void *userdata) {
+  struct timespec ts;
+  (void)userdata;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+static int wasm_network_test_is_cancelled(void *userdata) {
+  (void)userdata;
+  return __sync_fetch_and_add(&g_network_test_cancelled, 0) != 0;
+}
+static int wasm_network_test_request(void *userdata, const char *url,
+                                     const char *ppk, int want_body,
+                                     ml_network_test_response *response) {
+  wasm_network_test_context *ctx = (wasm_network_test_context*)userdata;
+  PHTTP_DATA data = http_create_data();
+  uint64_t started;
+  int rc;
+  if (!ctx || !ctx->http || !data) return -1;
+  started = wasm_network_test_now_ms(NULL);
+  rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http, 30000);
+  response->elapsed_ms = (double)(wasm_network_test_now_ms(NULL) - started);
+  response->transport_error = rc;
+  response->http_status = rc == 0 ? 200 : 0;
+  response->bytes_received = data->size;
+  if (rc == 0 && want_body) {
+    response->body = (unsigned char*)malloc(data->size + 1);
+    if (!response->body) { http_free_data(data); return -1; }
+    if (data->size) memcpy(response->body, data->memory, data->size);
+    response->body[data->size] = 0;
+    response->body_length = data->size;
+  }
+  /* appasset data is counted and discarded here, never copied to the JS heap. */
+  http_free_data(data);
+  return rc;
+}
+static void wasm_network_test_release_body(void *userdata, unsigned char *body) {
+  (void)userdata;
+  free(body);
+}
+static void wasm_network_test_progress(void *userdata,
+                                       const ml_network_test_progress *p) {
+  wasm_network_test_context *ctx = (wasm_network_test_context*)userdata;
+  char json[2048];
+  char message[2304];
+  const char *latency = p->average_latency_ms < 0 ? "null" : NULL;
+  if (latency) {
+    snprintf(json, sizeof(json),
+      "{\"event\":%d,\"completed\":%s,\"cancelled\":%s,\"measurementStarted\":%s,"
+      "\"elapsedMs\":%llu,\"bytes\":%llu,\"successfulRequests\":%llu,\"failedRequests\":%llu,"
+      "\"averageMbps\":%.8f,\"averageLatencyMs\":null,\"minPassMbps\":%.8f,\"maxPassMbps\":%.8f,"
+      "\"passCount\":%llu,\"baselineBytes\":%llu,\"baselineAssetCount\":%u,\"baselineErrors\":%u,"
+      "\"currentAsset\":%u,\"totalAssets\":%u,\"errorCode\":%d}",
+      (int)p->event, p->completed ? "true" : "false", p->cancelled ? "true" : "false",
+      p->measurement_started ? "true" : "false", (unsigned long long)p->elapsed_ms,
+      (unsigned long long)p->bytes, (unsigned long long)p->successful_requests,
+      (unsigned long long)p->failed_requests, p->average_mbps, p->min_pass_mbps, p->max_pass_mbps,
+      (unsigned long long)p->pass_count, (unsigned long long)p->baseline_bytes,
+      p->baseline_asset_count, p->baseline_errors, p->current_asset, p->total_assets, p->error_code);
+  } else {
+    snprintf(json, sizeof(json),
+      "{\"event\":%d,\"completed\":%s,\"cancelled\":%s,\"measurementStarted\":%s,"
+      "\"elapsedMs\":%llu,\"bytes\":%llu,\"successfulRequests\":%llu,\"failedRequests\":%llu,"
+      "\"averageMbps\":%.8f,\"averageLatencyMs\":%.8f,\"minPassMbps\":%.8f,\"maxPassMbps\":%.8f,"
+      "\"passCount\":%llu,\"baselineBytes\":%llu,\"baselineAssetCount\":%u,\"baselineErrors\":%u,"
+      "\"currentAsset\":%u,\"totalAssets\":%u,\"errorCode\":%d}",
+      (int)p->event, p->completed ? "true" : "false", p->cancelled ? "true" : "false",
+      p->measurement_started ? "true" : "false", (unsigned long long)p->elapsed_ms,
+      (unsigned long long)p->bytes, (unsigned long long)p->successful_requests,
+      (unsigned long long)p->failed_requests, p->average_mbps, p->average_latency_ms,
+      p->min_pass_mbps, p->max_pass_mbps, (unsigned long long)p->pass_count,
+      (unsigned long long)p->baseline_bytes, p->baseline_asset_count, p->baseline_errors,
+      p->current_asset, p->total_assets, p->error_code);
+  }
+  if (p->error_message) {
+    size_t n = strlen(json);
+    if (n + 32 < sizeof(json)) {
+      json[n - 1] = 0;
+      snprintf(json + n - 1, sizeof(json) - n + 1,
+        ",\"errorMessage\":\"%s\"}", p->error_message);
+    }
+  }
+  snprintf(message, sizeof(message), "NetworkTestProgressMsg: %s|%s",
+           ctx->token.c_str(), json);
+  PostToJsAsync(message);
+}
+static void* wasm_network_test_worker(void *arg) {
+  wasm_network_test_job *job = (wasm_network_test_job*)arg;
+  wasm_network_test_context ctx;
+  ml_network_test_callbacks callbacks;
+  ml_network_test_config config;
+  int result;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.token = job->token;
+  ctx.http = http_request_context_create();
+  if (!ctx.http) {
+    PostPromiseMessageAsync(job->callback_id, "reject", "HTTP_CONTEXT_CREATE_FAILED");
+    goto finish_without_context;
+  }
+  pthread_mutex_lock(&g_network_test_mutex);
+  g_network_test_http = ctx.http;
+  if (g_network_test_cancelled) http_request_context_cancel(ctx.http);
+  pthread_mutex_unlock(&g_network_test_mutex);
+  memset(&callbacks, 0, sizeof(callbacks));
+  callbacks.userdata = &ctx;
+  callbacks.request = wasm_network_test_request;
+  callbacks.release_body = wasm_network_test_release_body;
+  callbacks.now_ms = wasm_network_test_now_ms;
+  callbacks.is_cancelled = wasm_network_test_is_cancelled;
+  callbacks.on_progress = wasm_network_test_progress;
+  config.base_url_https = job->base_url.c_str();
+  config.uid_query = job->uid_query.c_str();
+  config.ppk = job->ppk.c_str();
+  config.duration_ms = job->duration_ms;
+  result = ml_network_test_run(&config, &callbacks);
+  http_request_context_free(ctx.http);
+  pthread_mutex_lock(&g_network_test_mutex);
+  g_network_test_http = NULL;
+  pthread_mutex_unlock(&g_network_test_mutex);
+  if (result == 0 || result == 1) {
+    PostPromiseMessageAsync(job->callback_id, "resolve",
+      result == 1 ? "{\"cancelled\":true}" : "{\"cancelled\":false}");
+  } else {
+    PostPromiseMessageAsync(job->callback_id, "reject", "NETWORK_TEST_FAILED");
+  }
+finish_without_context:
+  pthread_mutex_lock(&g_network_test_mutex);
+  g_network_test_active = 0;
+  pthread_mutex_unlock(&g_network_test_mutex);
+  delete job;
+  return NULL;
+}
+void networkTest(int callbackId, std::string token, std::string baseUrl,
+                 std::string uidQuery, std::string ppk, unsigned int durationMs) {
+  if (!g_HttpIdentityInitialized || baseUrl.empty() || uidQuery.empty() || ppk.empty()) {
+    PostPromiseMessageAsync(callbackId, "reject", "HTTP_IDENTITY_NOT_INITIALIZED");
+    return;
+  }
+  pthread_mutex_lock(&g_network_test_mutex);
+  if (g_network_test_active) {
+    pthread_mutex_unlock(&g_network_test_mutex);
+    PostPromiseMessageAsync(callbackId, "reject", "NETWORK_TEST_ALREADY_RUNNING");
+    return;
+  }
+  g_network_test_active = 1;
+  __sync_lock_test_and_set(&g_network_test_cancelled, 0);
+  pthread_mutex_unlock(&g_network_test_mutex);
+  wasm_network_test_job *job = new wasm_network_test_job();
+  job->callback_id = callbackId;
+  job->token = token;
+  job->base_url = baseUrl;
+  job->uid_query = uidQuery;
+  job->ppk = ppk;
+  job->duration_ms = durationMs;
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, wasm_network_test_worker, job) != 0) {
+    delete job;
+    pthread_mutex_lock(&g_network_test_mutex);
+    g_network_test_active = 0;
+    pthread_mutex_unlock(&g_network_test_mutex);
+    PostPromiseMessageAsync(callbackId, "reject", "NETWORK_TEST_THREAD_CREATE_FAILED");
+    return;
+  }
+  pthread_detach(thread);
+}
+void cancelNetworkTest() {
+  pthread_mutex_lock(&g_network_test_mutex);
+  __sync_lock_test_and_set(&g_network_test_cancelled, 1);
+  if (g_network_test_http) http_request_context_cancel(g_network_test_http);
+  pthread_mutex_unlock(&g_network_test_mutex);
 }

@@ -76,11 +76,13 @@ namespace MoonlightWmpHost
         private static readonly Queue<NetworkTestProgressMessage> NetworkTestProgressMessages =
             new Queue<NetworkTestProgressMessage>();
         private static bool _networkTestProgressDispatchScheduled;
+        private static readonly ManualResetEvent NetworkTestProgressIdle = new ManualResetEvent(true);
         private static void QueueNetworkTestProgress(
             string appId, string remotePort, string eventName, string detail)
         {
             lock (NetworkTestProgressDispatchGate)
             {
+                NetworkTestProgressIdle.Reset();
                 NetworkTestProgressMessages.Enqueue(new NetworkTestProgressMessage {
                     AppId = appId, RemotePort = remotePort,
                     EventName = eventName, Detail = detail
@@ -97,6 +99,7 @@ namespace MoonlightWmpHost
                             if (NetworkTestProgressMessages.Count == 0)
                             {
                                 _networkTestProgressDispatchScheduled = false;
+                                NetworkTestProgressIdle.Set();
                                 return;
                             }
                             next = NetworkTestProgressMessages.Dequeue();
@@ -196,6 +199,10 @@ namespace MoonlightWmpHost
                         code = engine.NetworkTestRun(baseUrl, uidQuery, ppk, durationMs,
                             NetworkTestProgressCallback, IntPtr.Zero);
                     }
+                    // Preserve ordering: deliver the final progress/result event
+                    // before resolving the request that lets JavaScript dispose
+                    // its token callback.
+                    NetworkTestProgressIdle.WaitOne(5000);
                     Respond(appId, remotePort, id, code == 0 || code == 1 ? "ok" : "error",
                         "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}");
                 }

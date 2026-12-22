@@ -2326,9 +2326,9 @@ vm.runInNewContext(source, transportContext);
     utilsJs.includes('getMoonlightBackendErrorCode(error) === -101') &&
     utilsJs.includes('getMoonlightBackendErrorCode(error) === -100'),
     'host-state decisions must read the preserved numeric code, not a category label');
-  assert.ok(mainJs.includes('void PostPromiseMessage(int callbackId, const std::string& type, int response)') &&
-    httpCpp.includes('PostPromiseMessage(callbackId, "reject", err);') &&
-    !httpCpp.includes('PostPromiseMessage(callbackId, "reject", std::to_string(err));'),
+  assert.ok(emssMain.includes('void PostPromiseMessage(int callbackId, const std::string& type, int response)') &&
+    wasmHttpSource.includes('PostPromiseMessage(callbackId, "reject", err);') &&
+    !wasmHttpSource.includes('PostPromiseMessage(callbackId, "reject", std::to_string(err));'),
     'WASM HTTP failures must cross the bridge as JavaScript numbers, never decimal strings');
   assert.ok(wmpTransport.includes('invalidPayloadError.nativeRawPayload = rawResponsePayload') &&
     wmpTransport.includes('error.nativePayload = response.payload') &&

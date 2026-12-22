@@ -264,8 +264,13 @@ foreach(component avfilter avcodec swresample avutil)
         IMPORTED_LOCATION "${FFMPEG_ROOT}/lib/lib${component}.a")
 endforeach()
 
-add_executable(moonlight-wasm
+add_library(moonlight-network-test STATIC
     common/network_test.c
+)
+target_include_directories(moonlight-network-test PUBLIC common)
+target_compile_features(moonlight-network-test PUBLIC c_std_99)
+
+add_executable(moonlight-wasm
     wasm/libchelper.c
     wasm/auddec.cpp
     wasm/dolby_decoder.cpp
@@ -330,6 +335,7 @@ set_target_properties(moonlight-wasm
              -s USE_SSL=1 \
              -s USE_CURL=1")
 target_link_libraries(moonlight-wasm PUBLIC
+    moonlight-network-test
     libgamestream
     h264bitstream
     opus

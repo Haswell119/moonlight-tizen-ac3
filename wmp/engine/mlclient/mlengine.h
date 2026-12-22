@@ -7,7 +7,7 @@
 #define MLENGINE_H
 
 #include <stdint.h>
-#include "../../common/network_test.h"
+#include "network_test.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

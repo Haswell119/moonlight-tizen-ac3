@@ -1478,7 +1478,7 @@ namespace MoonlightWmpHost
                 uint duration = 30000;
                 int parsedDuration;
                 if (String.IsNullOrEmpty(baseUrl) || String.IsNullOrEmpty(uniqueId) ||
-                    String.IsNullOrEmpty(ppk) || String.IsNullOrEmpty(token) || token.Length > 64 ||
+                    String.IsNullOrEmpty(ppk) || String.IsNullOrEmpty(token) || token.Length > 64 || uniqueId.Length > 128 ||
                     !TryInt(Arg(bundle, "durationMs"), out parsedDuration) ||
                     parsedDuration < 1000 || parsedDuration > 120000)
                 {

@@ -2330,6 +2330,10 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(backendErrors.normalize(new Error('could not send command: no port'),
     'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'make_cert').category, 'BACKEND_UNAVAILABLE');
 
+  assert.ok(messagesJs.includes("normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'pair')") &&
+    messagesJs.includes("normalizeMoonlightBackendError(dispatchError,") &&
+    messagesJs.includes("normalizeMoonlightBackendError(error, fallbackCategory, 'WASM', method)"),
+    'all WASM asynchronous backend rejections, including synchronous dispatch failures, must retain source diagnostics');
   assert.ok(messagesJs.includes("normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'pair')"),
     'WASM pairing errors must pass through the same lossless backend error contract');
   assert.ok(utilsJs.includes('function getMoonlightBackendErrorCode(error)') &&
@@ -2377,8 +2381,8 @@ vm.runInNewContext(source, transportContext);
   assert.ok(utilsJs.includes('function normalizeNativeHttpError(error)') &&
     utilsJs.includes('classifier.normalize(error, \'HTTP_REQUEST_FAILED\', \'WMP\', \'open_url\')') &&
     !utilsJs.includes('return Promise.reject(error.code);') &&
-    utilsJs.includes('directNativeRequest.then(decodeNativeResponse, normalizeNativeHttpError)') &&
-    utilsJs.includes('nativeRequest.then(decodeNativeResponse, normalizeNativeHttpError)'),
+    utilsJs.includes('directNativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError)') &&
+    utilsJs.includes('nativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError)'),
     'both native-only and optional WMP HTTP routes must enrich errors without unwrapping or discarding their identity');
   assert.ok(settingsJs.includes('function cacheNativeWmpHttpIdentityIfAvailable()') &&
     settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)'),

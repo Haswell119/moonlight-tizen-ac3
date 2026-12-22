@@ -50,6 +50,7 @@ static void emit(test_state *s, ml_network_test_event_type event,
     ml_network_test_progress p;
     uint64_t now = now_ms(s);
     uint64_t elapsed = s->started_at && now >= s->started_at ? now - s->started_at : 0;
+    if (s->started_at && elapsed == 0) elapsed = 1;
     memset(&p, 0, sizeof(p));
     p.event = event;
     p.completed = completed;
@@ -185,7 +186,7 @@ static int perform_request(test_state *s, const char *url, int want_body,
     memset(response, 0, sizeof(*response));
     if (cancelled(s)) return 1;
     rc = s->cb->request(s->cb->userdata, url, s->config->ppk, want_body, response);
-    if (cancelled(s)) {
+    if (cancelled(s) && rc != 0) {
         if (response->body && s->cb->release_body)
             s->cb->release_body(s->cb->userdata, response->body);
         response->body = NULL;

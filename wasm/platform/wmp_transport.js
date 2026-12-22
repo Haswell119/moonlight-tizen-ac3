@@ -687,8 +687,10 @@
         return waitForServiceReady(0).then(function() {
           return request('probe_esplus');
         }).then(validatePreflightStatus).then(function(status) {
-          return ensureNativeHttpInitialized();
-        }).then(function() {
+          return ensureNativeHttpInitialized().then(function() {
+            return status;
+          });
+        }).then(function(status) {
           applicationLifetimeActive = true;
           persistentBackendRecovering = false;
           supervisorTerminationObserved = false;

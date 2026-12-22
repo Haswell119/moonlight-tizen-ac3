@@ -235,6 +235,10 @@ void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryRe
 }
 
 
+void networkTest(int callbackId, std::string token, std::string baseUrl,
+                 std::string uidQuery, std::string ppk, unsigned int durationMs);
+void cancelNetworkTest();
+
 EMSCRIPTEN_BINDINGS(http) {
   emscripten::function("makeCert", &makeCert);
   emscripten::function("httpInit", &httpInit);
@@ -379,9 +383,9 @@ static void* wasm_network_test_worker(void *arg) {
   config.ppk = job->ppk.c_str();
   config.duration_ms = job->duration_ms;
   result = ml_network_test_run(&config, &callbacks);
-  http_request_context_free(ctx.http);
   pthread_mutex_lock(&g_network_test_mutex);
   g_network_test_http = NULL;
+  http_request_context_free(ctx.http);
   pthread_mutex_unlock(&g_network_test_mutex);
   if (result == 0 || result == 1) {
     PostPromiseMessageAsync(job->callback_id, "resolve",

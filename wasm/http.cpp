@@ -116,7 +116,7 @@ void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::st
   }
 
   ClLogMessage("[http] Request started callback=%d path=%s\n", callbackId, requestPath.c_str());
-  err = http_request_with_global_cancel_timeouts(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data,
+  err = http_request_with_timeouts(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data,
                                                  connectTimeoutMs, requestTimeoutMs);
   ClLogMessage("[http] Request finished callback=%d path=%s result=%d responseBytes=%zu\n",
                callbackId, requestPath.c_str(), err, data->size);

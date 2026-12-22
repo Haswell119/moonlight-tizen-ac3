@@ -2665,19 +2665,35 @@ var sendMessage = function(method, params) {
             }
           };
 
-          AsyncFunctions['pair'](id, ...params);
+          try {
+            AsyncFunctions['pair'](id, ...params);
+          } catch (dispatchError) {
+            delete callbacks[id];
+            reject(normalizeMoonlightBackendError(dispatchError,
+              'HTTP_REQUEST_FAILED', 'WASM', 'pair-dispatch'));
+            innerResolve();
+          }
         });
       });
     });
   } else {
     return new Promise(function(resolve, reject) {
       const id = callbacks_ids++;
+      var fallbackCategory = method === 'makeCert' || method === 'httpInit'
+        ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'BACKEND_UNAVAILABLE';
       callbacks[id] = {
         'resolve': resolve,
-        'reject': reject
+        'reject': function(error) {
+          reject(normalizeMoonlightBackendError(error, fallbackCategory, 'WASM', method));
+        }
       };
 
-      AsyncFunctions[method](id, ...params);
+      try {
+        AsyncFunctions[method](id, ...params);
+      } catch (dispatchError) {
+        delete callbacks[id];
+        reject(normalizeMoonlightBackendError(dispatchError, fallbackCategory, 'WASM', method + '-dispatch'));
+      }
     });
   }
 }

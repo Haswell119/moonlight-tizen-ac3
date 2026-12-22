@@ -202,13 +202,25 @@ function _arrayBufferToBase64(buffer) {
   return window.btoa(binary);
 }
 
-// WMP exposes native GS_* failures through Error.code. Normalize them at
-// the shared JavaScript boundary so both native routing modes match WASM.
+// Every backend error crosses this boundary without losing its original
+// code, message, payload, cause or backend-specific diagnostic fields.
 function normalizeNativeHttpError(error) {
-  if (error && typeof error.code === 'number' && isFinite(error.code)) {
-    return Promise.reject(error.code);
+  var classifier = window.MoonlightBackendErrors;
+  return Promise.reject(classifier && typeof classifier.normalize === 'function'
+    ? classifier.normalize(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url')
+    : error);
+}
+
+// Read the original numeric GS_* identity without depending on the concrete
+// representation (number, Error, or enriched MoonlightBackendError).
+function getMoonlightBackendErrorCode(error) {
+  var classifier = window.MoonlightBackendErrors;
+  if (classifier && typeof classifier.getCode === 'function') {
+    return classifier.getCode(error);
   }
-  return Promise.reject(error);
+  if (typeof error === 'number' && isFinite(error)) return error;
+  if (error && typeof error.code === 'number' && isFinite(error.code)) return error.code;
+  return undefined;
 }
 
 function _base64ToArrayBuffer(base64) {
@@ -296,8 +308,17 @@ NvHTTP.prototype = {
       var payload = response && response.payload ? response.payload : {};
       if (!response || response.status !== 'ok' ||
           typeof payload.dataBase64 !== 'string') {
-        return Promise.reject(payload && typeof payload.code === 'number'
-          ? payload.code : -1);
+        var nativeError = new Error(
+          payload && typeof payload.message === 'string' ? payload.message :
+          (payload && typeof payload.detail === 'string' ? payload.detail :
+          (payload && typeof payload.error === 'string' ? payload.error : 'Native HTTP request failed.')));
+        nativeError.nativePayload = payload;
+        if (payload && typeof payload.code === 'number' && isFinite(payload.code)) {
+          nativeError.code = payload.code;
+        } else if (payload && typeof payload.code === 'string') {
+          nativeError.symbolicCode = payload.code;
+        }
+        return Promise.reject(nativeError);
       }
       if (typeof payload.length !== 'number' || !isFinite(payload.length) ||
           Math.floor(payload.length) !== payload.length || payload.length < 0) {
@@ -410,7 +431,7 @@ NvHTTP.prototype = {
       }
       return parsed;
     }.bind(this), function(error) {
-      if (error == -101) { // GS_CLIENT_CERT_REJECTED
+      if (getMoonlightBackendErrorCode(error) === -101) { // GS_CLIENT_CERT_REJECTED
         // The host explicitly rejected this client's certificate. This is an
         // authorization result, not a connectivity failure.
         var pairingStateChanged = this.paired !== false;
@@ -421,7 +442,7 @@ NvHTTP.prototype = {
           saveHosts();
         }
         console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host rejected this client certificate. Re-pairing is required!', this);
-      } else if (error == -100) { // GS_CERT_MISMATCH
+      } else if (getMoonlightBackendErrorCode(error) === -100) { // GS_CERT_MISMATCH
         // The server public-key pin changed. This proves reachability, but does
         // not prove that the server revoked this client's pairing credentials.
         this.online = true;
@@ -505,7 +526,7 @@ NvHTTP.prototype = {
         finishPoll();
         return;
       }
-      if (error == -101 || error == -100) {
+      if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100) {
         // refreshServerInfoAtAddress() already updated the shared reachability
         // state. Only -101 changes paired=false; -100 is a server-key pin
         // mismatch and must not be mistaken for client-certificate revocation.
@@ -582,8 +603,8 @@ NvHTTP.prototype = {
       this.refreshServerInfoAtAddress(addr).then(function() {
         onSuccess(addr);
       }.bind(this), function(error) {
-        if (error == -101) rejectedClientCertificateAddress = addr;
-        else if (error == -100) serverCertificateMismatchAddress = addr;
+        if (getMoonlightBackendErrorCode(error) === -101) rejectedClientCertificateAddress = addr;
+        else if (getMoonlightBackendErrorCode(error) === -100) serverCertificateMismatchAddress = addr;
         tryNext.call(this, index + 1);
       }.bind(this));
     }.bind(this);

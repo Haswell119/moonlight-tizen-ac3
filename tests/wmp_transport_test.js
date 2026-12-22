@@ -2134,12 +2134,15 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.indexOf("rejectUnauthorizedCommand('pair')", pairQueueIndex) <
       wmpTransport.indexOf('ensureNativeHttpInitializedInQueue()', pairQueueIndex),
     'native HTTP and pairing commands must be authorized before entering the queue or initializing credentials, and rechecked when dequeued');
-  assert.ok(wmpTransport.includes("var commandTimeoutMs = command === 'open_url' ? 5000 :") &&
+  assert.ok(wmpTransport.includes("var commandTimeoutMs = command === 'open_url' ? (requestPayload.timeoutMs || 5000) :") &&
+    wmpTransport.includes("request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs})") &&
+    utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)') &&
     hostProtocol.includes('engine.CreateHttpRequestContext()') &&
-    hostProtocol.includes('engine.OpenUrlWithContext(\n                                    url, ppk, requestContext, 5000') &&
+    hostProtocol.includes('engine.OpenUrlWithContext(\n                                    url, ppk, requestContext, timeoutMs') &&
     hostProtocol.includes('engine.FreeHttpRequestContext(requestContext)') &&
+    hostProtocol.includes('timeoutMs > 60000') &&
     hostProtocol.includes('http_timeout_unavailable'),
-    'WMP open_url must match WASM with a five-second bridge deadline and an independently enforced native HTTP timeout');
+    'WMP open_url must carry the same per-operation deadline as WASM and enforce it in native libcurl');
   assert.ok(hostProtocol.includes('private static bool _httpInitialized;') &&
     hostProtocol.includes('if (!_httpInitialized)') &&
     hostProtocol.includes('if (code == 0) _httpInitialized = true;') &&

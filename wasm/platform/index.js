@@ -519,6 +519,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
       }
       finishFailure();
     }
+    reverseStreamTransitionStarfield();
   };
   // Keep the native service alive until the best-effort remote /cancel has
   // completed; only then may WMP be terminated.
@@ -541,6 +542,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage, dialogTit
     directSmartHubLaunchFailure(message);
     return;
   }
+  reverseStreamTransitionStarfield();
   streamStartupFailureHandled = true;
   streamStartupGeneration++;
   window._streamStartupFailureHandled = true;
@@ -7058,6 +7060,17 @@ var STREAM_TRANSITION_BASE_HEIGHT = window.MoonlightUiRenderResolution
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
 var STREAM_TRANSITION_SPEED = 15;
 var streamTransitionReverse = false;
+
+// Reverse only the already-running starfield. Do not recreate the transition or
+// touch its visibility, timers, callbacks, or the surrounding stream lifecycle.
+function reverseStreamTransitionStarfield() {
+  if (!streamTransitionVisible) return;
+  streamTransitionReverse = true;
+  if (streamTransitionRenderer === 'three' && streamTransitionStarfield) {
+    streamTransitionStarfield.setSpeed(-STREAM_TRANSITION_SPEED);
+  }
+}
+
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
 var STREAM_TRANSITION_MAX_FRAME_SCALE = 2;
 
@@ -14292,6 +14305,7 @@ function directSmartHubLaunchFailure(message) {
     }
     markErrorVisible();
   }
+  reverseStreamTransitionStarfield();
 
   // The transition's animation/reveal callback is asynchronous. If it never
   // arrives (for example, because the animation frame cannot be scheduled),

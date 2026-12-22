@@ -896,6 +896,7 @@ const launchedAppIds = [];
 let remotePortNotReadyAttempts = 0;
 let remotePortRequests = 0;
 let nextNativeResponse = null;
+let nextNativeChunkedResponse = null;
 let resolveUpmixStatusRequestSent = null;
 let heldUpmixStatusResponse = null;
 let runningServiceContexts = [];
@@ -964,6 +965,30 @@ const remotePort = {
                 : {service: 'ready', engine: 'libmlengine', sessionState: 'idle', running: false,
              workerActive: false, playbackClockAvailable: true, libraryLoaded: true,
              esplus: 'symbols_detected', streamApi: 'set'};
+    if (request.command === 'open_url' && nextNativeChunkedResponse) {
+      const chunkPayload = JSON.stringify(nextNativeChunkedResponse);
+      const chunkSize = 2800;
+      const chunkCount = Math.ceil(chunkPayload.length / chunkSize);
+      const chunks = [];
+      for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+        chunks.push(chunkPayload.slice(chunkIndex * chunkSize, (chunkIndex + 1) * chunkSize));
+      }
+      nextNativeChunkedResponse = null;
+      Promise.resolve().then(() => {
+        for (let chunkIndex = chunks.length - 1; chunkIndex >= 0; chunkIndex--) {
+          messageListener([
+            {key: 'protocol', value: request.protocol},
+            {key: 'id', value: request.id},
+            {key: 'type', value: 'response_chunk'},
+            {key: 'status', value: 'ok'},
+            {key: 'chunkIndex', value: String(chunkIndex)},
+            {key: 'chunkCount', value: String(chunkCount)},
+            {key: 'payloadChunk', value: chunks[chunkIndex]}
+          ]);
+        }
+      });
+      return;
+    }
     const nativeResponse = request.command === 'start_session' && nextNativeResponse
       ? nextNativeResponse
       : {status: 'ok', payload};
@@ -1644,6 +1669,13 @@ vm.runInNewContext(source, transportContext);
 
   await window.ESPlusPlayerTransport.prepare();
   await window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null);
+  const largeBase64Payload = 'A'.repeat(9000);
+  nextNativeChunkedResponse = {dataBase64: largeBase64Payload, length: 6750};
+  const chunkedHttpResponse = await window.ESPlusPlayerTransport.openUrl(
+    'http://host:47989/appasset', null
+  );
+  assert.strictEqual(chunkedHttpResponse.payload.dataBase64, largeBase64Payload,
+    'WMP transport must reassemble large, out-of-order MessagePort response chunks');
   const nativeHttpInitCountAfterFreshProcess = pendingMessages
     .filter(message => message.command === 'http_init').length;
   assert.strictEqual(nativeHttpInitCountAfterFreshProcess, 2,
@@ -2159,6 +2191,13 @@ vm.runInNewContext(source, transportContext);
     engineUiSource.includes('HTTP client identity is not initialized') &&
     engineUiSource.includes('curl_global_init(CURL_GLOBAL_DEFAULT)'),
     'the WMP service and native engine must reject HTTP and pairing calls until the client identity is installed');
+
+  assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
+    'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
+  assert.ok(hostProtocol.includes('"response_chunk"') &&
+    hostProtocol.includes('const int chunkPayloadSize = 2800') &&
+    !hostProtocol.includes('outputLength > 4 * 1024 * 1024'),
+    'large native HTTP responses must be fragmented for MessagePort instead of being rejected at 4 MB');
 
   const nativeHttpStart = utilsJs.indexOf('if (nativeApplicationBackend) {');
   const nativeHttpEnd = utilsJs.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {', nativeHttpStart);

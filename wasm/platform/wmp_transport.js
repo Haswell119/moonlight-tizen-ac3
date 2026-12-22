@@ -787,6 +787,63 @@
       return;
     }
 
+    if (message.type === 'response_chunk') {
+      var chunkId = String(message.id || '');
+      var chunkRequest = pending[chunkId];
+      if (!chunkRequest) return;
+
+      var chunkIndex = Number(message.chunkIndex);
+      var chunkCount = Number(message.chunkCount);
+      if (!isFinite(chunkIndex) || Math.floor(chunkIndex) !== chunkIndex ||
+          !isFinite(chunkCount) || Math.floor(chunkCount) !== chunkCount ||
+          chunkCount < 1 || chunkCount > 100000 ||
+          chunkIndex < 0 || chunkIndex >= chunkCount ||
+          typeof message.payloadChunk !== 'string') {
+        delete pending[chunkId];
+        if (chunkRequest.timeoutId !== null && chunkRequest.timeoutId !== undefined)
+          global.clearTimeout(chunkRequest.timeoutId);
+        if (chunkRequest.complete) chunkRequest.complete();
+        chunkRequest.reject(makeError('native service returned an invalid response chunk'));
+        return;
+      }
+
+      var assembly = chunkRequest.responseChunks;
+      if (!assembly) {
+        assembly = {
+          status: String(message.status || 'error'),
+          count: chunkCount,
+          parts: new Array(chunkCount),
+          received: 0
+        };
+        chunkRequest.responseChunks = assembly;
+      } else if (assembly.count !== chunkCount ||
+                 assembly.status !== String(message.status || 'error')) {
+        delete pending[chunkId];
+        if (chunkRequest.timeoutId !== null && chunkRequest.timeoutId !== undefined)
+          global.clearTimeout(chunkRequest.timeoutId);
+        if (chunkRequest.complete) chunkRequest.complete();
+        chunkRequest.reject(makeError('native service returned inconsistent response chunks'));
+        return;
+      }
+
+      if (assembly.parts[chunkIndex] === undefined) {
+        assembly.parts[chunkIndex] = message.payloadChunk;
+        assembly.received++;
+      }
+
+      if (assembly.received === assembly.count) {
+        var completePayload = assembly.parts.join('');
+        handleMessage([
+          {key: 'protocol', value: PROTOCOL},
+          {key: 'id', value: chunkId},
+          {key: 'type', value: 'response'},
+          {key: 'status', value: assembly.status},
+          {key: 'payload', value: completePayload}
+        ]);
+      }
+      return;
+    }
+
     if (message.type === 'event') {
       if (message.event === 'surroundUpmixFailed') {
         // This is session state, not a response to any pending request. Keep
@@ -1276,7 +1333,7 @@
       pending[id] = {
         resolve: resolve, reject: reject, command: command,
         startedAt: Date.now(), timeoutId: timeoutId,
-        timedOut: false, complete: completeNativeOperation
+        timedOut: false, complete: completeNativeOperation, responseChunks: null
       };
 
       try {

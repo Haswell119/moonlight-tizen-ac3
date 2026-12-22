@@ -273,7 +273,7 @@ NvHTTP.prototype = {
           ? payload.code : -1);
       }
       var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
-      if (binaryResponse === true) return responseBuffer;
+      if (binaryResponse === true) return new Uint8Array(responseBuffer);
       var responseBytes = new Uint8Array(responseBuffer);
       var binary = '';
       for (var i = 0; i < responseBytes.length; i++) {

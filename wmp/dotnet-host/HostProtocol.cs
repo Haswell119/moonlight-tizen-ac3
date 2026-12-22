@@ -697,13 +697,35 @@ namespace MoonlightWmpHost
         private static void Respond(string appId, string remotePort, string id,
                                      string status, string payload)
         {
-            var message = new Bundle();
-            message.AddItem("protocol", Protocol);
-            message.AddItem("id", id ?? String.Empty);
-            message.AddItem("type", "response");
-            message.AddItem("status", status ?? "error");
-            message.AddItem("payload", payload ?? "{}");
-            Send(message, appId, remotePort);
+            payload = payload ?? "{}";
+            const int chunkPayloadSize = 2800;
+            if (payload.Length <= chunkPayloadSize)
+            {
+                var message = new Bundle();
+                message.AddItem("protocol", Protocol);
+                message.AddItem("id", id ?? String.Empty);
+                message.AddItem("type", "response");
+                message.AddItem("status", status ?? "error");
+                message.AddItem("payload", payload);
+                Send(message, appId, remotePort);
+                return;
+            }
+
+            int chunkCount = (payload.Length + chunkPayloadSize - 1) / chunkPayloadSize;
+            for (int chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+            {
+                int offset = chunkIndex * chunkPayloadSize;
+                int length = Math.Min(chunkPayloadSize, payload.Length - offset);
+                var message = new Bundle();
+                message.AddItem("protocol", Protocol);
+                message.AddItem("id", id ?? String.Empty);
+                message.AddItem("type", "response_chunk");
+                message.AddItem("status", status ?? "error");
+                message.AddItem("chunkIndex", chunkIndex.ToString(CultureInfo.InvariantCulture));
+                message.AddItem("chunkCount", chunkCount.ToString(CultureInfo.InvariantCulture));
+                message.AddItem("payloadChunk", payload.Substring(offset, length));
+                Send(message, appId, remotePort);
+            }
         }
 
         private static void Event(string appId, string remotePort, string name, string detail)
@@ -1376,7 +1398,7 @@ namespace MoonlightWmpHost
                                         code.ToString(CultureInfo.InvariantCulture) + "}");
                                     return;
                                 }
-                                if (outputLength < 0 || outputLength > 4 * 1024 * 1024 ||
+                                if (outputLength < 0 ||
                                     (outputLength > 0 && output == IntPtr.Zero))
                                 {
                                     Respond(appId, remotePort, id, "error",

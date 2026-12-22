@@ -1126,11 +1126,11 @@ vm.runInNewContext(source, transportContext);
 
   const launchesBeforeUnauthorizedPersistentCalls = launchedAppIds.length;
   const messagesBeforeUnauthorizedPersistentCalls = pendingMessages.length;
-  await assert.rejects(window.ESPlusPlayerTransport.makeCert(), /persistent-backend WMP backend/,
+  await assert.rejects(window.ESPlusPlayerTransport.makeCert(), /persistent-backend operations/,
     'a session-scoped WMP process must reject persistent identity creation');
-  await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend WMP backend/,
+  await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend operations/,
     'a session-scoped WMP process must reject host pairing');
-  await assert.rejects(window.ESPlusPlayerTransport.stun(), /persistent-backend WMP backend/,
+  await assert.rejects(window.ESPlusPlayerTransport.stun(), /persistent-backend operations/,
     'a session-scoped WMP process must reject persistent STUN operations');
   await assert.rejects(window.ESPlusPlayerTransport.request('unclassified_command'), /authorized transport contract/,
     'the raw public request method must reject commands outside its classified contract');
@@ -2016,7 +2016,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(wmpTransport.includes('startApplicationBackend: function()') &&
     wmpTransport.includes("request('set_app_lifetime', {persistent: true})") &&
     wmpTransport.includes("request('shutdown_app')") &&
-    wmpTransport.includes("applicationLifetimeActive ? connect(false, 'application-scoped') : connect(true, 'session-scoped')") &&
+    wmpTransport.includes("var connection = applicationLifetimeActive\n        ? connect(false, 'application-scoped')\n        : connect(true, 'session-scoped');") &&
     wmpTransport.includes('isApplicationBackendActive: function()') &&
     wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');

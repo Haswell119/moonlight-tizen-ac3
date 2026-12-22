@@ -2259,6 +2259,8 @@ vm.runInNewContext(source, transportContext);
   originalError.nativePayload = originalPayload;
   originalError.cause = originalCause;
   originalError.backendSpecificDiagnostic = 'raw diagnostic bytes decoded as UTF-8';
+  const earlierOriginalError = new Error('earlier source error');
+  originalError.originalError = earlierOriginalError;
   const normalizedError = backendErrors.normalize(originalError,
     'BACKEND_UNAVAILABLE', 'WMP', 'open_url');
 
@@ -2274,6 +2276,7 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(normalizedError.cause, originalCause);
   assert.strictEqual(normalizedError.backendSpecificDiagnostic, originalError.backendSpecificDiagnostic);
   assert.strictEqual(normalizedError.originalError, originalError);
+  assert.strictEqual(normalizedError.sourceOriginalError, earlierOriginalError);
   assert.strictEqual(normalizedError.name, originalError.name,
     'normalization must not rewrite the original error name');
   assert.strictEqual(backendErrors.getCode(normalizedError), -101);

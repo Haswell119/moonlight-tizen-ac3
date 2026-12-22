@@ -344,6 +344,9 @@ namespace MoonlightWmpHost
         internal delegate void NetworkTestCancelFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void NetworkTestPrepareFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void ResetCancelRequestFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -435,6 +438,7 @@ namespace MoonlightWmpHost
         internal readonly ProbeHostFn ProbeHost;
         internal readonly FreeFn Free;
         internal readonly NetworkTestRunFn NetworkTestRun;
+        internal readonly NetworkTestPrepareFn NetworkTestPrepare;
         internal readonly NetworkTestCancelFn NetworkTestCancel;
 
         private readonly EsplusProbeFn _esplusProbe;
@@ -537,6 +541,7 @@ namespace MoonlightWmpHost
             ProbeHost = Bind<ProbeHostFn>(resolve, "ml_engine_probe_host_ipv4");
             Free = Bind<FreeFn>(resolve, "ml_engine_free");
             NetworkTestRun = Bind<NetworkTestRunFn>(resolve, "ml_engine_network_test_run");
+            NetworkTestPrepare = Bind<NetworkTestPrepareFn>(resolve, "ml_engine_network_test_prepare");
             NetworkTestCancel = Bind<NetworkTestCancelFn>(resolve, "ml_engine_network_test_cancel");
 
             // ESPlus discovery is deliberately delegated to the existing native

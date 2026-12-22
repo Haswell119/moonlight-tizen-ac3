@@ -2168,17 +2168,23 @@ vm.runInNewContext(source, transportContext);
       wmpTransport.indexOf('ensureNativeHttpInitializedInQueue()', pairQueueIndex),
     'native HTTP and pairing commands must be authorized before entering the queue or initializing credentials, and rechecked when dequeued');
   assert.ok(wmpTransport.includes("var commandTimeoutMs = command === 'open_url' ? (requestPayload.timeoutMs || 5000) :") &&
-    wmpTransport.includes("request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs})") &&
+    wmpTransport.includes('connectTimeoutMs: connectTimeoutMs, timeoutMs: requestTimeoutMs') &&
     wmpTransport.includes("request('cancel_request').catch(function(error)") &&
     wmpTransport.includes('__nativeHttpQueueBarrier') &&
     wmpTransport.includes('entry.timedOut = true') &&
-    messagesJs.includes('transport.openUrl(params[0], params[1], params[3])') &&
+    messagesJs.includes('transport.openUrl(params[0], params[1], params[3], params[4])') &&
+    messagesJs.includes('connectMs: 3000') && messagesJs.includes('requestMs: 5000') &&
+    messagesJs.includes('appListMs: 10000') && messagesJs.includes('profileForUrl') &&
     utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)') &&
     hostProtocol.includes('engine.ResetCancelRequest();') &&
     hostProtocol.includes('_nativeHttpCancellableOperationActive = true;') &&
     hostProtocol.includes('if (_nativeHttpCancellableOperationActive)') &&
-    hostProtocol.includes('engine.OpenUrl(url, ppk, out output, out outputLength)') &&
-    engineUiSource.includes('http_request_with_global_cancel') &&
+    hostProtocol.includes('engine.OpenUrlWithTimeouts(url, ppk, connectTimeoutMsArg,') &&
+    engineApiCs.includes('ml_engine_open_url_with_timeouts') &&
+    buildEngineScript.includes('ml_engine_open_url_with_timeouts') &&
+    engineUiSource.includes('http_request_with_global_cancel_timeouts') &&
+    httpSource.includes('CURLOPT_CONNECTTIMEOUT_MS') &&
+    httpSource.includes('CURLOPT_TIMEOUT_MS, (long)timeout_ms') &&
     engineUiSource.includes('void ml_engine_reset_cancel_request(void)') &&
     httpSource.includes('__atomic_store_n(&g_CancelHttpRequest, 1, __ATOMIC_SEQ_CST)') &&
     httpSource.includes('__atomic_load_n(&g_CancelHttpRequest, __ATOMIC_SEQ_CST)') &&

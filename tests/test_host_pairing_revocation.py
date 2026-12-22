@@ -100,12 +100,56 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertNotIn("this.refreshServerInfo()", pair)
         self.assertNotIn("if (this.paired && this.ppkstr)", pair)
         self.assertIn("this._openUrlWithTimeout(publicServerInfoUrl, null)", pair)
-        self.assertIn("this.ppkstr = newPpkstr;", pair)
         self.assertIn("newPpkstr, false, 5000", pair)
-        self.assertLess(pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)"),
-                        pair.index("sendMessage('pair'"))
+        self.assertIn("this.ppkstr = null;", pair)
+        self.assertIn("this.paired = false;", pair)
+        self.assertIn("this.ppkstr = newPpkstr;", pair)
+        self.assertLess(pair.index("this.ppkstr = null;"),
+                        pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)"))
         self.assertLess(pair.index("sendMessage('pair'"),
                         pair.index("this.ppkstr = newPpkstr;"))
+        self.assertLess(pair.index("var pairingSucceeded = $xml.find('paired').html() == '1';"),
+                        pair.index("this.ppkstr = newPpkstr;"))
+
+    def test_pairing_invalidates_and_persists_removal_of_old_server_pin_before_network_io(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        invalidate = pair.index("this.ppkstr = null;")
+        public_info = pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)")
+        self.assertLess(pair.index("this._pairingInProgress = true;"), invalidate)
+        self.assertLess(invalidate, public_info)
+        self.assertLess(pair.index("this.paired = false;"), public_info)
+        self.assertLess(pair.index("saveHosts();"), public_info)
+
+    def test_new_server_pin_is_committed_only_after_successful_pair_challenge(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        success = pair.index("var pairingSucceeded = $xml.find('paired').html() == '1';")
+        commit_pin = pair.index("this.ppkstr = newPpkstr;")
+        self.assertLess(success, commit_pin)
+        self.assertIn("throw new Error('Host rejected the new pairing challenge.');", pair)
+        self.assertIn("}).finally(function() {", pair)
+        self.assertIn("this._pairingInProgress = false;", pair)
+
+    def test_stale_status_refresh_and_polling_cannot_restore_previous_pairing_state(self):
+        refresh_start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
+        refresh_end = UTILS.index("// Called every few seconds to poll the server", refresh_start)
+        refresh = UTILS[refresh_start:refresh_end]
+        self.assertIn("if (this._pairingInProgress)", refresh)
+        self.assertIn("pairingGeneration !== this._pairingGeneration", refresh)
+        self.assertIn("if (!this._pairingInProgress) {", UTILS)
+        poll_start = UTILS.index("pollServer: function(onComplete)")
+        poll_end = UTILS.index("// Initially pings the server", poll_start)
+        poll = UTILS[poll_start:poll_end]
+        self.assertIn("if (this._pairingInProgress)", poll)
+        self.assertIn("pollPairingGeneration !== this._pairingGeneration", poll)
+
+    def test_pairing_lifecycle_flags_are_not_serialized_with_host_records(self):
+        self.assertIn("Object.defineProperty(this, '_pairingInProgress'", UTILS)
+        self.assertIn("Object.defineProperty(this, '_pairingGeneration'", UTILS)
+        self.assertIn("configurable: true, enumerable: false", UTILS)
 
 if __name__ == "__main__":
     unittest.main()

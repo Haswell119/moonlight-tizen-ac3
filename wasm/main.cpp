@@ -179,7 +179,7 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
     std::to_string(LiGetNegotiatedAudioQuality());
 }
 
-void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation) {
+void MoonlightInstance::OnConnectionStopped(uint32_t error, uint32_t generation) {
   if (m_ConnectionGeneration.load(std::memory_order_acquire) != generation) {
     return;
   }
@@ -227,9 +227,13 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation)
   }
 }
 
-void MoonlightInstance::StopConnection(uint64_t generation) {
-  const uint64_t currentGeneration = m_ConnectionGeneration.load(std::memory_order_acquire);
-  if (generation != 0 && generation != currentGeneration) {
+void MoonlightInstance::StopConnection() {
+  StopConnection(m_ConnectionGeneration.load(std::memory_order_acquire));
+}
+
+void MoonlightInstance::StopConnection(uint32_t generation) {
+  const uint32_t currentGeneration = m_ConnectionGeneration.load(std::memory_order_acquire);
+  if (generation != currentGeneration) {
     return;
   }
 

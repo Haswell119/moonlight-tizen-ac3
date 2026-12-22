@@ -854,6 +854,7 @@ NvHTTP.prototype = {
           console.warn('[network-test] Ignoring malformed backend progress:', error);
           return;
         }
+        progress.started = progress.event === 2;
         callback(progress);
       };
     }
@@ -928,6 +929,11 @@ NvHTTP.prototype = {
         throw new Error('The network test failed (code ' + response.payload.code + ').');
       }
       return lastProgress || response;
+    }).catch(function(error) {
+      if (lastProgress && lastProgress.errorMessage) {
+        throw new Error(lastProgress.errorMessage);
+      }
+      throw error;
     }).finally(function() {
       if (cancelTimer !== null) window.clearInterval(cancelTimer);
       delete handlers[token];

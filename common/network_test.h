@@ -73,6 +73,7 @@ typedef struct ml_network_test_callbacks {
     int (*request)(void *userdata, const char *url, const char *ppk,
                    int want_body, ml_network_test_response *response);
     void (*release_body)(void *userdata, unsigned char *body);
+    int (*random_bytes)(void *userdata, unsigned char *buffer, size_t length);
     uint64_t (*now_ms)(void *userdata);
     int (*is_cancelled)(void *userdata);
     void (*on_progress)(void *userdata, const ml_network_test_progress *progress);
@@ -80,7 +81,7 @@ typedef struct ml_network_test_callbacks {
 
 typedef struct ml_network_test_config {
     const char *base_url_https;
-    const char *uid_query; /* Existing _buildUidStr() result, without leading '?'. */
+    const char *unique_id; /* Existing NvHTTP getUid() value; UUID is generated per request. */
     const char *ppk;
     uint32_t duration_ms;
 } ml_network_test_config;

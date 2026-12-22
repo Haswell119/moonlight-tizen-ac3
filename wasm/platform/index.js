@@ -7057,6 +7057,7 @@ var STREAM_TRANSITION_BASE_HEIGHT = window.MoonlightUiRenderResolution
   ? window.MoonlightUiRenderResolution.baseHeight : 1080;
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
 var STREAM_TRANSITION_SPEED = 15;
+var streamTransitionReverse = false;
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
 var STREAM_TRANSITION_MAX_FRAME_SCALE = 2;
 
@@ -7100,13 +7101,14 @@ function releaseStreamTransitionRenderer() {
   streamTransitionFallbackStars = [];
 }
 
-function resetStreamTransitionFallbackStar(star, randomDepth) {
+function resetStreamTransitionFallbackStar(star, randomDepth, reverseDirection) {
   var width = STREAM_TRANSITION_BASE_WIDTH;
   var angle = Math.random() * Math.PI * 2;
   var distance = Math.sqrt(Math.random()) * (width / 2);
   star.x = Math.cos(angle) * distance;
   star.y = Math.sin(angle) * distance;
-  star.z = randomDepth ? Math.random() * STREAM_TRANSITION_MAX_DEPTH : STREAM_TRANSITION_MAX_DEPTH;
+  star.z = randomDepth ? Math.random() * STREAM_TRANSITION_MAX_DEPTH :
+    (reverseDirection ? 1 : STREAM_TRANSITION_MAX_DEPTH);
   star.size = (1 - distance / (width / 2)) * 0.1 + 0.5;
 }
 
@@ -7131,7 +7133,7 @@ function initializeStreamTransitionRenderer(canvas) {
       count: STREAM_TRANSITION_STAR_COUNT, spread: 60, pointSize: 0.15, farBrightness: 0.5,
       width: STREAM_TRANSITION_BASE_WIDTH, height: STREAM_TRANSITION_BASE_HEIGHT, background: 0x000007
     });
-    streamTransitionStarfield.setSpeed(STREAM_TRANSITION_SPEED);
+    streamTransitionStarfield.setSpeed(streamTransitionReverse ? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED);
     streamTransitionRenderer = 'three';
     canvas.removeEventListener('webglcontextlost', handleStreamTransitionWebGLContextLost, false);
     canvas.addEventListener('webglcontextlost', handleStreamTransitionWebGLContextLost, false);
@@ -7212,14 +7214,19 @@ function animateStreamTransitionBackground(timestamp) {
   var workStart = metrics ? performance.now() : 0;
   var updateStart = workStart;
   if (streamTransitionRenderer === 'three') {
-    streamTransitionStarfield.setSpeed(STREAM_TRANSITION_SPEED);
+    streamTransitionStarfield.setSpeed(streamTransitionReverse ? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED);
     streamTransitionStarfield.update(frameScale / 60);
   } else {
     for (var i = 0; i < streamTransitionFallbackStars.length; i++) {
       var star = streamTransitionFallbackStars[i];
-      star.z -= STREAM_TRANSITION_SPEED * (frameScale / 60) *
+      var depthStep = STREAM_TRANSITION_SPEED * (frameScale / 60) *
         (2 - star.z / STREAM_TRANSITION_MAX_DEPTH);
-      if (star.z <= 1) resetStreamTransitionFallbackStar(star, false);
+      star.z += (streamTransitionReverse ? depthStep : -depthStep);
+      if (streamTransitionReverse
+          ? star.z >= STREAM_TRANSITION_MAX_DEPTH
+          : star.z <= 1) {
+        resetStreamTransitionFallbackStar(star, false, streamTransitionReverse);
+      }
     }
   }
   var updateEnd = metrics ? performance.now() : 0;
@@ -7497,7 +7504,8 @@ function startStreamEncryptionStatusPolling() {
   pollStreamEncryptionStatus();
 }
 
-function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide) {
+function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide, reverseStarfield) {
+  streamTransitionReverse = reverseStarfield === true;
   streamTransitionRestoreBodyBackgroundOnHide = restoreBodyBackgroundOnHide === true && !window._directSmartHubLaunch;
   // A new transition supersedes any delayed hide requested by the previous stream's
   // video-ready callback. In particular, termination must retain the closing layer.

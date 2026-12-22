@@ -665,7 +665,7 @@
   }
 
   function recoverPersistentBackendConnection() {
-    if (supervisorLifecycleMode !== 'application-scoped')
+    if (supervisorLifecycleMode !== 'application-scoped' || !persistentBackendRecovering)
       return Promise.resolve(false);
     if (persistentBackendReconnectPromise) return persistentBackendReconnectPromise;
     var attempt = 0;

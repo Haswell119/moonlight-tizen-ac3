@@ -58,30 +58,47 @@ MessageResult MoonlightInstance::MakeCert() {
 }
 
 LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) {
-  char* _certStr = strdup(certStr);
-  char* _keyStr = strdup(keyStr);
+  if (!certStr || !keyStr || !*certStr || !*keyStr) return LoadResult::CertErr;
 
-  BIO* bio = BIO_new_mem_buf(_certStr, -1);
-  if (!(g_Cert = PEM_read_bio_X509(bio, NULL, NULL, NULL))) {
-    return LoadResult::CertErr;
-  }
+  BIO* bio = BIO_new_mem_buf((void*)certStr, -1);
+  if (!bio) return LoadResult::CertErr;
+  X509* cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
   BIO_free_all(bio);
+  if (!cert) return LoadResult::CertErr;
 
-  bio = BIO_new_mem_buf(_keyStr, -1);
-  if (!(g_PrivateKey = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL))) {
+  bio = BIO_new_mem_buf((void*)keyStr, -1);
+  if (!bio) {
+    X509_free(cert);
     return LoadResult::PrivateKeyErr;
   }
+  EVP_PKEY* privateKey = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
   BIO_free_all(bio);
-
-  // Convert the PEM cert to hex
-  g_CertHex = reinterpret_cast<char*>(malloc((strlen(certStr) * 2) + 1));
-  for (size_t i = 0; i < strlen(certStr); i++) {
-    sprintf(&g_CertHex[i * 2], "%02x", certStr[i]);
+  if (!privateKey) {
+    X509_free(cert);
+    return LoadResult::PrivateKeyErr;
+  }
+  if (X509_check_private_key(cert, privateKey) != 1) {
+    X509_free(cert);
+    EVP_PKEY_free(privateKey);
+    return LoadResult::PrivateKeyErr;
   }
 
-  free(_certStr);
-  free(_keyStr);
+  size_t certLength = strlen(certStr);
+  char* certHex = reinterpret_cast<char*>(malloc((certLength * 2) + 1));
+  if (!certHex) {
+    X509_free(cert);
+    EVP_PKEY_free(privateKey);
+    return LoadResult::CertErr;
+  }
+  for (size_t i = 0; i < certLength; i++)
+    sprintf(&certHex[i * 2], "%02x", (unsigned char)certStr[i]);
 
+  if (g_Cert) X509_free(g_Cert);
+  if (g_PrivateKey) EVP_PKEY_free(g_PrivateKey);
+  free(g_CertHex);
+  g_Cert = cert;
+  g_PrivateKey = privateKey;
+  g_CertHex = certHex;
   return LoadResult::Success;
 }
 

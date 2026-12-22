@@ -196,9 +196,10 @@ class MoonlightInstance {
   void MouseLockLost();
   void DidLockMouse(int32_t result);
 
-  void OnConnectionStopped(uint32_t error, uint64_t generation);
+  void OnConnectionStopped(uint32_t error, uint32_t generation);
   void OnConnectionStarted(uint32_t error);
-  void StopConnection(uint64_t generation = 0);
+  void StopConnection();
+  void StopConnection(uint32_t generation);
   void CancelPendingSetup();
   void CloseMediaSource();
   void ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted);
@@ -395,7 +396,7 @@ class MoonlightInstance {
   bool m_Running;
   std::atomic<bool> m_ConnectionEstablished{false};
   std::atomic<bool> m_ConnectionStartInProgress{false};
-  std::atomic<uint64_t> m_ConnectionGeneration{0};
+  std::atomic<uint32_t> m_ConnectionGeneration{0};
 
   // A startup failure can request teardown before the connection worker exists.
   pthread_t m_ConnectionThread{0};

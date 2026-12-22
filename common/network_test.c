@@ -342,7 +342,6 @@ int ml_network_test_run(const ml_network_test_config *config,
             ++s.baseline_errors;
             rc = 0;
         }
-        emit(&s, ML_NETWORK_TEST_EVENT_BASELINE, 0, 0, 0, NULL, (uint32_t)(i + 1));
     }
     if (cancelled(&s)) { rc = 1; goto done; }
     if (s.baseline_errors || !s.baseline_count) { rc = ML_NET_ERR_BASELINE; goto done; }

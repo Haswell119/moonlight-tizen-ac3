@@ -33,6 +33,8 @@ namespace MoonlightWmpHost
         // Native libgamestream HTTP state is process-global. Serialize HTTP
         // operations, while allowing cancel_request to interrupt an active call.
         private static readonly object NativeHttpGate = new object();
+        // The native TLS identity is process-local and must be restored after every WMP restart.
+        private static bool _httpInitialized;
         private static readonly object NativeHttpActivityGate = new object();
         private static readonly ManualResetEvent NativeHttpIdle = new ManualResetEvent(true);
         private static readonly ManualResetEvent HardwareMetricsEnabled = new ManualResetEvent(false);
@@ -347,6 +349,7 @@ namespace MoonlightWmpHost
         {
             Log.Info("WMP_LIFECYCLE control_port_start_enter");
             _ready = false;
+            _httpInitialized = false;
             _port = new MessagePort(ControlPortName, true);
             _port.MessageReceived += OnMessage;
             _port.Listen();
@@ -359,6 +362,7 @@ namespace MoonlightWmpHost
             lock (Gate)
             {
                 _engine = engine;
+                _httpInitialized = false;
                 _esplusState = esplusState ?? "unknown";
                 _esplusFamily = esplusFamily ?? "none";
                 _loadError = loadError;
@@ -409,6 +413,8 @@ namespace MoonlightWmpHost
 
             if (worker != null && worker.IsAlive)
                 worker.Join();
+
+            lock (NativeHttpGate) _httpInitialized = false;
 
             // RunSession owns engine shutdown on every session exit path.
             // OnTerminate only joins the worker and releases the control port.
@@ -1304,6 +1310,7 @@ namespace MoonlightWmpHost
                                 return;
                             }
                             int code = engine.HttpInit(cert, key, uniqueId);
+                            if (code == 0) _httpInitialized = true;
                             Respond(appId, remotePort, id, code == 0 ? "ok" : "error",
                                 "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) +
                                 (code == 0 ? "}" : ",\"error\":\"http_init_failed\"}"));
@@ -1312,6 +1319,12 @@ namespace MoonlightWmpHost
 
                         if (command == "open_url")
                         {
+                            if (!_httpInitialized)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"http_not_initialized\",\"code\":-1}");
+                                return;
+                            }
                             string url = urlArg;
                             string ppk = ppkArg;
                             if (String.IsNullOrEmpty(url) || url.Length > 32768 ||
@@ -1356,6 +1369,12 @@ namespace MoonlightWmpHost
 
                         if (command == "pair")
                         {
+                            if (!_httpInitialized)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"http_not_initialized\",\"code\":-1}");
+                                return;
+                            }
                             int serverMajor = serverMajorArg;
                             int httpPort = httpPortArg;
                             string address = addressArg;
@@ -2080,6 +2099,17 @@ namespace MoonlightWmpHost
                     "{\"error\":\"engine_unavailable\",\"detail\":" + JsonQuote(_loadError) + "}");
                 return;
             }
+            lock (NativeHttpGate)
+            {
+                if (!_httpInitialized)
+                {
+                    Log.Error("WMP_LIFECYCLE start_session_rejected reason=http_not_initialized");
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"http_not_initialized\"}");
+                    return;
+                }
+            }
+
             if (_esplusState != "symbols_detected")
             {
                 Log.Error("WMP_LIFECYCLE start_session_rejected reason=esplus_unavailable state=" + _esplusState);

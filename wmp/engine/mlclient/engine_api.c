@@ -61,9 +61,11 @@ static void report_audio_sample_metadata_counts(void)
 static void log_audio_sample_metadata(char *sampleData, int sampleLength,
                                       const AUDIO_SAMPLE_METADATA *metadata)
 {
-  const char *origin_name;
   uint32_t origin_index;
+#ifdef MLT_TRACE
+  const char *origin_name;
   uint32_t count;
+#endif
 
   (void)sampleData;
   (void)sampleLength;
@@ -76,22 +78,31 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
   switch (metadata->origin) {
     case AUDIO_SAMPLE_ORIGIN_RECEIVED:
       origin_index = 0;
+#ifdef MLT_TRACE
       origin_name = "received";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_FEC_RECOVERED:
       origin_index = 1;
+#ifdef MLT_TRACE
       origin_name = "fec_recovered";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_PLC:
       origin_index = 2;
+#ifdef MLT_TRACE
       origin_name = "plc";
+#endif
       break;
     default:
       origin_index = 3;
+#ifdef MLT_TRACE
       origin_name = "unknown";
+#endif
       break;
   }
 
+#ifdef MLT_TRACE
   count = __atomic_add_fetch(&g_audio_sample_metadata_counts[origin_index], 1,
                              __ATOMIC_RELAXED);
   /* Normal received packets are counted silently. Only exceptional recovery
@@ -102,6 +113,11 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
         (unsigned long long)metadata->receiveTimeUs,
         (unsigned long long)metadata->recoveryTimeUs);
   }
+#else
+  /* Keep release-build counters without storing an unused trace-only value. */
+  __atomic_fetch_add(&g_audio_sample_metadata_counts[origin_index], 1,
+                     __ATOMIC_RELAXED);
+#endif
 }
 static volatile int g_running;   /* 1 while a session is up */
 static volatile int g_video_ready_latched; /* 1 once ESPlus readiness is confirmed */

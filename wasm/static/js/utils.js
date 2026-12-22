@@ -254,12 +254,11 @@ NvHTTP.prototype = {
     return this.isNvidiaServerSoftware ? '0123456789ABCDEF' : this.clientUid;
   },
 
-  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse, timeoutMs) {
+  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse) {
     // Pre-flight check using native JS fetch to prevent dead IPs (like unreachable external IPs 
     // or unresolvable .local addresses) from permanently freezing the single-threaded C++ WASM network stack.
     var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(url);
-    var nativeTimeoutMs = (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= 60000)
-      ? Math.floor(timeoutMs) : httpProfile.requestTimeoutMs;
+    var nativeTimeoutMs = httpProfile.requestTimeoutMs;
     var nativeConnectTimeoutMs = httpProfile.connectTimeoutMs;
     var abortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timeoutId = setTimeout(function() {
@@ -342,7 +341,7 @@ NvHTTP.prototype = {
       clearTimeout(timeoutId);
       // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
-        var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeTimeoutMs);
+        var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs);
         if (typeof onRequestDispatched === 'function') {
           try {
             onRequestDispatched();
@@ -828,7 +827,7 @@ NvHTTP.prototype = {
       var requestStartedAt = performance.now();
       var assetRequest = requiresNativeWmpApplicationBackend()
         ? self._openUrlWithTimeout(url, self.ppkstr, null, true)
-        : sendMessage('openUrl', [url, self.ppkstr, true, 5000]);
+        : sendMessage('openUrl', [url, self.ppkstr, true]);
       return assetRequest.then(function(buffer) {
         validateBinaryHttpResponse(buffer);
         var elapsedMs = Math.max(0, performance.now() - requestStartedAt);
@@ -969,7 +968,7 @@ NvHTTP.prototype = {
     var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
     var appListRequest = (requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)
       ? this._openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)
-      : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
+      : sendMessage('openUrl', [appListUrl, this.ppkstr, false]);
     return appListRequest.catch(error => {
       throw error;
     }).then(function(ret) {
@@ -1617,7 +1616,7 @@ NvHTTP.prototype = {
       var pairingUrl = this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge';
       var pairingRequest = requiresNativeWmpApplicationBackend()
         ? this._openUrlWithTimeout(pairingUrl, newPpkstr)
-        : sendMessage('openUrl', [pairingUrl, newPpkstr, false, 5000]);
+        : sendMessage('openUrl', [pairingUrl, newPpkstr, false]);
       return pairingRequest.then(function(ret) {
         $xml = this._parseXML(ret);
         var pairingSucceeded = $xml.find('paired').html() == '1';

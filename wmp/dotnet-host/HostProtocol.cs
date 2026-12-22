@@ -196,7 +196,7 @@ namespace MoonlightWmpHost
                     // cancels only the test's private HTTP context.
                     lock (NativeHttpGate)
                     {
-                        code = engine.NetworkTestRun(baseUrl, uidQuery, ppk, durationMs,
+                        code = engine.NetworkTestRun(baseUrl, uniqueId, ppk, durationMs,
                             NetworkTestProgressCallback, IntPtr.Zero);
                     }
                     // Preserve ordering: deliver the final progress/result event

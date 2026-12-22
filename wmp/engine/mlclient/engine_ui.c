@@ -469,7 +469,6 @@ int ml_engine_network_test_run(const char *base_url_https, const char *uid_query
   if (!ctx.http) return GS_FAILED;
   ctx.progress = progress;
   ctx.progress_userdata = progress_userdata;
-  __sync_lock_test_and_set(&g_network_test_cancelled, 0);
   pthread_mutex_lock(&g_network_test_gate);
   g_network_test_active_http = ctx.http;
   pthread_mutex_unlock(&g_network_test_gate);
@@ -490,6 +489,9 @@ int ml_engine_network_test_run(const char *base_url_https, const char *uid_query
   pthread_mutex_unlock(&g_network_test_gate);
   http_request_context_free(ctx.http);
   return result;
+}
+void ml_engine_network_test_prepare(void) {
+  __sync_lock_test_and_set(&g_network_test_cancelled, 0);
 }
 void ml_engine_network_test_cancel(void) {
   pthread_mutex_lock(&g_network_test_gate);

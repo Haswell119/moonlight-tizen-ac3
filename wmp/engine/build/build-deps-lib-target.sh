@@ -103,9 +103,9 @@ if "$OBJD" -p "$OUT/linktest" | grep -Eq 'NEEDED.*lib(ssl|crypto|curl)\.so'; the
   echo "ERROR: linktest acquired a firmware OpenSSL/cURL dependency." >&2
   exit 1
 fi
-max_required=$("$OBJD" -T "$OUT/linktest" | grep -oE 'GLIBC_[0-9]+\\.[0-9]+' | sort -Vu | tail -1 || true)
+max_required=$("$OBJD" -T "$OUT/linktest" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)
 max_allowed="GLIBC_$MAX_GLIBC_VERSION"
-if [[ -n "$max_required" && "$(printf '%s\\n' "$max_required" "$max_allowed" | sort -V | tail -1)" != "$max_allowed" ]]; then
+if [[ -n "$max_required" && "$(printf '%s\n' "$max_required" "$max_allowed" | sort -V | tail -1)" != "$max_allowed" ]]; then
   echo "TOO-NEW glibc requirement: $max_required (maximum allowed: $max_allowed)" >&2
   exit 1
 fi

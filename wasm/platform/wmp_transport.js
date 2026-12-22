@@ -586,6 +586,7 @@
                   global.clearTimeout(pendingRequest.timeoutId);
                 }
                 pendingRequest.reject(startError);
+                if (pendingRequest.complete) pendingRequest.complete();
               });
               return;
             }
@@ -611,6 +612,8 @@
                   global.clearTimeout(pendingRequest.timeoutId);
                 }
                 pendingRequest.reject(verificationError);
+              if (pendingRequest.complete) pendingRequest.complete();
+                if (pendingRequest.complete) pendingRequest.complete();
               });
             } else if (startSessionAccepted) {
               reportUnexpectedServiceExit(reason);
@@ -669,6 +672,7 @@
       if (pendingRequest.timeoutId !== null && pendingRequest.timeoutId !== undefined)
         global.clearTimeout(pendingRequest.timeoutId);
       pendingRequest.reject(makeError('persistent WMP backend is restarting'));
+      if (pendingRequest.complete) pendingRequest.complete();
     });
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('persistent_backend_restarting');
     if (streamWasActive && !nativeTerminationEventSeen) {
@@ -848,6 +852,7 @@
               global.clearTimeout(supervisorPending.timeoutId);
             }
             supervisorPending.reject(supervisorStartError);
+            if (supervisorPending.complete) supervisorPending.complete();
           });
         } else if (startSessionAccepted) {
           reportUnexpectedServiceExit('Independent Tizen supervisor confirmed native process termination: ' +
@@ -1825,6 +1830,7 @@
         global.clearTimeout(pending[id].timeoutId);
       }
       pending[id].reject(makeError('reply channel closed'));
+      if (pending[id].complete) pending[id].complete();
       delete pending[id];
     });
   }

@@ -2335,6 +2335,9 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes("normalizeMoonlightBackendError(dispatchError,") &&
     messagesJs.includes("normalizeMoonlightBackendError(error, fallbackCategory, 'WASM', method)"),
     'all WASM asynchronous backend rejections, including synchronous dispatch failures, must retain source diagnostics');
+  assert.ok(messagesJs.includes("typeof payload.code !== 'number' || !isFinite(payload.code) || payload.code !== 0") &&
+    !messagesJs.includes('Number(payload.code)'),
+    'native HTTP initialization must reject non-numeric code fields instead of coercing them');
   assert.ok(messagesJs.includes("normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'pair')"),
     'WASM pairing errors must pass through the same lossless backend error contract');
   assert.ok(utilsJs.includes('function getMoonlightBackendErrorCode(error)') &&

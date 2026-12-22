@@ -1468,6 +1468,10 @@
       throw makeError(command + ' rejected: application backend startup was not explicitly requested');
     if (authorization === 'application-shutdown' && (!applicationShutdownInProgress || !applicationLifetimeActive))
       throw makeError(command + ' rejected: application backend shutdown was not explicitly requested');
+    if (command === 'release_session' && !sessionAcceptedForRelease)
+      throw makeError(command + ' rejected: there is no accepted WMP session to release');
+    if (command === 'cancel_request' && !applicationLifetimeActive && !sessionLifecycleActive)
+      throw makeError(command + ' rejected: cancellation requires an authorized WMP lifecycle');
   }
 
   function request(command, payload) {
@@ -1645,11 +1649,9 @@
   function sendInput(command, payload) {
     if (!command || !payload || typeof payload !== 'object') return Promise.resolve(false);
 
-    // Control forwarding depends only on the already-established MessagePort
-    // channel. It must not inspect or decide stream/session lifecycle, and must
-    // never call connect(), which can launch the service and its supervisor.
-    // If the service/port is unavailable, this input simply fails; later input
-    // can succeed once the lifecycle owner has made the service available.
+    // Input forwarding is permitted only after the native service has accepted
+    // the current stream. It never calls connect() or starts a process.
+    // If the session or trusted port is unavailable, input simply fails.
     if (!remotePort || !localPort || !startSessionAccepted) return Promise.resolve(false);
 
     try {

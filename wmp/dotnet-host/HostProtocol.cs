@@ -159,11 +159,13 @@ namespace MoonlightWmpHost
             worker.Start();
         }
 
-        private static void CancelNativeNetworkTest(string appId, string remotePort, string id)
+        private static void CancelNativeNetworkTest(
+            string token, string appId, string remotePort, string id)
         {
             EngineApi engine = _engine;
             bool active;
-            lock (NetworkTestGate) active = _networkTestRequest != null;
+            lock (NetworkTestGate) active = _networkTestRequest != null &&
+                String.Equals(_networkTestRequest.Token, token, StringComparison.Ordinal);
             if (active && engine != null)
             {
                 try { engine.NetworkTestCancel(); }
@@ -1424,7 +1426,7 @@ namespace MoonlightWmpHost
             }
             if (command == "cancel_network_test")
             {
-                CancelNativeNetworkTest(appId, remotePort, id);
+                CancelNativeNetworkTest(Arg(bundle, "token"), appId, remotePort, id);
                 return;
             }
 

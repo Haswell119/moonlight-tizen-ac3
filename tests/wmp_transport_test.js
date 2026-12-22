@@ -913,9 +913,15 @@ const remotePort = {
     const request = {};
     items.forEach(item => { request[item.key] = item.value; });
     pendingMessages.push(request);
-    const payload = request.command === 'ping'
-      ? {pong: true, service: 'ready'}
-      : request.command === 'start_session'
+    const payload = request.command === 'http_init'
+      ? {code: 0}
+      : request.command === 'open_url'
+        ? {dataBase64: '', length: 0}
+        : request.command === 'pair'
+          ? {serverCertPem: 'test-server-certificate'}
+          : request.command === 'ping'
+            ? {pong: true, service: 'ready'}
+            : request.command === 'start_session'
         ? {accepted: true}
         : request.command === 'stop_session'
           ? {stopped: true}
@@ -1541,6 +1547,30 @@ vm.runInNewContext(source, transportContext);
   assert.ok(pendingMessages.some(message => message.command === 'get_new_logs'),
     'incremental diagnostic retrieval must issue get_new_logs');
 
+  // Native HTTP identity initialization is shared by concurrent requests and
+  // is repeated after a fresh WMP process has replaced the old process state.
+  await window.ESPlusPlayerTransport.httpInit(
+    'test-client-certificate', 'test-client-private-key', '0123456789abcdef'
+  );
+  await Promise.all([
+    window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null),
+    window.ESPlusPlayerTransport.openUrl('http://host:47989/applist', null)
+  ]);
+  await window.ESPlusPlayerTransport.pair(7, 'host', 47989, '1234');
+  const firstNativeHttpCommands = pendingMessages
+    .filter(message => ['http_init', 'open_url', 'pair'].includes(message.command))
+    .map(message => message.command);
+  assert.deepStrictEqual(firstNativeHttpCommands,
+    ['http_init', 'open_url', 'open_url', 'pair'],
+    'concurrent native HTTP requests and pairing must share one completed identity initialization');
+
+  await window.ESPlusPlayerTransport.prepare();
+  await window.ESPlusPlayerTransport.openUrl('http://host:47989/serverinfo', null);
+  const nativeHttpInitCountAfterFreshProcess = pendingMessages
+    .filter(message => message.command === 'http_init').length;
+  assert.strictEqual(nativeHttpInitCountAfterFreshProcess, 2,
+    'a fresh WMP process must restore the cached client identity before its first HTTP request');
+
   messageListener([
     {key: 'protocol', value: 'moonlight-wmp/1'},
     {key: 'type', value: 'event'},
@@ -1968,6 +1998,21 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('isApplicationBackendActive: function()') &&
     wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');
+  assert.ok(wmpTransport.includes('function ensureNativeHttpInitializedInQueue()') &&
+    wmpTransport.includes("request('http_init', {") &&
+    wmpTransport.includes("return ensureNativeHttpInitializedInQueue().then(function()") &&
+    wmpTransport.includes("invalidateNativeHttpInitialization('persistent WMP backend process lost')") &&
+    wmpTransport.includes('return ensureNativeHttpInitialized();'),
+    'all native HTTP requests must be gated by one identity initialization that is restored after backend recovery');
+  assert.ok(hostProtocol.includes('private static bool _httpInitialized;') &&
+    hostProtocol.includes('if (!_httpInitialized)') &&
+    hostProtocol.includes('if (code == 0) _httpInitialized = true;') &&
+    engineUiSource.includes('HTTP client identity is not initialized') &&
+    engineUiSource.includes('curl_global_init(CURL_GLOBAL_DEFAULT)'),
+    'the WMP service and native engine must reject HTTP and pairing calls until the client identity is installed');
+  assert.ok(settingsJs.includes('function cacheNativeWmpHttpIdentityIfAvailable()') &&
+    settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)'),
+    'the optional WMP stream backend must receive the same persisted client identity used by the normal HTTP client');
   assert.ok(settingsJs.includes('transport.startApplicationBackend()') &&
     settingsJs.includes('nativeApplicationBackendShutdownPromise') &&
     settingsJs.includes("window.addEventListener('pagehide', shutdownNativeApplicationBackend)") &&

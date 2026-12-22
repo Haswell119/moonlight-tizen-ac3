@@ -8822,7 +8822,7 @@ function requestManualStreamStop() {
     if (isWmpStream) {
       window.ESPlusPlayerTransport.stopStream().catch(function(error) {
         console.error('%c[index.js, requestManualStreamStop]', 'color: red;', 'WMP session stop request failed:', error);
-      });
+      }, false, false, true);
       return;
     }
     window._manualStreamStopRequested = true;

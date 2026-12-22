@@ -365,7 +365,7 @@ NvHTTP.prototype = {
           console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
         }
       }
-      return directNativeRequest.then(decodeNativeResponse, normalizeNativeHttpError);
+      return directNativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError);
     }
 
     return fetch(preflightUrl, fetchOptions).then(function() {
@@ -380,7 +380,7 @@ NvHTTP.prototype = {
             console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
           }
         }
-        return nativeRequest.then(decodeNativeResponse, normalizeNativeHttpError);
+        return nativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError);
       }
 
       // EMSS and ordinary UI requests use the original authenticated WASM

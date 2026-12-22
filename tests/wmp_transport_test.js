@@ -982,7 +982,10 @@ const window = {
     upmixFailureStateResetCount++;
   },
   DEBUG_MODE: true,
-  MoonlightPlatformProbe: { getEngineVariant() { return "legacy"; } },
+  MoonlightPlatformProbe: {
+    getEngineVariant() { return "legacy"; },
+    requiresNativeStreamingEngine() { return false; }
+  },
   getStreamingEngineState() {
     return {active: 'ESPLUSPLAYER', confirmed: true};
   },
@@ -1100,6 +1103,8 @@ window.getGamepadDeadzoneSettings = function() { return {left: 20, right: 40}; }
 vm.runInNewContext(source, transportContext);
 
 (async function() {
+  await assert.rejects(window.ESPlusPlayerTransport.startApplicationBackend(), /reserved for Tizen 5\.0 and 5\.5/,
+    'Tizen 6+ must reject attempts to turn WMP into an application-lifetime backend');
   runningServiceContexts = [{id: 'stale-wmp-context', appId: expectedServiceAppId}];
   remotePortNotReadyAttempts = 3;
   await assert.rejects(window.ESPlusPlayerTransport.connect(), /use prepare\(\) or startApplicationBackend\(\)/,
@@ -2023,6 +2028,10 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('isApplicationBackendActive: function()') &&
     wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');
+  assert.ok(wmpTransport.includes('function requiresNativeOnlyApplicationBackend()') &&
+    wmpTransport.includes('application-lifetime WMP is reserved for Tizen 5.0 and 5.5') &&
+    wmpTransport.includes('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'),
+    'persistent WMP lifecycle must be restricted to Tizen 5.0 and 5.5 while later generations remain session-scoped');
   assert.ok(wmpTransport.includes('function getCommandAuthorization(command)') &&
     wmpTransport.includes('function authorizeCommand(command)') &&
     wmpTransport.includes('implicit service startup is disabled') &&

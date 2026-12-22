@@ -157,8 +157,8 @@ static int parse_uint_tag(const char *begin, const char *end,
         {
             uint64_t n = 0;
             while (p < q && *p >= '0' && *p <= '9') {
+                if (n > (0x7fffffffU - (unsigned)(*p - '0')) / 10U) return 0;
                 n = n * 10 + (unsigned)(*p - '0');
-                if (n > 0x7fffffffU) return 0;
                 ++p;
             }
             *value = (uint32_t)n;
@@ -290,7 +290,6 @@ int ml_network_test_run(const ml_network_test_config *config,
     test_state s;
     ml_network_test_response response;
     char *url = NULL;
-    char query[512];
     size_t i;
     int rc = 0;
     uint32_t duration;

@@ -298,7 +298,7 @@ int ml_network_test_run(const ml_network_test_config *config,
     if (!config || !callbacks || !callbacks->request || !callbacks->now_ms ||
         !config->base_url_https || !config->base_url_https[0] ||
         !config->ppk || !config->ppk[0] ||
-        !config->unique_id || !config->unique_id[0] || !callbacks->random_bytes)
+        !config->unique_id || !config->unique_id[0] || strlen(config->unique_id) > 128 || !callbacks->random_bytes)
         return ML_NET_ERR_ARGUMENT;
     memset(&s, 0, sizeof(s));
     s.config = config;

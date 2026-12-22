@@ -1995,10 +1995,12 @@ vm.runInNewContext(source, transportContext);
     staticCryptoBuild.includes('LIBC_SHA256') &&
     staticCryptoBuild.includes('SCRIPT_SHA256') &&
     staticCryptoBuild.includes('WMP_CRYPTO_SOURCE_ID') &&
+    staticCryptoBuild.includes('WMP_CRYPTO_BUILD_CONFIG_SHA256') &&
     staticCryptoBuild.includes('Reusing validated static crypto/network stack') &&
     staticCryptoBuild.includes('printf') && staticCryptoBuild.includes('"$CACHE_ID" > "$CACHE_MANIFEST"'),
     'static crypto artifacts must be reused only when their compiler, sysroot, architecture, source and build-script identity matches');
-  assert.ok(dependencyBuildTarget.includes('WMP_ARM_REAL_CC="$COMPILER_REAL"'),
+  assert.ok(dependencyBuildTarget.includes('WMP_ARM_REAL_CC="$COMPILER_REAL"') &&
+    dependencyBuildTarget.includes('WMP_CRYPTO_BUILD_CONFIG_SHA256='),
     'crypto cache validation must identify the real compiler rather than the ccache wrapper');
   assert.ok(hybridBuildWorkflow.includes('Restore native ARM static crypto dependency cache') &&
     hybridBuildWorkflow.includes('Save native ARM static crypto dependency cache') &&

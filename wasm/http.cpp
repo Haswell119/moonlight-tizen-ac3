@@ -410,7 +410,7 @@ finish_without_context:
 }
 void networkTest(int callbackId, std::string token, std::string baseUrl,
                  std::string uniqueId, std::string ppk, unsigned int durationMs) {
-  if (!g_HttpIdentityInitialized || baseUrl.empty() || uniqueId.empty() || ppk.empty()) {
+  if (!g_HttpIdentityInitialized || baseUrl.empty() || uniqueId.empty() || uniqueId.size() > 128 || token.empty() || token.size() > 64 || ppk.empty()) {
     PostPromiseMessageAsync(callbackId, "reject", "HTTP_IDENTITY_NOT_INITIALIZED");
     return;
   }

@@ -2175,7 +2175,7 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('transport.openUrl(params[0], params[1], params[3], params[4])') &&
     messagesJs.includes('connectMs: 3000') && messagesJs.includes('requestMs: 5000') &&
     messagesJs.includes('appListMs: 10000') && messagesJs.includes('profileForUrl') &&
-    utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)') &&
+    utilsJs.includes('_openUrlWithTimeout(appListUrl, this.ppkstr, null, false)') &&
     hostProtocol.includes('engine.ResetCancelRequest();') &&
     hostProtocol.includes('_nativeHttpCancellableOperationActive = true;') &&
     hostProtocol.includes('if (_nativeHttpCancellableOperationActive)') &&
@@ -2185,6 +2185,7 @@ vm.runInNewContext(source, transportContext);
     engineUiSource.includes('http_request_with_global_cancel_timeouts') &&
     httpSource.includes('CURLOPT_CONNECTTIMEOUT_MS') &&
     httpSource.includes('CURLOPT_TIMEOUT_MS, (long)timeout_ms') &&
+    httpSource.includes('http_request_with_timeouts') &&
     engineUiSource.includes('void ml_engine_reset_cancel_request(void)') &&
     httpSource.includes('__atomic_store_n(&g_CancelHttpRequest, 1, __ATOMIC_SEQ_CST)') &&
     httpSource.includes('__atomic_load_n(&g_CancelHttpRequest, __ATOMIC_SEQ_CST)') &&

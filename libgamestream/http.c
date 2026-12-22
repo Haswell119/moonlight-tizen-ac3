@@ -65,11 +65,16 @@ static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp
 {
   size_t realsize = size * nmemb;
   PHTTP_DATA mem = (PHTTP_DATA)userp;
- 
+
+  if (realsize > (size_t)-1 - mem->bytes_received) return 0;
+  mem->bytes_received += realsize;
+  if (mem->discard_body) return realsize;
+
+  if (realsize > (size_t)-1 - mem->size - 1) return 0;
   mem->memory = realloc(mem->memory, mem->size + realsize + 1);
   if(mem->memory == NULL)
     return 0;
- 
+
   memcpy(&(mem->memory[mem->size]), contents, realsize);
   mem->size += realsize;
   mem->memory[mem->size] = 0;
@@ -391,6 +396,8 @@ PHTTP_DATA http_create_data() {
     return NULL;
   }
   data->size = 0;
+  data->bytes_received = 0;
+  data->discard_body = 0;
 
   return data;
 }

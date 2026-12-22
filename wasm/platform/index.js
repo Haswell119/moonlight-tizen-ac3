@@ -13374,7 +13374,6 @@ function loadHTTPCertsCb() {
         myUniqueid = savedUniqueid.uniqueid;
       } else {
         myUniqueid = uniqueid();
-        if (!_directSmartHubLaunch) storeData('uniqueid', myUniqueid, null);
       }
 
       var nativeWmpCredentials = (isNativeStreamingEngineRequired() || directWmpSelected) &&
@@ -13492,10 +13491,14 @@ function loadHTTPCertsCb() {
         });
       } else {
         var initializeWasmHttpAndCacheNativeIdentity = function() {
-          return sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid])
-            .then(function(ret) {
-              return cacheNativeWmpHttpIdentityIfAvailable();
-            }).then(function() {
+          var persistUniqueId = savedUniqueid && savedUniqueid.uniqueid != null
+            ? Promise.resolve()
+            : storeData('uniqueid', myUniqueid, null);
+          return persistUniqueId.then(function() {
+            return sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]);
+          }).then(function(ret) {
+            return cacheNativeWmpHttpIdentityIfAvailable();
+          }).then(function() {
               isStartupHttpReady = true;
               maybeRestoreUiAfterStartup();
               tryStartPendingNormalSmartHubLaunch();

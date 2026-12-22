@@ -12,6 +12,8 @@ MLT=${MLT:?set MLT}; DEPS=${DEPS:?set DEPS (no spaces)}; BPD=${BPD:?set BPD}
 TOOL_BIN=${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}
 SYSROOT=${WMP_ARM_SYSROOT:-$DEPS/sysroot}
 GCC=${WMP_ARM_CC:-$TOOL_BIN/arm-linux-gnueabi-gcc}
+AR=${WMP_ARM_AR:-$TOOL_BIN/arm-linux-gnueabi-ar}
+RANLIB=${WMP_ARM_RANLIB:-$TOOL_BIN/arm-linux-gnueabi-ranlib}
 OBJD=${WMP_ARM_OBJDUMP:-$TOOL_BIN/arm-linux-gnueabi-objdump}
 C=$MLT/moonlight-common-c
 CRYPTO_PREFIX=${WMP_CRYPTO_PREFIX:-$BPD/arm-static}

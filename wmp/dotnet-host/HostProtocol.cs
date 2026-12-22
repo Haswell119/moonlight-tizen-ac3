@@ -1309,6 +1309,7 @@ namespace MoonlightWmpHost
                                     "{\"error\":\"invalid_request\"}");
                                 return;
                             }
+                            _httpInitialized = false;
                             int code = engine.HttpInit(cert, key, uniqueId);
                             if (code == 0) _httpInitialized = true;
                             Respond(appId, remotePort, id, code == 0 ? "ok" : "error",

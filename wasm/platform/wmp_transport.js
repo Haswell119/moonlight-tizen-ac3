@@ -1559,7 +1559,7 @@
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'open_url' ? 5000 :
+    var commandTimeoutMs = command === 'open_url' ? (requestPayload.timeoutMs || 5000) :
       (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
        command === 'cancel_request' ? 10000 : undefined));
@@ -2652,14 +2652,17 @@
         return ensureNativeHttpInitializedInQueue();
       });
     },
-    openUrl: function(url, ppk) {
+    openUrl: function(url, ppk, timeoutMs) {
       var authorization = rejectUnauthorizedCommand('open_url');
       if (authorization) return authorization;
+      timeoutMs = Number(timeoutMs);
+      if (!isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60000) timeoutMs = 5000;
+      timeoutMs = Math.floor(timeoutMs);
       return enqueueNativeHttp(function() {
         var queuedAuthorization = rejectUnauthorizedCommand('open_url');
         if (queuedAuthorization) return queuedAuthorization;
         return ensureNativeHttpInitializedInQueue().then(function() {
-          return request('open_url', {url: url, ppk: ppk});
+          return request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs});
         });
       });
     },

@@ -2818,13 +2818,13 @@
         return ensureNativeHttpInitializedInQueue();
       });
     },
-    networkTest: function(token, baseUrlHttps, uidQuery, ppk, durationMs) {
+    networkTest: function(token, baseUrlHttps, uniqueId, ppk, durationMs) {
       var authorization = rejectUnauthorizedCommand('network_test');
       if (authorization) return authorization;
       return ensureNativeHttpInitialized().then(function() {
         return request('network_test', {
           token: String(token), baseUrlHttps: baseUrlHttps,
-          uidQuery: uidQuery, ppk: ppk, durationMs: durationMs
+          uniqueId: uniqueId, ppk: ppk, durationMs: durationMs
         });
       });
     },

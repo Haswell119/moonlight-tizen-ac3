@@ -337,7 +337,7 @@ namespace MoonlightWmpHost
         internal delegate void NetworkTestProgressFn(IntPtr progress, IntPtr userdata);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-        internal delegate int NetworkTestRunFn(string baseUrlHttps, string uidQuery, string ppk,
+        internal delegate int NetworkTestRunFn(string baseUrlHttps, string uniqueId, string ppk,
             uint durationMs, NetworkTestProgressFn progress, IntPtr userdata);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

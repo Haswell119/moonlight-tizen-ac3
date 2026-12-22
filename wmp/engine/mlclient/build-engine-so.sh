@@ -20,15 +20,18 @@ ENGINE_SONAME=${WMP_ENGINE_SONAME:-$ENGINE_BASENAME}
 MAX_GLIBC_VERSION=${WMP_MAX_GLIBC_VERSION:-2.24}
 FFMPEG_PREFIX=${FFMPEG_ARM_PREFIX:-$MLT/ffmpeg-arm-install}
 C=$MLT/moonlight-common-c
+# Match the cache root used by build-deps-lib.sh. Keep BPD as the
+# default for direct/manual builds that do not configure a persistent cache.
+CRYPTO_CACHE_ROOT="${WMP_CRYPTO_CACHE_ROOT:-$BPD}"
 case "$ENGINE_BASENAME" in
   *tizen10*)
     EXPECTED_DEPS_TARGET=tizen10
     DEPSBUILD="${DEPSBUILD}-tizen10"
-    CRYPTO_PREFIX="${WMP_CRYPTO_PREFIX:-$BPD/arm-static-tizen10}"
+    CRYPTO_PREFIX="${WMP_CRYPTO_PREFIX:-$CRYPTO_CACHE_ROOT/arm-static-tizen10}"
     ;;
   *)
     EXPECTED_DEPS_TARGET=legacy
-    CRYPTO_PREFIX="${WMP_CRYPTO_PREFIX:-$BPD/arm-static}"
+    CRYPTO_PREFIX="${WMP_CRYPTO_PREFIX:-$CRYPTO_CACHE_ROOT/arm-static}"
     ;;
 esac
 

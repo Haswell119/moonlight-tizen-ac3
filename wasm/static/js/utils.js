@@ -833,7 +833,7 @@ NvHTTP.prototype = {
   // JavaScript only forwards lifecycle events to the existing dialog.
   runNetworkTest: function(durationMs, onProgress, shouldCancel) {
     var self = this;
-    var duration = Math.max(1000, Number(durationMs) || 30000);
+    var duration = Math.floor(Math.max(1000, Number(durationMs) || 30000));
     var token = 'net-' + Date.now().toString(36) + '-' +
       (++window._networkTestSequence || (window._networkTestSequence = 1)).toString(36);
     var cancelTimer = null;
@@ -892,7 +892,7 @@ NvHTTP.prototype = {
     if (typeof shouldCancel === 'function') {
       cancelTimer = window.setInterval(function() {
         var cancelRequested = false;
-        try { cancelRequested = shouldCancel() === true; } catch (error) {}
+        try { cancelRequested = !!shouldCancel(); } catch (error) {}
         if (cancelRequested) cancelNativeTest();
       }, 100);
     }

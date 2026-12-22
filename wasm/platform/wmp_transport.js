@@ -1022,6 +1022,7 @@
     try {
       response.payload = JSON.parse(String(message.payload || '{}'));
     } catch (error) {
+      if (pendingRequest.complete) pendingRequest.complete();
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native response contained invalid JSON', {
         id: id,
         command: pendingRequest.command,
@@ -1586,6 +1587,7 @@
        command === 'cancel_request' ? 10000 : undefined));
 
     var completeCommand;
+    var nativeRequestDispatched = false;
     var nativeCompletion = new Promise(function(resolve) { completeCommand = resolve; });
     var commandPromise = Promise.resolve().then(function() {
       if (command === 'start_session') {
@@ -1607,6 +1609,7 @@
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));
       }
+      nativeRequestDispatched = true;
       var sentRequest = sendConnectedRequest(command, serializedPayload, requestPayload, commandTimeoutMs);
       sentRequest.nativeCompletion.then(completeCommand, completeCommand);
       return sentRequest;
@@ -1639,7 +1642,7 @@
           });
         }
       }
-      completeCommand();
+      if (!nativeRequestDispatched) completeCommand();
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command failed before receiving a response', {
         command: command,
         error: errorDetails(error)

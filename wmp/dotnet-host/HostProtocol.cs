@@ -1328,6 +1328,16 @@ namespace MoonlightWmpHost
                             }
                             string url = urlArg;
                             string ppk = ppkArg;
+                            string timeoutMsValue = Arg(bundle, "timeoutMs");
+                            int timeoutMs = 5000;
+                            if (!String.IsNullOrEmpty(timeoutMsValue) &&
+                                (!TryInt(timeoutMsValue, out timeoutMs) ||
+                                 timeoutMs <= 0 || timeoutMs > 60000))
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"invalid_request\"}");
+                                return;
+                            }
                             if (String.IsNullOrEmpty(url) || url.Length > 32768 ||
                                 (ppk != null && ppk.Length > 32768))
                             {
@@ -1359,7 +1369,7 @@ namespace MoonlightWmpHost
                             try
                             {
                                 int code = engine.OpenUrlWithContext(
-                                    url, ppk, requestContext, 5000, out output, out outputLength);
+                                    url, ppk, requestContext, timeoutMs, out output, out outputLength);
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",

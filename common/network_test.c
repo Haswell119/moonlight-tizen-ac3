@@ -1,0 +1,340 @@
+#include "network_test.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#define ML_NET_ERR_ARGUMENT       -1
+#define ML_NET_ERR_APP_LIST       -2
+#define ML_NET_ERR_NO_APPS        -3
+#define ML_NET_ERR_BASELINE       -4
+#define ML_NET_ERR_MEMORY         -5
+#define ML_NET_ERR_URL            -6
+
+typedef struct test_state {
+    const ml_network_test_config *config;
+    const ml_network_test_callbacks *cb;
+    uint32_t *app_ids;
+    size_t app_count;
+    uint32_t *baseline_ids;
+    size_t baseline_count;
+    double *pass_rates;
+    size_t pass_rate_count;
+    size_t pass_rate_capacity;
+    uint64_t baseline_bytes;
+    uint32_t baseline_errors;
+    uint64_t total_bytes;
+    uint64_t successful_requests;
+    uint64_t failed_requests;
+    double latency_total_ms;
+    uint64_t latency_samples;
+    uint64_t pass_bytes;
+    uint64_t pass_started_at;
+    uint64_t started_at;
+    uint64_t deadline;
+    uint64_t pass_count;
+} test_state;
+
+static uint64_t now_ms(test_state *s) {
+    return s->cb->now_ms ? s->cb->now_ms(s->cb->userdata) : 0;
+}
+
+static int cancelled(test_state *s) {
+    return s->cb->is_cancelled && s->cb->is_cancelled(s->cb->userdata);
+}
+
+static void emit(test_state *s, ml_network_test_event_type event,
+                 int completed, int was_cancelled, int error_code,
+                 const char *error_message, uint32_t current_asset) {
+    ml_network_test_progress p;
+    uint64_t now = now_ms(s);
+    uint64_t elapsed = s->started_at && now >= s->started_at ? now - s->started_at : 0;
+    memset(&p, 0, sizeof(p));
+    p.event = event;
+    p.completed = completed;
+    p.cancelled = was_cancelled;
+    p.measurement_started = s->started_at != 0;
+    p.elapsed_ms = elapsed;
+    p.bytes = s->total_bytes;
+    p.successful_requests = s->successful_requests;
+    p.failed_requests = s->failed_requests;
+    p.average_mbps = elapsed ? (double)s->total_bytes * 8.0 / ((double)elapsed * 1000.0) : 0.0;
+    p.average_latency_ms = s->latency_samples
+        ? s->latency_total_ms / (double)s->latency_samples : -1.0;
+    p.min_pass_mbps = 0.0;
+    p.max_pass_mbps = 0.0;
+    if (s->pass_rate_count) {
+        size_t i;
+        p.min_pass_mbps = s->pass_rates[0];
+        p.max_pass_mbps = s->pass_rates[0];
+        for (i = 1; i < s->pass_rate_count; ++i) {
+            if (s->pass_rates[i] < p.min_pass_mbps) p.min_pass_mbps = s->pass_rates[i];
+            if (s->pass_rates[i] > p.max_pass_mbps) p.max_pass_mbps = s->pass_rates[i];
+        }
+    }
+    p.pass_count = s->pass_count;
+    p.baseline_bytes = s->baseline_bytes;
+    p.baseline_asset_count = (uint32_t)s->baseline_count;
+    p.baseline_errors = s->baseline_errors;
+    p.current_asset = current_asset;
+    p.total_assets = (uint32_t)s->baseline_count;
+    p.error_code = error_code;
+    p.error_message = error_message;
+    if (s->cb->on_progress) s->cb->on_progress(s->cb->userdata, &p);
+}
+
+static char *make_url(test_state *s, const char *path_and_query) {
+    size_t n = strlen(s->config->base_url_https) + strlen(path_and_query) + 2;
+    char *url = (char *)malloc(n);
+    if (!url) return NULL;
+    snprintf(url, n, "%s/%s", s->config->base_url_https, path_and_query);
+    return url;
+}
+
+static int parse_uint_tag(const char *begin, const char *end,
+                          const char *tag, uint32_t *value) {
+    char open[48], close[48];
+    const char *p, *q;
+    size_t tag_len = strlen(tag);
+    if (tag_len + 3 >= sizeof(open)) return 0;
+    snprintf(open, sizeof(open), "<%s>", tag);
+    snprintf(close, sizeof(close), "</%s>", tag);
+    p = begin;
+    while (p && p < end) {
+        p = strstr(p, open);
+        if (!p || p >= end) return 0;
+        p += strlen(open);
+        q = strstr(p, close);
+        if (!q || q > end) return 0;
+        while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+        if (p == q || *p < '0' || *p > '9') return 0;
+        {
+            uint64_t n = 0;
+            while (p < q && *p >= '0' && *p <= '9') {
+                n = n * 10 + (unsigned)(*p - '0');
+                if (n > 0x7fffffffU) return 0;
+                ++p;
+            }
+            *value = (uint32_t)n;
+        }
+        return *value > 0;
+    }
+    return 0;
+}
+
+static int parse_app_list(test_state *s, const unsigned char *body, size_t length) {
+    const char *p = (const char *)body;
+    const char *end = p + length;
+    const char *status = strstr(p, "status_code");
+    size_t capacity = 0;
+    if (!body || !length || !status || status >= end) return ML_NET_ERR_APP_LIST;
+    status = strchr(status, '=');
+    if (!status || status >= end) return ML_NET_ERR_APP_LIST;
+    ++status;
+    while (status < end && (*status == ' ' || *status == '\t')) ++status;
+    if (status < end && (*status == '"' || *status == '\'')) ++status;
+    if (status + 3 > end || strncmp(status, "200", 3) != 0) return ML_NET_ERR_APP_LIST;
+
+    while (p < end) {
+        const char *app = strstr(p, "<App");
+        const char *app_end;
+        uint32_t id;
+        size_t i;
+        int duplicate = 0;
+        if (!app || app >= end) break;
+        app_end = strstr(app, "</App>");
+        if (!app_end || app_end > end) break;
+        if (parse_uint_tag(app, app_end, "ID", &id)) {
+            for (i = 0; i < s->app_count; ++i)
+                if (s->app_ids[i] == id) { duplicate = 1; break; }
+            if (!duplicate) {
+                if (s->app_count == capacity) {
+                    size_t next = capacity ? capacity * 2 : 16;
+                    uint32_t *grown = (uint32_t *)realloc(s->app_ids, next * sizeof(uint32_t));
+                    if (!grown) return ML_NET_ERR_MEMORY;
+                    s->app_ids = grown;
+                    capacity = next;
+                }
+                s->app_ids[s->app_count++] = id;
+            }
+        }
+        p = app_end + 6;
+    }
+    return s->app_count ? 0 : ML_NET_ERR_NO_APPS;
+}
+
+static int perform_request(test_state *s, const char *url, int want_body,
+                           ml_network_test_response *response) {
+    int rc;
+    memset(response, 0, sizeof(*response));
+    if (cancelled(s)) return 1;
+    rc = s->cb->request(s->cb->userdata, url, s->config->ppk, want_body, response);
+    if (rc != 0 || response->transport_error != 0 || response->http_status < 200 ||
+        response->http_status >= 300) {
+        if (response->body && s->cb->release_body)
+            s->cb->release_body(s->cb->userdata, response->body);
+        response->body = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+static int download_asset(test_state *s, uint32_t app_id,
+                          size_t *bytes, double *elapsed_ms) {
+    char query[256];
+    char *url;
+    ml_network_test_response response;
+    int rc;
+    snprintf(query, sizeof(query), "appasset?%s%sappid=%u&AssetType=2&AssetIdx=0",
+             s->config->uid_query ? s->config->uid_query : "",
+             (s->config->uid_query && s->config->uid_query[0]) ? "&" : "", app_id);
+    url = make_url(s, query);
+    if (!url) return ML_NET_ERR_MEMORY;
+    rc = perform_request(s, url, 0, &response);
+    free(url);
+    if (rc != 0) {
+        *bytes = 0;
+        *elapsed_ms = response.elapsed_ms;
+        return rc;
+    }
+    *bytes = response.bytes_received;
+    *elapsed_ms = response.elapsed_ms;
+    if (response.body && s->cb->release_body)
+        s->cb->release_body(s->cb->userdata, response.body);
+    return *bytes ? 0 : -1;
+}
+
+static int add_pass_rate(test_state *s, uint64_t now) {
+    uint64_t elapsed = now > s->pass_started_at ? now - s->pass_started_at : 1;
+    double rate = (double)s->pass_bytes * 8.0 / ((double)elapsed * 1000.0);
+    if (s->pass_rate_count == s->pass_rate_capacity) {
+        size_t next = s->pass_rate_capacity ? s->pass_rate_capacity * 2 : 8;
+        double *grown = (double *)realloc(s->pass_rates, next * sizeof(double));
+        if (!grown) return ML_NET_ERR_MEMORY;
+        s->pass_rates = grown;
+        s->pass_rate_capacity = next;
+    }
+    s->pass_rates[s->pass_rate_count++] = rate;
+    ++s->pass_count;
+    s->pass_bytes = 0;
+    s->pass_started_at = now;
+    return 0;
+}
+
+int ml_network_test_run(const ml_network_test_config *config,
+                        const ml_network_test_callbacks *callbacks) {
+    test_state s;
+    ml_network_test_response response;
+    char *url = NULL;
+    char query[512];
+    size_t i;
+    int rc = 0;
+    uint32_t duration;
+
+    if (!config || !callbacks || !callbacks->request || !callbacks->now_ms ||
+        !config->base_url_https || !config->base_url_https[0] ||
+        !config->ppk || !config->ppk[0])
+        return ML_NET_ERR_ARGUMENT;
+    memset(&s, 0, sizeof(s));
+    s.config = config;
+    s.cb = callbacks;
+    duration = config->duration_ms < ML_NETWORK_TEST_MIN_DURATION_MS
+        ? ML_NETWORK_TEST_MIN_DURATION_MS
+        : (config->duration_ms ? config->duration_ms : ML_NETWORK_TEST_DEFAULT_DURATION_MS);
+
+    snprintf(query, sizeof(query), "applist?%s",
+             config->uid_query ? config->uid_query : "");
+    url = make_url(&s, query);
+    if (!url) { rc = ML_NET_ERR_MEMORY; goto done; }
+    rc = perform_request(&s, url, 1, &response);
+    free(url); url = NULL;
+    if (rc != 0) {
+        rc = cancelled(&s) ? 1 : ML_NET_ERR_APP_LIST;
+        goto done;
+    }
+    if (!response.body || !response.body_length) {
+        rc = ML_NET_ERR_APP_LIST;
+    } else {
+        rc = parse_app_list(&s, response.body, response.body_length);
+    }
+    if (response.body && callbacks->release_body)
+        callbacks->release_body(callbacks->userdata, response.body);
+    response.body = NULL;
+    if (rc != 0) goto done;
+
+    s.baseline_ids = (uint32_t *)malloc(s.app_count * sizeof(uint32_t));
+    if (!s.baseline_ids) { rc = ML_NET_ERR_MEMORY; goto done; }
+    for (i = 0; i < s.app_count; ++i) {
+        size_t bytes = 0;
+        double elapsed = 0;
+        if (cancelled(&s)) { rc = 1; goto done; }
+        rc = download_asset(&s, s.app_ids[i], &bytes, &elapsed);
+        if (rc == 0) {
+            s.baseline_ids[s.baseline_count++] = s.app_ids[i];
+            s.baseline_bytes += bytes;
+        } else {
+            ++s.baseline_errors;
+            rc = 0;
+        }
+        emit(&s, ML_NETWORK_TEST_EVENT_BASELINE, 0, 0, 0, NULL, (uint32_t)(i + 1));
+    }
+    if (cancelled(&s)) { rc = 1; goto done; }
+    if (s.baseline_errors || !s.baseline_count) { rc = ML_NET_ERR_BASELINE; goto done; }
+
+    s.started_at = now_ms(&s);
+    s.deadline = s.started_at + duration;
+    s.pass_started_at = s.started_at;
+    emit(&s, ML_NETWORK_TEST_EVENT_MEASUREMENT_STARTED, 0, 0, 0, NULL, 0);
+
+    i = 0;
+    while (!cancelled(&s) && now_ms(&s) < s.deadline) {
+        size_t bytes = 0;
+        double elapsed = 0;
+        uint32_t app_id = s.baseline_ids[i];
+        rc = download_asset(&s, app_id, &bytes, &elapsed);
+        if (rc == 0) {
+            s.total_bytes += bytes;
+            s.pass_bytes += bytes;
+            ++s.successful_requests;
+            s.latency_total_ms += elapsed;
+            ++s.latency_samples;
+        } else if (rc < 0) {
+            ++s.failed_requests;
+            if (elapsed >= 0) {
+                s.latency_total_ms += elapsed;
+                ++s.latency_samples;
+            }
+        }
+        rc = 0;
+        ++i;
+        if (i >= s.baseline_count) {
+            rc = add_pass_rate(&s, now_ms(&s));
+            if (rc != 0) goto done;
+            i = 0;
+        }
+        emit(&s, ML_NETWORK_TEST_EVENT_PROGRESS, 0, 0, 0, NULL, (uint32_t)i);
+    }
+    rc = cancelled(&s) ? 1 : 0;
+
+done:
+    if (url) free(url);
+    if (rc == 0 || rc == 1) {
+        emit(&s, ML_NETWORK_TEST_EVENT_COMPLETED, 1, rc == 1, 0, NULL, 0);
+    } else {
+        const char *message = rc == ML_NET_ERR_APP_LIST
+            ? "Failed to retrieve the host application list."
+            : rc == ML_NET_ERR_NO_APPS
+            ? "The host did not return any applications to test."
+            : rc == ML_NET_ERR_BASELINE
+            ? "The required data could not be retrieved from the host. The test has been aborted."
+            : rc == ML_NET_ERR_MEMORY
+            ? "Not enough memory to run the network test."
+            : "The network test could not be completed.";
+        emit(&s, ML_NETWORK_TEST_EVENT_FAILED, 1, 0, rc, message, 0);
+    }
+    free(s.app_ids);
+    free(s.baseline_ids);
+    free(s.pass_rates);
+    return rc;
+}

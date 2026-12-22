@@ -155,11 +155,11 @@ static int http_request_context_is_cancelled(HTTP_REQUEST_CONTEXT* context) {
 }
 
 void http_cancel_request() {
-  g_CancelHttpRequest = 1;
+  __atomic_store_n(&g_CancelHttpRequest, 1, __ATOMIC_SEQ_CST);
 }
 
 void http_reset_cancel() {
-  g_CancelHttpRequest = 0;
+  __atomic_store_n(&g_CancelHttpRequest, 0, __ATOMIC_SEQ_CST);
 }
 
 static int _progress_callback(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow) {
@@ -167,11 +167,12 @@ static int _progress_callback(void *clientp, double dltotal, double dlnow, doubl
   if (context != NULL) {
     return http_request_context_is_cancelled(context);
   }
-  return g_CancelHttpRequest ? 1 : 0;
+  return __atomic_load_n(&g_CancelHttpRequest, __ATOMIC_SEQ_CST) ? 1 : 0;
 }
 
 static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA data,
-                                 HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
+                                 HTTP_REQUEST_CONTEXT* context, int timeout_ms,
+                                 int reset_global_cancel) {
   int ret;
   CURL *curl;
   const char* real_url = url;
@@ -184,7 +185,7 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
       ? &context->tls_client_certificate_rejected
       : &one_shot_tls_client_certificate_rejected;
 
-  if (context == NULL) {
+  if (context == NULL && reset_global_cancel) {
     http_reset_cancel();
   }
 
@@ -339,13 +340,17 @@ cleanup:
 }
 
 int http_request(const char* url, const char* ppkstr, PHTTP_DATA data) {
-  return http_request_internal(url, ppkstr, data, NULL, 0);
+  return http_request_internal(url, ppkstr, data, NULL, 0, 1);
+}
+
+int http_request_with_global_cancel(const char* url, const char* ppkstr, PHTTP_DATA data) {
+  return http_request_internal(url, ppkstr, data, NULL, 0, 0);
 }
 
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
                               HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
   if (context == NULL) return GS_INVALID;
-  return http_request_internal(url, ppkstr, data, context, timeout_ms);
+  return http_request_internal(url, ppkstr, data, context, timeout_ms, 0);
 }
 
 PHTTP_DATA http_create_data() {

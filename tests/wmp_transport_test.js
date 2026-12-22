@@ -2216,14 +2216,17 @@ vm.runInNewContext(source, transportContext);
     commonJs.includes("ENGINE_LOAD_FAILED: 'ENGINE_LOAD_FAILED'") &&
     commonJs.includes("CERTIFICATE_INITIALIZATION_FAILED: 'CERTIFICATE_INITIALIZATION_FAILED'") &&
     commonJs.includes("HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED'") &&
-    commonJs.includes('function normalize(error, fallbackCode, backend, stage)') &&
+    commonJs.includes('function normalize(error, fallbackCategory, backend, stage)') &&
+    commonJs.includes('function getCode(error)') &&
+    commonJs.includes('normalized.category = categories[category] || category') &&
+    commonJs.includes('normalized.code = sourceCode') &&
     commonJs.includes("create('ENGINE_LOAD_FAILED', 'WASM', 'runtime-abort'") &&
     wasmIndexJs.includes('classifyBackendStartupError(error,') &&
     wasmIndexJs.includes("'CERTIFICATE_INITIALIZATION_FAILED', 'WMP'") &&
     messagesJs.includes("normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url')") &&
     messagesJs.includes("normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method)") &&
     messagesJs.includes("normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch')"),
-    'WASM and WMP initialization and HTTP failures must expose the shared five-category JavaScript error contract');
+    'WASM and WMP failures must use a shared contract with separate numeric identity and category metadata');
   assert.ok(
     wasmHttpSource.includes('g_HttpIdentityInitialized') &&
     wasmHttpSource.includes('HTTP_IDENTITY_NOT_INITIALIZED') &&
@@ -2238,36 +2241,100 @@ vm.runInNewContext(source, transportContext);
   const backendErrorStart = commonJs.indexOf('window.MoonlightBackendErrors =');
   const backendErrorEnd = commonJs.indexOf('})();', backendErrorStart) + 5;
   assert.ok(backendErrorStart >= 0 && backendErrorEnd > backendErrorStart,
-    'the shared backend error classifier must be present in common.js');
+    'the shared backend error contract must be present in common.js');
   const backendErrorContext = {window: {console: {error: function() {}}}};
   vm.runInNewContext(commonJs.slice(backendErrorStart, backendErrorEnd), backendErrorContext);
   const backendErrors = backendErrorContext.window.MoonlightBackendErrors;
-  assert.strictEqual(backendErrors.normalize({
-    message: 'native engine unavailable',
-    nativePayload: {error: 'native_engine_unavailable', detail: 'dlopen failed'}
-  }, 'BACKEND_UNAVAILABLE', 'WMP', 'probe_esplus').code, 'ENGINE_LOAD_FAILED');
-  assert.strictEqual(backendErrors.normalize({
-    message: 'HTTP not initialized',
-    nativePayload: {error: 'http_not_initialized', code: -1}
-  }, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url').code, 'HTTP_IDENTITY_NOT_INITIALIZED');
+
+  const originalPayload = {
+    error: 'open_url_failed',
+    code: -101,
+    detail: 'TLS client certificate rejected by Sunshine',
+    nested: {reason: 'certificate revoked'}
+  };
+  const originalCause = new Error('underlying TLS alert');
+  const originalError = new Error('TLS client certificate rejected by Sunshine\\npeer sent alert: bad certificate');
+  originalError.code = -101;
+  originalError.nativePayload = originalPayload;
+  originalError.cause = originalCause;
+  originalError.backendSpecificDiagnostic = 'raw diagnostic bytes decoded as UTF-8';
+  const normalizedError = backendErrors.normalize(originalError,
+    'BACKEND_UNAVAILABLE', 'WMP', 'open_url');
+
+  assert.strictEqual(typeof normalizedError.code, 'number',
+    'numeric native error codes must never become category strings');
+  assert.strictEqual(normalizedError.code, -101);
+  assert.strictEqual(normalizedError.nativeCode, -101);
+  assert.strictEqual(normalizedError.category, 'HTTP_REQUEST_FAILED');
+  assert.strictEqual(normalizedError.message, originalError.message,
+    'the original descriptive message must be preserved byte-for-byte at the JavaScript string level');
+  assert.strictEqual(normalizedError.nativePayload, originalPayload,
+    'the complete native payload must be retained without reconstruction');
+  assert.strictEqual(normalizedError.cause, originalCause);
+  assert.strictEqual(normalizedError.backendSpecificDiagnostic, originalError.backendSpecificDiagnostic);
+  assert.strictEqual(normalizedError.originalError, originalError);
+  assert.strictEqual(backendErrors.getCode(normalizedError), -101);
+  assert.strictEqual(backendErrors.normalize(normalizedError, 'BACKEND_UNAVAILABLE', 'WASM', 'open_url'),
+    normalizedError, 'normalization must be idempotent and must not overwrite the original backend/stage');
+
+  const numericPrimitive = backendErrors.normalize(-100, 'BACKEND_UNAVAILABLE', 'WASM', 'open_url');
+  assert.strictEqual(numericPrimitive.code, -100);
+  assert.strictEqual(typeof numericPrimitive.code, 'number');
+  assert.strictEqual(numericPrimitive.category, 'HTTP_REQUEST_FAILED');
+  assert.strictEqual(backendErrors.getCode(numericPrimitive), -100);
+
+  const payloadOnlyCode = backendErrors.normalize({
+    message: 'server public key does not match the saved pin',
+    nativePayload: {error: 'open_url_failed', code: -100, detail: 'peer key mismatch'}
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'open_url');
+  assert.strictEqual(payloadOnlyCode.code, -100);
+  assert.strictEqual(payloadOnlyCode.nativePayload.detail, 'peer key mismatch');
+
+  const symbolicError = backendErrors.normalize({
+    message: 'native engine unavailable: dlopen failed',
+    code: 'ENGINE_LOAD_FAILED',
+    detail: 'dlopen: library not found'
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'probe_esplus');
+  assert.strictEqual(symbolicError.code, undefined,
+    'symbolic identifiers must not occupy the numeric code field');
+  assert.strictEqual(symbolicError.symbolicCode, 'ENGINE_LOAD_FAILED');
+  assert.strictEqual(symbolicError.detail, 'dlopen: library not found');
+  assert.strictEqual(symbolicError.category, 'ENGINE_LOAD_FAILED');
+
+  const stringIdentifier = backendErrors.normalize('HTTP_IDENTITY_NOT_INITIALIZED',
+    'HTTP_REQUEST_FAILED', 'WASM', 'open_url');
+  assert.strictEqual(stringIdentifier.code, undefined);
+  assert.strictEqual(stringIdentifier.symbolicCode, 'HTTP_IDENTITY_NOT_INITIALIZED');
+  assert.strictEqual(stringIdentifier.category, 'HTTP_IDENTITY_NOT_INITIALIZED');
+  assert.strictEqual(stringIdentifier.message, 'HTTP_IDENTITY_NOT_INITIALIZED');
+
   assert.strictEqual(backendErrors.normalize({
     message: 'identity rejected',
     nativePayload: {error: 'http_init_failed', code: 3}
-  }, 'BACKEND_UNAVAILABLE', 'WMP', 'http_init').code, 'CERTIFICATE_INITIALIZATION_FAILED');
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'http_init').category, 'CERTIFICATE_INITIALIZATION_FAILED');
   assert.strictEqual(backendErrors.normalize({
     message: 'native HTTP initialization failed',
     nativePayload: {error: 'http_init_failed', code: -1}
-  }, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init').code, 'BACKEND_UNAVAILABLE');
-  assert.strictEqual(backendErrors.normalize({
-    message: 'request failed',
-    nativePayload: {error: 'open_url_failed', code: -101}
-  }, 'BACKEND_UNAVAILABLE', 'WMP', 'open_url').code, 'HTTP_REQUEST_FAILED');
+  }, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init').category, 'BACKEND_UNAVAILABLE');
   assert.strictEqual(backendErrors.normalize(new Error('could not send command: no port'),
-    'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'make_cert').code, 'BACKEND_UNAVAILABLE');
-  assert.strictEqual(backendErrors.normalize('HTTP_IDENTITY_NOT_INITIALIZED',
-    'HTTP_REQUEST_FAILED', 'WASM', 'open_url').code, 'HTTP_IDENTITY_NOT_INITIALIZED',
-    'the shared classifier must distinguish all five backend error categories');
+    'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'make_cert').category, 'BACKEND_UNAVAILABLE');
 
+  assert.ok(messagesJs.includes("normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'pair')"),
+    'WASM pairing errors must pass through the same lossless backend error contract');
+  assert.ok(utilsJs.includes('function getMoonlightBackendErrorCode(error)') &&
+    utilsJs.includes('classifier.getCode(error)') &&
+    utilsJs.includes('getMoonlightBackendErrorCode(error) === -101') &&
+    utilsJs.includes('getMoonlightBackendErrorCode(error) === -100'),
+    'host-state decisions must read the preserved numeric code, not a category label');
+  assert.ok(mainJs.includes('void PostPromiseMessage(int callbackId, const std::string& type, int response)') &&
+    httpCpp.includes('PostPromiseMessage(callbackId, "reject", err);') &&
+    !httpCpp.includes('PostPromiseMessage(callbackId, "reject", std::to_string(err));'),
+    'WASM HTTP failures must cross the bridge as JavaScript numbers, never decimal strings');
+  assert.ok(wmpTransport.includes('invalidPayloadError.nativeRawPayload = rawResponsePayload') &&
+    wmpTransport.includes('error.nativePayload = response.payload') &&
+    wmpTransport.includes('error.code = response.payload.code') &&
+    !wmpTransport.includes('error.code = Number(response.payload.code)'),
+    'WMP MessagePort errors must preserve raw payloads and numeric codes without coercion');
   assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
     'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
 

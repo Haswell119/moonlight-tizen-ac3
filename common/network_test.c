@@ -86,11 +86,54 @@ static void emit(test_state *s, ml_network_test_event_type event,
     if (s->cb->on_progress) s->cb->on_progress(s->cb->userdata, &p);
 }
 
-static char *make_url(test_state *s, const char *path_and_query) {
-    size_t n = strlen(s->config->base_url_https) + strlen(path_and_query) + 2;
-    char *url = (char *)malloc(n);
-    if (!url) return NULL;
-    snprintf(url, n, "%s/%s", s->config->base_url_https, path_and_query);
+static char *make_uid_query(test_state *s) {
+    static const char uuid_pattern[] = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx";
+    static const char hex[] = "0123456789abcdef";
+    unsigned char random_values[30];
+    char uuid[37];
+    char *query;
+    size_t i, random_index = 0;
+    size_t unique_id_length = strlen(s->config->unique_id);
+    size_t query_length;
+
+    if (!s->cb->random_bytes ||
+        s->cb->random_bytes(s->cb->userdata, random_values, sizeof(random_values)) != 0)
+        return NULL;
+    for (i = 0; i < sizeof(uuid_pattern) - 1; ++i) {
+        char c = uuid_pattern[i];
+        if (c == 'x' || c == 'y') {
+            unsigned int value = random_values[random_index++] & 0x0f;
+            if (c == 'y') value = (value & 0x03) | 0x08;
+            uuid[i] = hex[value];
+        } else {
+            uuid[i] = c;
+        }
+    }
+    uuid[36] = '\\0';
+
+    query_length = 9 + unique_id_length + 5 + 36;
+    query = (char *)malloc(query_length + 1);
+    if (!query) return NULL;
+    snprintf(query, query_length + 1, "uniqueid=%s&uuid=%s", s->config->unique_id, uuid);
+    return query;
+}
+
+static char *make_url(test_state *s, const char *endpoint, const char *extra_query) {
+    char *uid_query = make_uid_query(s);
+    char *url;
+    size_t n;
+    if (!uid_query) return NULL;
+    n = strlen(s->config->base_url_https) + 1 + strlen(endpoint) + 1 +
+        strlen(uid_query) + (extra_query && extra_query[0] ? 1 + strlen(extra_query) : 0) + 1;
+    url = (char *)malloc(n);
+    if (!url) {
+        free(uid_query);
+        return NULL;
+    }
+    snprintf(url, n, "%s/%s?%s%s%s", s->config->base_url_https, endpoint,
+             uid_query, extra_query && extra_query[0] ? "&" : "",
+             extra_query && extra_query[0] ? extra_query : "");
+    free(uid_query);
     return url;
 }
 
@@ -208,10 +251,8 @@ static int download_asset(test_state *s, uint32_t app_id,
     char *url;
     ml_network_test_response response;
     int rc;
-    snprintf(query, sizeof(query), "appasset?%s%sappid=%u&AssetType=2&AssetIdx=0",
-             s->config->uid_query ? s->config->uid_query : "",
-             (s->config->uid_query && s->config->uid_query[0]) ? "&" : "", app_id);
-    url = make_url(s, query);
+    snprintf(query, sizeof(query), "appid=%u&AssetType=2&AssetIdx=0", app_id);
+    url = make_url(s, "appasset", query);
     if (!url) return ML_NET_ERR_MEMORY;
     rc = perform_request(s, url, 0, &response);
     free(url);
@@ -256,7 +297,8 @@ int ml_network_test_run(const ml_network_test_config *config,
 
     if (!config || !callbacks || !callbacks->request || !callbacks->now_ms ||
         !config->base_url_https || !config->base_url_https[0] ||
-        !config->ppk || !config->ppk[0])
+        !config->ppk || !config->ppk[0] ||
+        !config->unique_id || !config->unique_id[0] || !callbacks->random_bytes)
         return ML_NET_ERR_ARGUMENT;
     memset(&s, 0, sizeof(s));
     s.config = config;
@@ -265,9 +307,7 @@ int ml_network_test_run(const ml_network_test_config *config,
     if (duration < ML_NETWORK_TEST_MIN_DURATION_MS)
         duration = ML_NETWORK_TEST_MIN_DURATION_MS;
 
-    snprintf(query, sizeof(query), "applist?%s",
-             config->uid_query ? config->uid_query : "");
-    url = make_url(&s, query);
+    url = make_url(&s, "applist", NULL);
     if (!url) { rc = ML_NET_ERR_MEMORY; goto done; }
     rc = perform_request(&s, url, 1, &response);
     free(url); url = NULL;

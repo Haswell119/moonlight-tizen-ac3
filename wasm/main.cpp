@@ -857,7 +857,7 @@ void MoonlightInstance::Pair_private(int callbackId, std::string serverMajorVers
     PostPromiseMessage(callbackId, "resolve", ppkstr);
     free(ppkstr);
   } else {
-    PostPromiseMessage(callbackId, "reject", std::to_string(err));
+    PostPromiseMessage(callbackId, "reject", err);
   }
 }
 

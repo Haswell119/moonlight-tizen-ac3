@@ -1987,6 +1987,21 @@ vm.runInNewContext(source, transportContext);
     utilsJs.includes('self._openUrlWithTimeout(url, self.ppkstr, null, true)') &&
     utilsJs.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)'),
     'Tizen 5.x app assets and box art must also use the native HTTP backend with binary responses');
+
+  const networkTestStart = utilsJs.indexOf('runNetworkTest: function(');
+  const networkTestEnd = utilsJs.indexOf('getAppListWithCacheFlush: function(', networkTestStart);
+  const networkTestBody = utilsJs.slice(networkTestStart, networkTestEnd);
+  const appListStart = utilsJs.indexOf('getAppListWithCacheFlush: function(');
+  const appListEnd = utilsJs.indexOf('getAppList: function(', appListStart);
+  const appListBody = utilsJs.slice(appListStart, appListEnd);
+  assert.ok(networkTestStart >= 0 && networkTestEnd > networkTestStart &&
+    networkTestBody.includes('var assetRequest = requiresNativeWmpApplicationBackend()') &&
+    networkTestBody.includes('self._openUrlWithTimeout(url, self.ppkstr, null, true)') &&
+    networkTestBody.includes("sendMessage('openUrl', [url, self.ppkstr, true, 5000])"),
+    'the network test must use the immutable application backend: native WMP on Tizen 5.x and WASM on Tizen 6+');
+  assert.ok(appListBody.includes('(requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)') &&
+    appListBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000])"),
+    'app-list requests may use session-scoped WMP only while a native WMP stream is explicitly being prepared or active');
   assert.ok(utilsJs.includes('window.ESPlusPlayerTransport.pair(') &&
     utilsJs.includes('payload.serverCertPem') &&
     utilsJs.includes('window.ESPlusPlayerTransport.stun()') &&

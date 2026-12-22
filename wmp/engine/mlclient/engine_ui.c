@@ -161,6 +161,43 @@ static int ml_engine_open_url_internal(const char *url, const char *ppk,
   return rc;
 }
 
+int ml_engine_open_url_with_timeouts(const char *url, const char *ppk,
+                                      int connect_timeout_ms, int request_timeout_ms,
+                                      unsigned char **out, int *out_len) {
+  if (connect_timeout_ms <= 0 || request_timeout_ms <= 0 ||
+      connect_timeout_ms > request_timeout_ms) return GS_INVALID;
+  if (!url || !out || !out_len) return GS_INVALID;
+  if (!g_Cert || !g_PrivateKey || !g_UniqueId || !g_CertHex) return GS_FAILED;
+  *out = NULL; *out_len = 0;
+  char *full = NULL;
+  const char *u = url;
+  if (strstr(url, "/launch?") || strstr(url, "/resume?")) {
+    mldiag_note_launch(url);
+    const char *q = LiGetLaunchUrlQueryParameters();
+    size_t n = strlen(url) + strlen(q) + 1;
+    full = malloc(n);
+    if (!full) return GS_OUT_OF_MEMORY;
+    snprintf(full, n, "%s%s", url, q);
+    u = full;
+  }
+  PHTTP_DATA data = http_create_data();
+  if (!data) { free(full); return GS_OUT_OF_MEMORY; }
+  int rc = http_request_with_global_cancel_timeouts(
+      u, ppk && *ppk ? ppk : NULL, data, connect_timeout_ms, request_timeout_ms);
+  if (rc == 0) {
+    *out = malloc(data->size + 1);
+    if (!*out) rc = GS_OUT_OF_MEMORY;
+    else {
+      if (data->size) memcpy(*out, data->memory, data->size);
+      (*out)[data->size] = 0;
+      *out_len = (int)data->size;
+    }
+  }
+  http_free_data(data);
+  free(full);
+  return rc;
+}
+
 int ml_engine_open_url(const char *url, const char *ppk, unsigned char **out, int *out_len) {
   { /* the trace stops before rikey= (session key) */
     const char *u0 = url ? url : "(null)", *rk = strstr(u0, "rikey=");

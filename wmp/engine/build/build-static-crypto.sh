@@ -29,6 +29,7 @@ export CFLAGS="$ARCH -O2 -fPIC --sysroot=$SYSROOT"
 export CPPFLAGS="--sysroot=$SYSROOT"
 export LDFLAGS="--sysroot=$SYSROOT"
 
+rm -rf "$PREFIX"
 mkdir -p "$PREFIX"
 
 # These source trees are reused sequentially for the two platform builds.

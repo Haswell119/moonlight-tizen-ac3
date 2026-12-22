@@ -1992,6 +1992,8 @@ vm.runInNewContext(source, transportContext);
     'legacy and Tizen 10 static crypto archives must use separate persistent cache directories');
   assert.ok(staticCryptoBuild.includes('CACHE_MANIFEST="$PREFIX/.wmp-crypto-manifest"') &&
     staticCryptoBuild.includes('COMPILER_SHA256') &&
+    staticCryptoBuild.includes('AR_SHA256') &&
+    staticCryptoBuild.includes('RANLIB_SHA256') &&
     staticCryptoBuild.includes('LIBC_SHA256') &&
     staticCryptoBuild.includes('SCRIPT_SHA256') &&
     staticCryptoBuild.includes('WMP_CRYPTO_SOURCE_ID') &&

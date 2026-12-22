@@ -29,9 +29,18 @@ MessageResult MoonlightInstance::MakeCert() {
     return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
   }
 
-  PEM_write_bio_X509(bio, certKeyPair.x509);
+  if (!PEM_write_bio_X509(bio, certKeyPair.x509)) {
+    BIO_free(bio);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
+  }
   BUF_MEM* mem = NULL;
   BIO_get_mem_ptr(bio, &mem);
+  if (!mem || !mem->data || mem->length == 0) {
+    BIO_free(bio);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
+  }
 
   std::string cert(mem->data, mem->length);
 
@@ -44,6 +53,11 @@ MessageResult MoonlightInstance::MakeCert() {
     return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
   }
   BIO_get_mem_ptr(biokey, &mem);
+  if (!mem || !mem->data || mem->length == 0) {
+    BIO_free(biokey);
+    mkcert_free(certKeyPair);
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_GENERATION_FAILED")));
+  }
 
   std::string pkey(mem->data, mem->length);
 

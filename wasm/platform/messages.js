@@ -2480,7 +2480,7 @@ function dispatchNativeOnlyMessage(method, params) {
       if (typeof transport.httpInit !== 'function') break;
       return transport.httpInit(params[0], params[1], params[2]).then(function(response) {
         var payload = nativeTransportResponsePayload(response, 'HTTP initialization');
-        if (Number(payload.code) !== 0) {
+        if (typeof payload.code !== 'number' || !isFinite(payload.code) || payload.code !== 0) {
           var initError = new Error('Native WMP HTTP identity initialization was rejected.');
           initError.nativePayload = payload;
           throw normalizeMoonlightBackendError(initError, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init');

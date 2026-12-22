@@ -63,9 +63,15 @@ static void ssl_info_callback(const SSL* ssl, int where, int ret)
 
 static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp)
 {
-  size_t realsize = size * nmemb;
   PHTTP_DATA mem = (PHTTP_DATA)userp;
+  size_t realsize;
 
+  /* libcurl supplies a byte count as size * nmemb. Reject multiplication
+   * overflow before using it for accounting or memory operations. */
+  if (size != 0 && nmemb > (size_t)-1 / size) return 0;
+  realsize = size * nmemb;
+
+  if (mem == NULL) return 0;
   if (realsize > (size_t)-1 - mem->bytes_received) return 0;
   mem->bytes_received += realsize;
   if (mem->discard_body) return realsize;

@@ -35,7 +35,80 @@
   var applicationBackendStartPromise = null;
   var applicationShutdownPromise = null;
   var nativeHttpQueue = Promise.resolve();
+  var nativeHttpIdentity = null;
+  var nativeHttpInitialized = false;
+  var nativeHttpGeneration = 0;
   var queuedNativePairing = null;
+
+  function invalidateNativeHttpInitialization(reason) {
+    nativeHttpInitialized = false;
+    nativeHttpGeneration++;
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+      debugLog('native HTTP identity initialization invalidated', {
+        reason: reason || 'native service lifecycle changed',
+        generation: nativeHttpGeneration
+      });
+    }
+  }
+
+  function storeNativeHttpIdentity(certPem, keyPem, uniqueId) {
+    if (typeof certPem !== 'string' || !certPem ||
+        typeof keyPem !== 'string' || !keyPem ||
+        typeof uniqueId !== 'string' || !uniqueId) {
+      throw makeError('a complete native HTTP client identity is required');
+    }
+    if (nativeHttpIdentity &&
+        nativeHttpIdentity.certPem === certPem &&
+        nativeHttpIdentity.keyPem === keyPem &&
+        nativeHttpIdentity.uniqueId === uniqueId) {
+      return false;
+    }
+    nativeHttpIdentity = {
+      certPem: certPem,
+      keyPem: keyPem,
+      uniqueId: uniqueId
+    };
+    invalidateNativeHttpInitialization('client identity changed');
+    return true;
+  }
+
+  function ensureNativeHttpInitializedInQueue() {
+    if (nativeHttpInitialized) {
+      return Promise.resolve({status: 'ok', payload: {code: 0, alreadyInitialized: true}});
+    }
+    if (!nativeHttpIdentity) {
+      return Promise.reject(makeError('native HTTP client identity has not been configured'));
+    }
+
+    var identity = nativeHttpIdentity;
+    var generation = nativeHttpGeneration;
+    return request('http_init', {
+      certPem: identity.certPem,
+      keyPem: identity.keyPem,
+      uniqueId: identity.uniqueId
+    }).then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.code !== 'number' || payload.code !== 0) {
+        throw makeError('native HTTP client identity initialization failed');
+      }
+      if (generation !== nativeHttpGeneration || identity !== nativeHttpIdentity) {
+        throw makeError('native WMP process changed during HTTP identity initialization');
+      }
+      nativeHttpInitialized = true;
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+        debugLog('native HTTP client identity initialized', {
+          generation: generation
+        });
+      }
+      return response;
+    });
+  }
+
+  function ensureNativeHttpInitialized() {
+    if (!nativeHttpIdentity) return Promise.resolve(false);
+    return enqueueNativeHttp(ensureNativeHttpInitializedInQueue);
+  }
 
   function enqueueNativeHttp(operation) {
     var result = nativeHttpQueue.catch(function() {}).then(operation);
@@ -565,6 +638,7 @@
     if (supervisorLifecycleMode !== 'application-scoped' || persistentBackendRecovering)
       return;
     persistentBackendRecovering = true;
+    invalidateNativeHttpInitialization('persistent WMP backend process lost');
     var streamWasActive = startSessionPending || startSessionAccepted;
     startSessionPending = false;
     startSessionAccepted = false;
@@ -613,6 +687,8 @@
         return waitForServiceReady(0).then(function() {
           return request('probe_esplus');
         }).then(validatePreflightStatus).then(function(status) {
+          return ensureNativeHttpInitialized();
+        }).then(function() {
           applicationLifetimeActive = true;
           persistentBackendRecovering = false;
           supervisorTerminationObserved = false;
@@ -1573,6 +1649,7 @@
   }
 
   function close(forceFull) {
+    if (forceFull) invalidateNativeHttpInitialization('transport closed with full process teardown');
     var preserveApplicationSupervisor = !forceFull &&
       supervisorLifecycleMode === 'application-scoped';
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('transport_closed');
@@ -2441,14 +2518,23 @@
     },
     request: request,
     makeCert: function() { return request('make_cert'); },
+    setHttpIdentity: function(certPem, keyPem, uniqueId) {
+      return enqueueNativeHttp(function() {
+        storeNativeHttpIdentity(certPem, keyPem, uniqueId);
+        return true;
+      });
+    },
     httpInit: function(certPem, keyPem, uniqueId) {
-      return request('http_init', {
-        certPem: certPem, keyPem: keyPem, uniqueId: uniqueId
+      return enqueueNativeHttp(function() {
+        storeNativeHttpIdentity(certPem, keyPem, uniqueId);
+        return ensureNativeHttpInitializedInQueue();
       });
     },
     openUrl: function(url, ppk) {
       return enqueueNativeHttp(function() {
-        return request('open_url', {url: url, ppk: ppk});
+        return ensureNativeHttpInitializedInQueue().then(function() {
+          return request('open_url', {url: url, ppk: ppk});
+        });
       });
     },
     pair: function(serverMajor, address, httpPort, pin) {
@@ -2459,8 +2545,10 @@
         if (pairing.cancelled) {
           return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
         }
-        return request('pair', {
-          serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+        return ensureNativeHttpInitializedInQueue().then(function() {
+          return request('pair', {
+            serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+          });
         });
       });
     },

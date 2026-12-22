@@ -300,7 +300,15 @@ NvHTTP.prototype = {
           console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
         }
       }
-      return directNativeRequest.then(decodeNativeResponse);
+      return directNativeRequest.then(decodeNativeResponse, function(error) {
+        // libgamestream/WASM rejects HTTP operations with the numeric GS_* code.
+        // WMP transports the same native result as Error.code; normalize it at
+        // this boundary so shared host-state logic sees identical values.
+        if (error && typeof error.code === 'number' && isFinite(error.code)) {
+          return Promise.reject(error.code);
+        }
+        return Promise.reject(error);
+      });
     }
 
     return fetch(preflightUrl, fetchOptions).then(function() {

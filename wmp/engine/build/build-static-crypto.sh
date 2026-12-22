@@ -31,6 +31,8 @@ export LDFLAGS="--sysroot=$SYSROOT"
 COMPILER_REAL="${WMP_ARM_REAL_CC:-$(readlink -f "$GCC")}"
 [[ -x "$COMPILER_REAL" ]] || { echo "Missing real target compiler: $COMPILER_REAL" >&2; exit 1; }
 COMPILER_SHA256="$(sha256sum "$COMPILER_REAL" | awk '{print $1}')"
+AR_SHA256="$(sha256sum "$AR" | awk '{print $1}')"
+RANLIB_SHA256="$(sha256sum "$RANLIB" | awk '{print $1}')"
 SYSROOT_REAL="$(readlink -f "$SYSROOT")"
 LIBC_PATH="$SYSROOT/usr/lib/libc.so.6"
 [[ -e "$LIBC_PATH" ]] || LIBC_PATH="$SYSROOT/lib/libc.so.6"
@@ -41,7 +43,7 @@ CURL_REV="$(git -C "$BPD/curl759" rev-parse HEAD 2>/dev/null || echo image-baked
 SCRIPT_SHA256="$(sha256sum "$0" | awk '{print $1}')"
 SOURCE_ID="${WMP_CRYPTO_SOURCE_ID:-image-baked}"
 BUILD_CONFIG_SHA256="${WMP_CRYPTO_BUILD_CONFIG_SHA256:-unknown}"
-CACHE_ID="$(printf '%s\n' "$COMPILER_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" "$SOURCE_ID" "$BUILD_CONFIG_SHA256" | sha256sum | awk '{print $1}')"
+CACHE_ID="$(printf '%s\n' "$COMPILER_SHA256" "$AR_SHA256" "$RANLIB_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" "$SOURCE_ID" "$BUILD_CONFIG_SHA256" | sha256sum | awk '{print $1}')"
 CACHE_MANIFEST="$PREFIX/.wmp-crypto-manifest"
 
 if [[ -s "$CACHE_MANIFEST" &&

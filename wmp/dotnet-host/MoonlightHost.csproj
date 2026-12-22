@@ -8,6 +8,11 @@
     <NoWarn>$(NoWarn);CS0649</NoWarn>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
   <ItemGroup>
     <None Include="../../res/icon.png" Link="icon.png" />
   </ItemGroup>

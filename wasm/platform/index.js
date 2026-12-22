@@ -13301,18 +13301,21 @@ function initializeESPlusNativeHttp() {
     });
 
   return certificatePromise.then(function(nativeCert) {
-    return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid).then(function(response) {
+    var persistCertificate = nativeCert === cert
+      ? Promise.resolve(nativeCert)
+      : storeData('cert', nativeCert, null).then(function() {
+        pairingCert = nativeCert;
+        return nativeCert;
+      });
+    return persistCertificate.then(function() {
+      return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid);
+    }).then(function(response) {
       var payload = response && response.payload ? response.payload : {};
       if (!response || response.status !== 'ok' ||
           typeof payload.code !== 'number' || payload.code !== 0) {
         throw new Error('Native WMP HTTP initialization failed.');
       }
-
-      if (nativeCert === cert) return nativeCert;
-      return storeData('cert', nativeCert, null).then(function() {
-        pairingCert = nativeCert;
-        return nativeCert;
-      });
+      return nativeCert;
     });
   });
 }
@@ -13391,7 +13394,6 @@ function loadHTTPCertsCb() {
       } else if (nativeWmpCredentials) {
         // Tizen 5.0/5.5 and direct Smart Hub WMP launches use native credentials
         // and HTTP. On Tizen 6+ the ordinary UI continues to use WASM.
-        var nativeCertificateGenerated = false;
         var nativeCredentialPromise = Promise.resolve().then(function() {
           if (_directSmartHubLaunchFailed) return null;
           return savedUniqueid && savedUniqueid.uniqueid != null
@@ -13401,21 +13403,27 @@ function loadHTTPCertsCb() {
           if (_directSmartHubLaunchFailed) return null;
           // startDirectSmartHubHttpInitialization has already prepared and
           // verified WMP before loadHTTPCertsCb began reading this identity.
-          return pairingCert
-            ? pairingCert
-            : window.ESPlusPlayerTransport.makeCert().then(function(response) {
-              var payload = response && response.payload ? response.payload : {};
-              if (!response || response.status !== 'ok' ||
-                  typeof payload.certPem !== 'string' || !payload.certPem ||
-                  typeof payload.keyPem !== 'string' || !payload.keyPem) {
-                throw new Error('Native WMP certificate generation returned an invalid response.');
-              }
-              nativeCertificateGenerated = true;
-              return {
-                cert: payload.certPem,
-                privateKey: payload.keyPem
-              };
+          if (pairingCert) return pairingCert;
+          return window.ESPlusPlayerTransport.makeCert().then(function(response) {
+            var payload = response && response.payload ? response.payload : {};
+            if (!response || response.status !== 'ok' ||
+                typeof payload.certPem !== 'string' || !payload.certPem ||
+                typeof payload.keyPem !== 'string' || !payload.keyPem) {
+              throw new Error('Native WMP certificate generation returned an invalid response.');
+            }
+            var generatedCert = {
+              cert: payload.certPem,
+              privateKey: payload.keyPem
+            };
+            // Persist the client identity before installing it into the
+            // process-local native HTTP state. A service/app restart must be
+            // able to restore exactly the same certificate and private key.
+            return storeData('cert', generatedCert, null).then(function() {
+              pairingCert = generatedCert;
+              console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and persistently stored new certificate through native WMP transport.');
+              return generatedCert;
             });
+          });
         });
 
         nativeCredentialPromise.then(function(cert) {
@@ -13429,13 +13437,7 @@ function loadHTTPCertsCb() {
                 typeof payload.code !== 'number' || payload.code !== 0) {
               throw new Error('Native WMP HTTP initialization failed.');
             }
-            if (!nativeCertificateGenerated || _directSmartHubLaunchFailed) return cert;
-            return storeData('cert', cert, null).then(function() {
-              if (_directSmartHubLaunchFailed) return cert;
-              pairingCert = cert;
-              console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and persistently stored new certificate through native WMP transport.');
-              return cert;
-            });
+            return cert;
           });
         }).then(function() {
           if (_directSmartHubLaunchFailed) return;

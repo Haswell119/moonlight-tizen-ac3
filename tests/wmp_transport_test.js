@@ -1947,6 +1947,30 @@ vm.runInNewContext(source, transportContext);
   assert.notStrictEqual(0xffffffff, 0,
     'a stale pre-wrap generation must not match the first post-wrap generation');
 
+  const dependencyBuildWrapper = fs.readFileSync(path.join(__dirname, '../wmp/engine/build/build-deps-lib.sh'), 'utf8');
+  const dependencyBuildTarget = fs.readFileSync(path.join(__dirname, '../wmp/engine/build/build-deps-lib-target.sh'), 'utf8');
+  const staticCryptoBuild = fs.readFileSync(path.join(__dirname, '../wmp/engine/build/build-static-crypto.sh'), 'utf8');
+  assert.ok(dependencyBuildWrapper.includes('WMP_BUILD_TARGET=legacy') &&
+    dependencyBuildWrapper.includes('WMP_BUILD_TARGET=tizen10') &&
+    dependencyBuildWrapper.includes('OUT="${OUT}-tizen10"') &&
+    dependencyBuildWrapper.includes('arm-static-tizen10'),
+    'legacy and Tizen 10 dependencies must be built into separate object and crypto prefixes');
+  assert.ok(dependencyBuildTarget.includes('WMP_ARM_CC') &&
+    dependencyBuildTarget.includes('WMP_ARM_SYSROOT') &&
+    dependencyBuildTarget.includes('WMP_CRYPTO_PREFIX') &&
+    dependencyBuildTarget.includes('.wmp-deps-manifest') &&
+    dependencyBuildTarget.includes('sysroot_libc_sha256='),
+    'each dependency build must record its compiler, sysroot and static-library provenance');
+  assert.ok(staticCryptoBuild.includes('WMP_ARM_CROSS_PREFIX') &&
+    staticCryptoBuild.includes('WMP_CRYPTO_PREFIX') &&
+    staticCryptoBuild.includes('--host="$HOST"'),
+    'OpenSSL and cURL must be built with the selected platform compiler and private prefix');
+  assert.ok(buildEngineScript.includes('DEPSBUILD="${DEPSBUILD}-tizen10"') &&
+    buildEngineScript.includes('arm-static-tizen10') &&
+    buildEngineScript.includes('target=$EXPECTED_DEPS_TARGET') &&
+    buildEngineScript.includes('sysroot_libc_sha256='),
+    'each engine must reject dependency objects and archives from the other platform');
+
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {
   console.error(error);

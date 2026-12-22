@@ -1104,6 +1104,11 @@ namespace MoonlightWmpHost
 
         private static void OnMessage(object sender, MessageReceivedEventArgs e)
         {
+            // Keep the response route outside the try block so dispatcher-level
+            // exceptions can still be returned to the originating JavaScript call.
+            string appId = null;
+            string remotePort = null;
+            string id = null;
             try
             {
                 if (e == null || e.Remote == null ||
@@ -1114,10 +1119,10 @@ namespace MoonlightWmpHost
                 }
 
                 Bundle bundle = e.Message;
-                string appId = e.Remote.AppId;
-                string remotePort = e.Remote.PortName;
+                appId = e.Remote.AppId;
+                remotePort = e.Remote.PortName;
                 string protocol = Item(bundle, "protocol");
-                string id = Item(bundle, "id");
+                id = Item(bundle, "id");
                 string command = Item(bundle, "command");
                 string payload = Item(bundle, "payload");
 
@@ -1242,6 +1247,13 @@ namespace MoonlightWmpHost
             catch (Exception ex)
             {
                 Log.Error("WMP MessagePort request failed: " + ex);
+                if (!String.IsNullOrEmpty(appId) && !String.IsNullOrEmpty(remotePort) &&
+                    !String.IsNullOrEmpty(id))
+                {
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\\"error\\":\\"message_dispatch_failed\\",\\"message\\":" +
+                        JsonQuote(ex.ToString()) + "}");
+                }
             }
         }
 

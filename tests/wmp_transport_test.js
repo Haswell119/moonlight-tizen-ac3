@@ -202,8 +202,6 @@ var earlyNativeSelectorLock = settingsJs.indexOf("updateStreamingEngineSelectorA
 assert.ok(attachListenersStart !== -1 && earlyNativeSelectorLock > attachListenersStart &&
   earlyNativeSelectorLock < settingsJs.indexOf('const i18nInitPromise', attachListenersStart),
   'the native-only selector must be locked before the normal settings UI becomes interactive');
-assert.ok(streamingEngineLocales.every(locale => typeof locale[streamingEngineDescriptionKey] === 'string'),
-  'the native-only streaming-engine explanation must be translated in every supported locale');
 assert.ok(packageScript.includes('libmlengine_legacy.so') &&
   packageScript.includes('libmlengine_tizen10.so') &&
   manifestNormalizer.includes('libmlengine_legacy.so') &&

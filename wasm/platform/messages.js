@@ -263,7 +263,10 @@ const SyncFunctions = {
   },
   // no parameters
   'cancelRequest': (...args) => Module.cancelRequest(...args),
-  'cancelNetworkTest': (...args) => Module.cancelNetworkTest(...args),
+  'cancelNetworkTest': (...args) => {
+    Module.cancelNetworkTest(...args);
+    return {type: 'resolve', ret: null};
+  },
   // no parameters
   'toggleStats': (...args) => {
     togglePerformanceStatsOverlay();

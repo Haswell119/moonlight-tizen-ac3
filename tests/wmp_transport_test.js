@@ -2007,7 +2007,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(hybridBuildWorkflow.includes('Restore native ARM static crypto dependency cache') &&
     hybridBuildWorkflow.includes('Save native ARM static crypto dependency cache') &&
     hybridBuildWorkflow.includes('WMP_CRYPTO_CACHE_ROOT=/runner-temp/wmp-crypto-cache') &&
-    hybridBuildWorkflow.includes('WMP_CRYPTO_SOURCE_ID=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6') &&
+    hybridBuildWorkflow.includes('WMP_CRYPTO_SOURCE_ID=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6@sha256:e428a1154e139ac0e57aec6d5c2aa6cd62102ea984a607cf2f62b47d2d6d0671') &&
     hybridBuildWorkflow.includes('steps.restore-wmp-crypto-cache.outputs.cache-hit'),
     'the build workflow must persist and restore the isolated native crypto caches between runs');
   assert.ok(buildEngineScript.includes('DEPSBUILD="${DEPSBUILD}-tizen10"') &&

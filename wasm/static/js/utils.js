@@ -1699,7 +1699,19 @@ NvHTTP.prototype = {
         return Promise.reject(new Error('The native WMP Wake-on-LAN backend is unavailable.'));
       }
       return window.ESPlusPlayerTransport.wakeOnLan(this.macAddress).then(function(response) {
-        if (!response || response.status !== 'ok') throw new Error('Native Wake-on-LAN request failed.');
+        if (!response || response.status !== 'ok') {
+          var payload = response && response.payload ? response.payload : {};
+          var wakeError = new Error(
+            typeof payload.message === 'string' ? payload.message :
+            (typeof payload.detail === 'string' ? payload.detail :
+            (typeof payload.error === 'string' ? payload.error : 'Native Wake-on-LAN request failed.')));
+          wakeError.nativePayload = payload;
+          if (typeof payload.code === 'number' && isFinite(payload.code)) wakeError.code = payload.code;
+          var classifier = window.MoonlightBackendErrors;
+          throw classifier && typeof classifier.normalize === 'function'
+            ? classifier.normalize(wakeError, 'BACKEND_UNAVAILABLE', 'WMP', 'wake_on_lan')
+            : wakeError;
+        }
         return true;
       });
     }

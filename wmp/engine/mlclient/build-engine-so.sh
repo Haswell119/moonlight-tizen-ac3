@@ -76,7 +76,10 @@ else
   echo "native WMP/ESPlusPlayer trace logging: disabled"
 fi
 echo "engine variant: $BUILD_VARIANT"
-OUT=${OUT:-./engine-build}; mkdir -p "$OUT"
+OUT=${OUT:-./engine-build}
+case "$OUT" in ""|"/"|".") echo "Unsafe engine output directory: $OUT" >&2; exit 1 ;; esac
+rm -rf "$OUT"
+mkdir -p "$OUT"
 ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
 FLAGS="--sysroot=$SYSROOT $ARCH $OPT -std=gnu11 -Wall -Wextra -fPIC -DWMP_NUDGE_OBSERVER_ENABLE"
 INC="-I$C/src -I$OUT -I$HERE -I$MLT/wmp/service/src -I$MLT/libgamestream -I$MLT/opus/include -I$MLT/opus/src -I$MLT/opus/silk -I$MLT/opus/celt -I$MLT/opus/silk/fixed -I$CRYPTO_PREFIX/include"

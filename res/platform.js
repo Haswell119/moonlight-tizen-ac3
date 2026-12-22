@@ -219,7 +219,7 @@ window.MoonlightPlatformProbe = (function() {
     }
 
     var version = String(tizen.systeminfo.getCapability(PLATFORM_VERSION_CAPABILITY) || '');
-    var match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version);
+    var match = /^(\\d+)\\.(\\d+)(?:\\.(\\d+))?/.exec(version);
     if (!match) {
       throw new Error('Tizen returned an invalid platform version: ' + version);
     }
@@ -252,11 +252,11 @@ window.MoonlightPlatformProbe = (function() {
       return this.getInfo().engineVariant;
     },
     requiresNativeStreamingEngine: function() {
-      return true;
+      var info = this.getInfo();
+      return info.major === 5 && (info.minor === 0 || info.minor === 5);
     },
     reset: function() {
       cachedInfo = null;
     }
   };
 })();
-

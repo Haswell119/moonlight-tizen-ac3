@@ -1964,7 +1964,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(wmpTransport.includes('startApplicationBackend: function()') &&
     wmpTransport.includes("request('set_app_lifetime', {persistent: true})") &&
     wmpTransport.includes("request('shutdown_app')") &&
-    wmpTransport.includes('applicationLifetimeActive ? connect(false) : connect(true)') &&
+    wmpTransport.includes("applicationLifetimeActive ? connect(false, 'application-scoped') : connect(true, 'session-scoped')") &&
     wmpTransport.includes('isApplicationBackendActive: function()') &&
     wmpTransport.includes('if (applicationLifetimeActive) {\n        return global.ESPlusPlayerTransport.releaseSession()'),
     'WMP transport must expose idempotent app-lifetime startup, stream reuse, and app-lifetime shutdown');

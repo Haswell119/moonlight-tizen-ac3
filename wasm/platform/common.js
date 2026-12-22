@@ -41,7 +41,7 @@ var common = (function() {
       var text = (nativeError + ' ' + message).toLowerCase();
       var code = fallbackCode || 'ENGINE_LOAD_FAILED';
 
-      if (/native_engine_unavailable|engine_unavailable|engine load|library.*load/.test(text)) {
+      if (/native_engine_unavailable|engine_unavailable|native engine.*unavailable|engine.*unavailable|engine load|library.*load/.test(text)) {
         code = 'ENGINE_LOAD_FAILED';
       } else if (/http_not_initialized|http_identity_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
         code = 'HTTP_IDENTITY_NOT_INITIALIZED';

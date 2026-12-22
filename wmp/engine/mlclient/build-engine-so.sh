@@ -19,7 +19,50 @@ ENGINE_BASENAME=${WMP_ENGINE_BASENAME:-libmlengine.so}
 ENGINE_SONAME=${WMP_ENGINE_SONAME:-$ENGINE_BASENAME}
 MAX_GLIBC_VERSION=${WMP_MAX_GLIBC_VERSION:-2.24}
 FFMPEG_PREFIX=${FFMPEG_ARM_PREFIX:-$MLT/ffmpeg-arm-install}
-C=$MLT/moonlight-common-c; CRYPTO_PREFIX=$BPD/arm-static
+C=$MLT/moonlight-common-c
+case "$ENGINE_BASENAME" in
+  *tizen10*)
+    EXPECTED_DEPS_TARGET=tizen10
+    DEPSBUILD="${DEPSBUILD}-tizen10"
+    CRYPTO_PREFIX="${WMP_CRYPTO_PREFIX:-$BPD/arm-static-tizen10}"
+    ;;
+  *)
+    EXPECTED_DEPS_TARGET=legacy
+    CRYPTO_PREFIX="${WMP_CRYPTO_PREFIX:-$BPD/arm-static}"
+    ;;
+esac
+
+# Refuse to link a target engine against dependency objects or archives built
+# by another compiler/sysroot. This check is intentionally performed before
+# compiling or linking any engine object.
+test -s "$DEPSBUILD/.wmp-deps-manifest" || {
+  echo "Missing isolated dependency manifest: $DEPSBUILD/.wmp-deps-manifest" >&2
+  exit 1
+}
+TOOL_BIN="${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}"
+REAL_GCC="${WMP_ARM_REAL_CC:-$TOOL_BIN/$(basename "$GCC")}"
+test -x "$REAL_GCC" || REAL_GCC="$(readlink -f "$GCC")"
+COMPILER_SHA256="$(sha256sum "$REAL_GCC" | awk '{print $1}')"
+SYSROOT_REAL="$(readlink -f "$SYSROOT")"
+LIBC_PATH="$SYSROOT/usr/lib/libc.so.6"
+[[ -e "$LIBC_PATH" ]] || LIBC_PATH="$SYSROOT/lib/libc.so.6"
+test -e "$LIBC_PATH"
+LIBC_SHA256="$(sha256sum "$LIBC_PATH" | awk '{print $1}')"
+grep -Fxq "target=$EXPECTED_DEPS_TARGET" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "compiler_sha256=$COMPILER_SHA256" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "machine=$("$GCC" -dumpmachine)" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "sysroot=$SYSROOT_REAL" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "sysroot_libc_sha256=$LIBC_SHA256" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "crypto_prefix=$(readlink -f "$CRYPTO_PREFIX")" "$DEPSBUILD/.wmp-deps-manifest"
+for archive in libcrypto.a libssl.a libcurl.a; do
+  grep -Fxq "$archive" "$DEPSBUILD/.wmp-deps-manifest" || {
+    echo "Dependency manifest does not record $archive." >&2; exit 1;
+  }
+done
+grep -Fxq "libcrypto_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libcrypto.a" | awk '{print $1}')" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "libssl_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libssl.a" | awk '{print $1}')" "$DEPSBUILD/.wmp-deps-manifest"
+grep -Fxq "libcurl_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libcurl.a" | awk '{print $1}')" "$DEPSBUILD/.wmp-deps-manifest"
+echo "Isolated dependency manifest verified: $EXPECTED_DEPS_TARGET"
 BUILD_VARIANT=${BUILD_VARIANT:-release}
 WMP_MLT_TRACE=${WMP_MLT_TRACE:-false}
 case "$BUILD_VARIANT" in

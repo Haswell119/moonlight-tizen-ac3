@@ -1706,7 +1706,7 @@
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
     var commandTimeoutMs = command === 'open_url' ? Number(requestPayload.timeoutMs) :
-      (command === 'network_test' ? Math.min(180000, Math.max(60000, Number(requestPayload.durationMs) + 45000)) :
+      (command === 'network_test' ? Math.min(600000, Math.max(120000, Number(requestPayload.durationMs) + 300000)) :
       (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
        command === 'cancel_request' || command === 'cancel_network_test' ? 10000 : undefined)));

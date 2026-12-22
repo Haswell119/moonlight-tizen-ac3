@@ -214,6 +214,23 @@ function _base64ToArrayBuffer(base64) {
   return bytes.buffer;
 }
 
+var MAX_BINARY_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+// Apply the same image-response limit after either HTTP backend has delivered
+// its bytes, before JavaScript decodes, stores, or measures the image.
+function validateBinaryHttpResponse(buffer) {
+  var byteLength = buffer && typeof buffer.byteLength === 'number'
+    ? buffer.byteLength
+    : (buffer && typeof buffer.length === 'number' ? buffer.length : -1);
+  if (!isFinite(byteLength) || Math.floor(byteLength) !== byteLength || byteLength < 0) {
+    throw new Error('Invalid binary HTTP response length.');
+  }
+  if (byteLength > MAX_BINARY_HTTP_RESPONSE_BYTES) {
+    throw new Error('Binary HTTP response exceeds the 4 MiB limit.');
+  }
+  return buffer;
+}
+
 function requiresNativeWmpApplicationBackend() {
   if (!window.MoonlightPlatformProbe ||
       typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
@@ -272,7 +289,14 @@ NvHTTP.prototype = {
         return Promise.reject(payload && typeof payload.code === 'number'
           ? payload.code : -1);
       }
+      if (typeof payload.length !== 'number' || !isFinite(payload.length) ||
+          Math.floor(payload.length) !== payload.length || payload.length < 0) {
+        return Promise.reject(new Error('Native HTTP response declared an invalid byte length.'));
+      }
       var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
+      if (responseBuffer.byteLength !== payload.length) {
+        return Promise.reject(new Error('Native HTTP response byte length does not match its declaration.'));
+      }
       if (binaryResponse === true) return new Uint8Array(responseBuffer);
       var responseBytes = new Uint8Array(responseBuffer);
       var binary = '';
@@ -803,6 +827,7 @@ NvHTTP.prototype = {
         ? self._openUrlWithTimeout(url, self.ppkstr, null, true)
         : sendMessage('openUrl', [url, self.ppkstr, true, 5000]);
       return assetRequest.then(function(buffer) {
+        validateBinaryHttpResponse(buffer);
         var elapsedMs = Math.max(0, performance.now() - requestStartedAt);
         var byteLength = buffer && typeof buffer.byteLength === 'number'
           ? buffer.byteLength
@@ -1002,6 +1027,7 @@ NvHTTP.prototype = {
           ? self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)
           : sendMessage('openUrl', [boxArtUrl, self.ppkstr, true]);
         boxArtRequest.then(function(boxArtBuffer) {
+          boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);
           // Convert the binary response into a Blob so it can be converted to a data URL
           var blob = new Blob([boxArtBuffer], { type: 'image/png' });
           var reader = new FileReader();

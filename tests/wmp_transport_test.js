@@ -2016,7 +2016,7 @@ vm.runInNewContext(source, transportContext);
   const fetchCallbackIndex = nativeHttpMethod.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {');
   assert.ok(nativeSelectionIndex >= 0 && nativeOnlyBranchIndex > nativeSelectionIndex &&
     fetchCallbackIndex > nativeOnlyBranchIndex &&
-    nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('window.ESPlusPlayerTransport.openUrl(url, ppkstr)') &&
+    nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('window.ESPlusPlayerTransport.openUrl(\n    url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs\n  )') &&
     nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('return Promise.reject(new Error(') &&
     nativeHttpMethod.slice(fetchCallbackIndex).includes('if (useNativeWmpHttp) {'),
     'Tizen 5.x HTTP requests must use native WMP directly, fail closed when unavailable, and never run browser/WASM preflight');

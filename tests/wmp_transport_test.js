@@ -1164,8 +1164,10 @@ vm.runInNewContext(source, transportContext);
   const sessionCertificateResponse = await window.ESPlusPlayerTransport.makeCert();
   assert.strictEqual(sessionCertificateResponse.status, 'ok',
     'a session-scoped WMP process must be allowed to create the identity needed by a direct native stream');
-  assert.strictEqual(pendingMessages[messagesBeforeUnauthorizedPersistentCalls].command, 'make_cert',
-    'session-scoped certificate creation must use the already-running WMP service');
+  const sessionCertificateMessages = pendingMessages.slice(messagesBeforeUnauthorizedPersistentCalls)
+    .filter(function(message) { return message.command === 'make_cert'; });
+  assert.strictEqual(sessionCertificateMessages.length, 1,
+    'session-scoped certificate creation must send exactly one make_cert command to the already-running WMP service');
   const messagesAfterSessionCertificate = pendingMessages.length;
   await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend operations/,
     'a session-scoped WMP process must reject host pairing before attempting HTTP identity initialization');

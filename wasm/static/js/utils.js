@@ -541,7 +541,7 @@ NvHTTP.prototype = {
       this._consecutivePollFailures = 0;
       this.online = true;
       finishPoll();
-    }.bind(this), function(error, reachableAddress) {
+    }.bind(this), function(error, reachableAddress, candidateFailures) {
       if (this._pairingInProgress || pollPairingGeneration !== this._pairingGeneration) {
         finishPoll();
         return;
@@ -603,19 +603,21 @@ NvHTTP.prototype = {
     addCandidate(this.externalIP);
     addCandidate(this.userEnteredAddress);
 
-    // A rejected client certificate is an authorization result. A server-key
-    // pin mismatch is a separate security condition and must not clear pairing.
-    var rejectedClientCertificateAddress = null;
-    var serverCertificateMismatchAddress = null;
+    // Preserve every candidate failure intact. Authorization and pin-mismatch
+    // failures prove reachability and take precedence for host-state decisions,
+    // but the callback also receives the complete per-address failure list.
+    var rejectedClientCertificate = null;
+    var serverCertificateMismatch = null;
+    var candidateFailures = [];
     var tryNext = function(index) {
       if (index >= candidates.length) {
-        if (rejectedClientCertificateAddress) {
-          onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED
-        } else if (serverCertificateMismatchAddress) {
-          onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH
+        var selectedFailure = rejectedClientCertificate || serverCertificateMismatch ||
+          (candidateFailures.length ? candidateFailures[candidateFailures.length - 1] : null);
+        if (selectedFailure) {
+          onFailure(selectedFailure.error, selectedFailure.address, candidateFailures);
         } else {
           console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
-          onFailure();
+          onFailure(undefined, undefined, candidateFailures);
         }
         return;
       }
@@ -623,8 +625,11 @@ NvHTTP.prototype = {
       this.refreshServerInfoAtAddress(addr).then(function() {
         onSuccess(addr);
       }.bind(this), function(error) {
-        if (getMoonlightBackendErrorCode(error) === -101) rejectedClientCertificateAddress = addr;
-        else if (getMoonlightBackendErrorCode(error) === -100) serverCertificateMismatchAddress = addr;
+        var failure = {address: addr, error: error};
+        candidateFailures.push(failure);
+        var code = getMoonlightBackendErrorCode(error);
+        if (code === -101) rejectedClientCertificate = failure;
+        else if (code === -100) serverCertificateMismatch = failure;
         tryNext.call(this, index + 1);
       }.bind(this));
     }.bind(this);

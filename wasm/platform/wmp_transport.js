@@ -162,6 +162,9 @@
   }
 
   function errorDetails(error) {
+    if (typeof error === 'number' && isFinite(error)) {
+      return {name: null, message: String(error), code: error, nativeCode: error};
+    }
     if (!error) return {message: String(error)};
     return {
       name: error.name || null,

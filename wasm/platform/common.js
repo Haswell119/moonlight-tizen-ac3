@@ -56,6 +56,7 @@ var common = (function() {
 
       var nativeCode = payload.code;
       if (nativeCode === undefined && error && typeof error.code === 'number') nativeCode = error.code;
+      if (nativeCode === undefined && typeof error === 'number') nativeCode = error;
       return create(code, backend, stage, message, error, nativeCode, payload);
     }
 

@@ -2213,13 +2213,12 @@ vm.runInNewContext(source, transportContext);
     !hostProtocol.includes('outputLength > 4 * 1024 * 1024'),
     'large native HTTP responses must be fragmented for MessagePort instead of being rejected at 4 MB');
 
-  const nativeHttpStart = utilsJs.indexOf('if (nativeApplicationBackend) {');
-  const nativeHttpEnd = utilsJs.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {', nativeHttpStart);
-  const nativeHttpBranch = utilsJs.slice(nativeHttpStart, nativeHttpEnd);
-  assert.ok(nativeHttpBranch.includes('directNativeRequest.then(decodeNativeResponse, function(error)') &&
-    nativeHttpBranch.includes("typeof error.code === 'number' && isFinite(error.code)") &&
-    nativeHttpBranch.includes('return Promise.reject(error.code);'),
-    'native WMP HTTP failures must expose numeric GS_* codes to shared host-state logic, matching WASM');
+  assert.ok(utilsJs.includes('function normalizeNativeHttpError(error)') &&
+    utilsJs.includes("typeof error.code === 'number' && isFinite(error.code)") &&
+    utilsJs.includes('return Promise.reject(error.code);') &&
+    utilsJs.includes('directNativeRequest.then(decodeNativeResponse, normalizeNativeHttpError)') &&
+    utilsJs.includes('nativeRequest.then(decodeNativeResponse, normalizeNativeHttpError)'),
+    'both native-only and optional WMP HTTP routes must normalize numeric GS_* failures to the WASM JavaScript contract');
   assert.ok(settingsJs.includes('function cacheNativeWmpHttpIdentityIfAvailable()') &&
     settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)'),
     'the optional WMP stream backend must receive the same persisted client identity used by the normal HTTP client');

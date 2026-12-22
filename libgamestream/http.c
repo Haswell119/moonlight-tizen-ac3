@@ -63,24 +63,13 @@ static void ssl_info_callback(const SSL* ssl, int where, int ret)
 
 static size_t _write_curl(void *contents, size_t size, size_t nmemb, void *userp)
 {
+  size_t realsize = size * nmemb;
   PHTTP_DATA mem = (PHTTP_DATA)userp;
-  size_t realsize;
-
-  /* libcurl supplies a byte count as size * nmemb. Reject multiplication
-   * overflow before using it for accounting or memory operations. */
-  if (size != 0 && nmemb > (size_t)-1 / size) return 0;
-  realsize = size * nmemb;
-
-  if (mem == NULL) return 0;
-  if (realsize > (size_t)-1 - mem->bytes_received) return 0;
-  mem->bytes_received += realsize;
-  if (mem->discard_body) return realsize;
-
-  if (realsize > (size_t)-1 - mem->size - 1) return 0;
+ 
   mem->memory = realloc(mem->memory, mem->size + realsize + 1);
   if(mem->memory == NULL)
     return 0;
-
+ 
   memcpy(&(mem->memory[mem->size]), contents, realsize);
   mem->size += realsize;
   mem->memory[mem->size] = 0;
@@ -295,13 +284,10 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, ppkstr);
   }
 
-  data->bytes_received = 0;
-  if (data->discard_body || data->size > 0) {
-    /* Discard any previous body before starting a fresh request. */
+  if (data->size > 0) {
     free(data->memory);
     data->memory = malloc(1);
     if (data->memory == NULL) {
-      data->size = 0;
       ret = GS_OUT_OF_MEMORY;
       goto cleanup;
     }
@@ -376,18 +362,8 @@ int http_request_with_timeouts(const char* url, const char* ppkstr, PHTTP_DATA d
 
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
                               HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
-  if (context == NULL || data == NULL) return GS_INVALID;
-  data->discard_body = 0;
+  if (context == NULL) return GS_INVALID;
   return http_request_internal(url, ppkstr, data, context, 3000, timeout_ms, 0);
-}
-
-int http_request_with_context_discard(const char* url, const char* ppkstr, PHTTP_DATA data,
-                                      HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
-  if (context == NULL || data == NULL) return GS_INVALID;
-  data->discard_body = 1;
-  int result = http_request_internal(url, ppkstr, data, context, 3000, timeout_ms, 0);
-  data->discard_body = 0;
-  return result;
 }
 
 PHTTP_DATA http_create_data() {
@@ -401,8 +377,6 @@ PHTTP_DATA http_create_data() {
     return NULL;
   }
   data->size = 0;
-  data->bytes_received = 0;
-  data->discard_body = 0;
 
   return data;
 }

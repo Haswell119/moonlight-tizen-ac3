@@ -106,16 +106,25 @@ var common = (function() {
       // an enriched error and makes repeated normalization idempotent.
       normalized.name = sourceObject && sourceObject.name ? sourceObject.name : 'Error';
       normalized.__moonlightBackendError = true;
+      if (sourceObject && sourceObject.category !== undefined) {
+        normalized.sourceCategory = sourceObject.category;
+      }
+      if (sourceObject && sourceObject.backend !== undefined &&
+          sourceObject.backend !== backend) normalized.sourceBackend = sourceObject.backend;
+      if (sourceObject && sourceObject.stage !== undefined &&
+          sourceObject.stage !== stage) normalized.sourceStage = sourceObject.stage;
       normalized.category = categories[category] || category;
       normalized.backend = backend || (sourceObject && sourceObject.backend) || 'unknown';
       normalized.stage = stage || (sourceObject && sourceObject.stage) || null;
       // Preserve numeric identity exactly. Never replace it with category text.
       if (sourceCode !== undefined) {
         normalized.code = sourceCode;
-        normalized.nativeCode = sourceCode;
+        if (normalized.nativeCode === undefined) normalized.nativeCode = sourceCode;
       } else {
         try { delete normalized.code; } catch (deleteError) {}
-        if (symbolicCode !== undefined) normalized.symbolicCode = symbolicCode;
+      }
+      if (symbolicCode !== undefined && normalized.symbolicCode === undefined) {
+        normalized.symbolicCode = symbolicCode;
       }
       if (payload && Object.keys(payload).length) normalized.nativePayload = payload;
       if (sourceObject && sourceObject.cause !== undefined) normalized.cause = sourceObject.cause;

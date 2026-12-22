@@ -475,6 +475,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
   streamStartupFailureHandled = true;
   streamStartupGeneration++;
   window._streamStartupFailureHandled = true;
+  reverseStreamTransitionStarfield();
   console.error('%c[index.js, streamStartupTimeoutFailure]', 'color: red;', message);
 
   normalStreamStartupInProgress = false;

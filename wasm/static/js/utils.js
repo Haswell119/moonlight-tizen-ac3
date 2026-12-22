@@ -318,7 +318,7 @@ NvHTTP.prototype = {
         } else if (payload && typeof payload.code === 'string') {
           nativeError.symbolicCode = payload.code;
         }
-        return Promise.reject(nativeError);
+        return normalizeNativeHttpError(nativeError);
       }
       if (typeof payload.length !== 'number' || !isFinite(payload.length) ||
           Math.floor(payload.length) !== payload.length || payload.length < 0) {
@@ -327,7 +327,7 @@ NvHTTP.prototype = {
           'Native HTTP response declared an invalid byte length.');
         invalidLengthError.nativePayload = payload;
         if (typeof payload.code === 'number' && isFinite(payload.code)) invalidLengthError.code = payload.code;
-        return Promise.reject(invalidLengthError);
+        return normalizeNativeHttpError(invalidLengthError);
       }
       var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
       if (responseBuffer.byteLength !== payload.length) {
@@ -336,7 +336,7 @@ NvHTTP.prototype = {
           'Native HTTP response byte length does not match its declaration.');
         mismatchLengthError.nativePayload = payload;
         if (typeof payload.code === 'number' && isFinite(payload.code)) mismatchLengthError.code = payload.code;
-        return Promise.reject(mismatchLengthError);
+        return normalizeNativeHttpError(mismatchLengthError);
       }
       if (binaryResponse === true) return new Uint8Array(responseBuffer);
       var responseBytes = new Uint8Array(responseBuffer);
@@ -1638,7 +1638,10 @@ NvHTTP.prototype = {
               (typeof payload.error === 'string' ? payload.error : 'Native host pairing failed.')));
             pairingResponseError.nativePayload = payload;
             if (typeof payload.code === 'number' && isFinite(payload.code)) pairingResponseError.code = payload.code;
-            throw pairingResponseError;
+            var classifier = window.MoonlightBackendErrors;
+            throw classifier && typeof classifier.normalize === 'function'
+              ? classifier.normalize(pairingResponseError, 'HTTP_REQUEST_FAILED', 'WMP', 'pair')
+              : pairingResponseError;
           }
           return payload.serverCertPem;
         });

@@ -33,6 +33,9 @@ namespace MoonlightWmpHost
         // Native libgamestream HTTP state is process-global. Serialize HTTP
         // operations, while allowing cancel_request to interrupt an active call.
         private static readonly object NativeHttpGate = new object();
+        // Synchronizes global cancellation with the active native open_url call.
+        private static readonly object NativeHttpCancellationGate = new object();
+        private static bool _nativeHttpCancellableOperationActive;
         // The native TLS identity is process-local and must be restored after every WMP restart.
         private static bool _httpInitialized;
         private static readonly object NativeHttpActivityGate = new object();
@@ -1233,8 +1236,17 @@ namespace MoonlightWmpHost
             {
                 try
                 {
-                    engine.CancelRequest();
-                    Respond(appId, remotePort, id, "ok", "{\"cancelled\":true}");
+                    bool cancelled = false;
+                    lock (NativeHttpCancellationGate)
+                    {
+                        if (_nativeHttpCancellableOperationActive)
+                        {
+                            engine.CancelRequest();
+                            cancelled = true;
+                        }
+                    }
+                    Respond(appId, remotePort, id, "ok",
+                        "{\"cancelled\":" + (cancelled ? "true" : "false") + "}");
                 }
                 catch (Exception ex)
                 {
@@ -1328,16 +1340,6 @@ namespace MoonlightWmpHost
                             }
                             string url = urlArg;
                             string ppk = ppkArg;
-                            string timeoutMsValue = Arg(bundle, "timeoutMs");
-                            int timeoutMs = 5000;
-                            if (!String.IsNullOrEmpty(timeoutMsValue) &&
-                                (!TryInt(timeoutMsValue, out timeoutMs) ||
-                                 timeoutMs <= 0 || timeoutMs > 60000))
-                            {
-                                Respond(appId, remotePort, id, "error",
-                                    "{\"error\":\"invalid_request\"}");
-                                return;
-                            }
                             if (String.IsNullOrEmpty(url) || url.Length > 32768 ||
                                 (ppk != null && ppk.Length > 32768))
                             {
@@ -1345,57 +1347,49 @@ namespace MoonlightWmpHost
                                     "{\"error\":\"invalid_request\"}");
                                 return;
                             }
-                            // Match the WASM HTTP bridge's per-operation deadline (five
-                            // seconds by default; callers such as /applist pass ten seconds).
-                            // A per-request native context makes CURLOPT_TIMEOUT_MS effective
-                            // without cancelling a different request through the global flag.
-                            if (engine.CreateHttpRequestContext == null ||
-                                engine.OpenUrlWithContext == null ||
-                                engine.FreeHttpRequestContext == null)
-                            {
-                                Respond(appId, remotePort, id, "error",
-                                    "{\"error\":\"http_timeout_unavailable\"}");
-                                return;
-                            }
-                            IntPtr requestContext = engine.CreateHttpRequestContext();
-                            if (requestContext == IntPtr.Zero)
-                            {
-                                Respond(appId, remotePort, id, "error",
-                                    "{\"error\":\"http_context_creation_failed\"}");
-                                return;
-                            }
                             IntPtr output = IntPtr.Zero;
                             int outputLength = 0;
+                            int code;
+                            // Reset and publish the active operation atomically with
+                            // respect to cancel_request. JS owns the deadline and holds
+                            // its HTTP queue until this native call actually returns.
+                            lock (NativeHttpCancellationGate)
+                            {
+                                engine.ResetCancelRequest();
+                                _nativeHttpCancellableOperationActive = true;
+                            }
                             try
                             {
-                                int code = engine.OpenUrlWithContext(
-                                    url, ppk, requestContext, timeoutMs, out output, out outputLength);
-                                if (code != 0)
-                                {
-                                    Respond(appId, remotePort, id, "error",
-                                        "{\"error\":\"open_url_failed\",\"code\":" +
-                                        code.ToString(CultureInfo.InvariantCulture) + "}");
-                                    return;
-                                }
-                                if (outputLength < 0 || outputLength > 4 * 1024 * 1024 ||
-                                    (outputLength > 0 && output == IntPtr.Zero))
-                                {
-                                    Respond(appId, remotePort, id, "error",
-                                        "{\"error\":\"invalid_native_response\"}");
-                                    return;
-                                }
-                                byte[] bytes = new byte[outputLength];
-                                if (outputLength > 0) Marshal.Copy(output, bytes, 0, outputLength);
-                                string encoded = Convert.ToBase64String(bytes);
-                                Respond(appId, remotePort, id, "ok",
-                                    "{\"dataBase64\":" + JsonQuote(encoded) +
-                                    ",\"length\":" + outputLength.ToString(CultureInfo.InvariantCulture) + "}");
+                                code = engine.OpenUrl(url, ppk, out output, out outputLength);
                             }
                             finally
                             {
-                                if (output != IntPtr.Zero) engine.Free(output);
-                                engine.FreeHttpRequestContext(requestContext);
+                                lock (NativeHttpCancellationGate)
+                                    _nativeHttpCancellableOperationActive = false;
                             }
+                            if (code != 0)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"open_url_failed\",\"code\":" +
+                                    code.ToString(CultureInfo.InvariantCulture) + "}");
+                                if (output != IntPtr.Zero) engine.Free(output);
+                                return;
+                            }
+                            if (outputLength < 0 || outputLength > 4 * 1024 * 1024 ||
+                                (outputLength > 0 && output == IntPtr.Zero))
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"invalid_native_response\"}");
+                                if (output != IntPtr.Zero) engine.Free(output);
+                                return;
+                            }
+                            byte[] bytes = new byte[outputLength];
+                            if (outputLength > 0) Marshal.Copy(output, bytes, 0, outputLength);
+                            string encoded = Convert.ToBase64String(bytes);
+                            Respond(appId, remotePort, id, "ok",
+                                "{\"dataBase64\":" + JsonQuote(encoded) +
+                                ",\"length\":" + outputLength.ToString(CultureInfo.InvariantCulture) + "}");
+                            if (output != IntPtr.Zero) engine.Free(output);
                             return;
                         }
 

@@ -2412,11 +2412,22 @@ function isNativeOnlyBackendRequired() {
   return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
 }
 
+function normalizeMoonlightBackendError(error, fallbackCode, backend, stage) {
+  var classifier = window.MoonlightBackendErrors;
+  if (!classifier || typeof classifier.normalize !== 'function') return error;
+  return classifier.normalize(error, fallbackCode, backend, stage);
+}
+
 function nativeTransportResponsePayload(response, operation) {
   if (!response || response.status !== 'ok') {
     var payload = response && response.payload ? response.payload : {};
-    throw new Error('Native WMP ' + operation + ' failed' +
+    var nativeError = new Error('Native WMP ' + operation + ' failed' +
       (payload.error ? ': ' + payload.error : '.'));
+    nativeError.nativePayload = payload;
+    if (payload.code !== undefined) nativeError.code = Number(payload.code);
+    throw normalizeMoonlightBackendError(nativeError,
+      operation === 'HTTP request' ? 'HTTP_REQUEST_FAILED' : 'ENGINE_LOAD_FAILED',
+      'WMP', operation);
   }
   return response.payload || {};
 }
@@ -2444,7 +2455,9 @@ function dispatchNativeOnlyMessage(method, params) {
     return null;
   }
   if (!transport) {
-    return Promise.reject(new Error('The required native WMP application backend is unavailable.'));
+    return Promise.reject(normalizeMoonlightBackendError(
+      new Error('The required native WMP application backend is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'WMP', 'transport-lookup'));
   }
 
   switch (method) {
@@ -2456,18 +2469,28 @@ function dispatchNativeOnlyMessage(method, params) {
           throw new Error('Native WMP returned incomplete client credentials.');
         }
         return {cert: payload.certPem, privateKey: payload.keyPem};
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'make_cert');
       });
     case 'httpInit':
       if (typeof transport.httpInit !== 'function') break;
       return transport.httpInit(params[0], params[1], params[2]).then(function(response) {
         var payload = nativeTransportResponsePayload(response, 'HTTP initialization');
-        if (Number(payload.code) !== 0) throw new Error('Native WMP HTTP initialization was rejected.');
+        if (Number(payload.code) !== 0) {
+          var initError = new Error('Native WMP HTTP identity initialization was rejected.');
+          initError.nativePayload = payload;
+          throw normalizeMoonlightBackendError(initError, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init');
+        }
         return payload;
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init');
       });
     case 'openUrl':
       if (typeof transport.openUrl !== 'function') break;
       return transport.openUrl(params[0], params[1], params[3], params[4]).then(function(response) {
         return decodeNativeWmpHttpResponse(response, params[2] === true);
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url');
       });
     case 'pair':
       if (typeof transport.pair !== 'function') break;
@@ -2541,11 +2564,19 @@ var sendMessage = function(method, params) {
       _queuedPairing.canceled = true;
     }
     return new Promise(function(resolve, reject) {
-      const ret = SyncFunctions[method](...params);
-      if (ret.type === "resolve") {
-        resolve(ret.ret);
-      } else {
-        reject(ret.ret);
+      try {
+        const ret = SyncFunctions[method](...params);
+        if (ret.type === "resolve") {
+          resolve(ret.ret);
+        } else {
+          var fallbackCode = method === 'makeCert' || method === 'httpInit'
+            ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'ENGINE_LOAD_FAILED';
+          reject(normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method));
+        }
+      } catch (error) {
+        reject(normalizeMoonlightBackendError(error,
+          method === 'makeCert' || method === 'httpInit'
+            ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'ENGINE_LOAD_FAILED', 'WASM', method));
       }
     });
   } else if (method === 'openUrl') {
@@ -2566,7 +2597,7 @@ var sendMessage = function(method, params) {
                 isFinished = true;
                 console.warn('%c[messages.js, sendMessage]', 'color: gray;', 'Warning: HTTPS request timed out, canceling C++ HTTP request for URL:', url);
                 SyncFunctions['cancelRequest']();
-                reject(-1); // GS_FAILED
+                reject(normalizeMoonlightBackendError(-1, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
                 innerResolve();
               }
             }, timeout_ms);
@@ -2586,7 +2617,7 @@ var sendMessage = function(method, params) {
               if (!isFinished) {
                 isFinished = true;
                 if (timeoutId) clearTimeout(timeoutId);
-                reject(err);
+                reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
               }
               innerResolve();
             }

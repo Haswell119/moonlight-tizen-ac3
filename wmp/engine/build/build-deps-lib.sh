@@ -10,6 +10,11 @@ BPD=${BPD:?set BPD}
 OUT=${OUT:-./deps-build}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
+echo "========== Fetch pinned OpenSSL and cURL source revisions =========="
+if [[ ! -s "$BPD/openssl111/Configure" || ! -x "$BPD/curl759/buildconf" ]]; then
+  OUT="$BPD" bash "$HERE/fetch-backport-deps.sh"
+fi
+
 echo "========== Build legacy Tizen dependencies =========="
 WMP_BUILD_TARGET=legacy \
 WMP_MAX_GLIBC_VERSION=2.24 \
@@ -20,12 +25,7 @@ bash "$HERE/build-deps-lib-target.sh"
 echo "========== Prepare isolated Tizen 10 dependency inputs =========="
 T10_ENV="${WMP_TIZEN10_ENV:-/home/tizen/.wmp-tizen10-env}"
 test -s "$T10_ENV" || { echo "Missing Tizen 10 toolchain environment: $T10_ENV" >&2; exit 1; }
-# The image contains the legacy static crypto stack but deliberately does not
-# retain its source trees. Fetch the pinned upstream tags into the writable
-# build dependency area so Tizen 10 can build its own archives.
-if [[ ! -s "$BPD/openssl111/Configure" || ! -x "$BPD/curl759/buildconf" ]]; then
-  OUT="$BPD" bash "$HERE/fetch-backport-deps.sh"
-fi
+# The same immutable source revisions are rebuilt sequentially for Tizen 10 below.
 source "$T10_ENV"
 T10_CC="${WMP_TIZEN10_CC:?Tizen 10 compiler missing from environment}"
 T10_SYSROOT="${WMP_TIZEN10_SYSROOT:?Tizen 10 sysroot missing from environment}"

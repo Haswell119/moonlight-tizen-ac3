@@ -487,8 +487,8 @@ int ml_engine_network_test_run(const char *base_url_https, const char *uid_query
   result = ml_network_test_run(&config, &callbacks);
   pthread_mutex_lock(&g_network_test_gate);
   g_network_test_active_http = NULL;
-  pthread_mutex_unlock(&g_network_test_gate);
   http_request_context_free(ctx.http);
+  pthread_mutex_unlock(&g_network_test_gate);
   return result;
 }
 void ml_engine_network_test_prepare(void) {

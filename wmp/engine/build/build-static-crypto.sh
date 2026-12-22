@@ -7,29 +7,37 @@ set -euo pipefail
 : "${DEPS:?Set DEPS to the extracted Tizen ARM toolchain/sysroot}"
 : "${BPD:?Set BPD to the fetched backport-deps directory}"
 
-TOOLBIN="$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin"
+TOOLBIN="${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}"
 GCC="${WMP_ARM_CC:-$TOOLBIN/arm-linux-gnueabi-gcc}"
-AR="$TOOLBIN/arm-linux-gnueabi-ar"
-RANLIB="$TOOLBIN/arm-linux-gnueabi-ranlib"
-CROSS=arm-linux-gnueabi-
-PREFIX="$BPD/arm-static"
-ARCH="-mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp"
+AR="${WMP_ARM_AR:-$TOOLBIN/arm-linux-gnueabi-ar}"
+RANLIB="${WMP_ARM_RANLIB:-$TOOLBIN/arm-linux-gnueabi-ranlib}"
+CROSS="${WMP_ARM_CROSS_PREFIX:-${GCC%gcc}}"
+SYSROOT="${WMP_ARM_SYSROOT:-$DEPS/sysroot}"
+PREFIX="${WMP_CRYPTO_PREFIX:-$BPD/arm-static}"
+ARCH="${WMP_ARM_ARCH_FLAGS:--mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp}"
+HOST="${WMP_ARM_HOST:-arm-linux-gnueabi}"
 JOBS="${JOBS:-2}"
 
 for tool in "$GCC" "$AR" "$RANLIB"; do
   [[ -x "$tool" ]] || { echo "Missing ARM toolchain executable: $tool" >&2; exit 1; }
 done
 export PATH="$(dirname "$GCC"):$TOOLBIN:$PATH"
-export CC=gcc
-export AR=ar
-export RANLIB=ranlib
-export CFLAGS="$ARCH -O2 -fPIC"
-export CPPFLAGS="--sysroot=$DEPS/sysroot"
-export LDFLAGS="--sysroot=$DEPS/sysroot"
+export CC="$GCC"
+export AR="$AR"
+export RANLIB="$RANLIB"
+export CFLAGS="$ARCH -O2 -fPIC --sysroot=$SYSROOT"
+export CPPFLAGS="--sysroot=$SYSROOT"
+export LDFLAGS="--sysroot=$SYSROOT"
 
 mkdir -p "$PREFIX"
 
-echo "== OpenSSL 1.1.1d (static ARM libraries) =="
+# These source trees are reused sequentially for the two platform builds.
+# Remove generated objects/configuration so no archive can contain objects
+# left by a previous compiler or sysroot.
+if [[ -f "$BPD/openssl111/Makefile" ]]; then make -C "$BPD/openssl111" clean; fi
+if [[ -f "$BPD/curl759/Makefile" ]]; then make -C "$BPD/curl759" distclean || true; fi
+
+echo "== OpenSSL 1.1.1d (static ARM libraries: $PREFIX) =="
 cd "$BPD/openssl111"
 ./Configure linux-armv4 no-shared no-tests no-async no-engine \
   --cross-compile-prefix="$CROSS" \
@@ -48,9 +56,9 @@ echo "== cURL 7.59.0 (static, HTTP/HTTPS only, OpenSSL 1.1.1d) =="
 cd "$BPD/curl759"
 # The Git checkout omits release-generated Autotools files; recreate them.
 ./buildconf
-CC="$GCC" AR="$AR" RANLIB="$RANLIB" ./configure \
+CC="$GCC" AR="$AR" RANLIB="$RANLIB" CPPFLAGS="$CPPFLAGS" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" ./configure \
   --build="$(./config.guess)" \
-  --host=arm-linux-gnueabi \
+  --host="$HOST" \
   --prefix="$PREFIX" \
   --with-ssl="$PREFIX" \
   --disable-shared --enable-static \
@@ -66,5 +74,5 @@ make install
 test -s "$PREFIX/lib/libcurl.a"
 test -f "$PREFIX/include/curl/curl.h"
 
-echo "Static ARM crypto/network stack ready:"
+echo "Static ARM crypto/network stack ready for $("$GCC" -dumpmachine):"
 file "$PREFIX/lib/libcrypto.a" "$PREFIX/lib/libssl.a" "$PREFIX/lib/libcurl.a"

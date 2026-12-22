@@ -1712,7 +1712,7 @@ vm.runInNewContext(source, transportContext);
   };
   const failureLogStart = debugEntries.length;
   await assert.rejects(
-    window.ESPlusPlayerTransport.connect(),
+    window.ESPlusPlayerTransport.prepare(),
     /could not launch independent WMP supervisor: Application not found/
   );
   const launchFailureLog = JSON.stringify(debugEntries.slice(failureLogStart));
@@ -1729,7 +1729,7 @@ vm.runInNewContext(source, transportContext);
   remotePortNotReadyAttempts = 100;
   const retryStart = remotePortRequests;
   await assert.rejects(
-    window.ESPlusPlayerTransport.connect(),
+    window.ESPlusPlayerTransport.prepare(),
     /native control port is unavailable/
   );
   assert.strictEqual(

@@ -191,6 +191,14 @@
     return new Error('ESPlusPlayer transport: ' + message);
   }
 
+  function requiresNativeOnlyApplicationBackend() {
+    if (!global.MoonlightPlatformProbe ||
+        typeof global.MoonlightPlatformProbe.requiresNativeStreamingEngine !== 'function') {
+      throw makeError('Tizen native-only backend capability cannot be verified');
+    }
+    return global.MoonlightPlatformProbe.requiresNativeStreamingEngine() === true;
+  }
+
   // Every stream starts from a new ServiceApplication process. MessagePort
   // names are process-scoped, so a previous process must be fully gone before
   // the new process is launched and its ports are requested.
@@ -2450,6 +2458,13 @@
       return Promise.reject(makeError('connect rejected: use prepare() or startApplicationBackend() to authorize WMP startup'));
     },
     startApplicationBackend: function() {
+      try {
+        if (!requiresNativeOnlyApplicationBackend()) {
+          return Promise.reject(makeError('application-lifetime WMP is reserved for Tizen 5.0 and 5.5'));
+        }
+      } catch (platformError) {
+        return Promise.reject(platformError);
+      }
       if (applicationLifetimeActive) {
         return connect(false).then(function() {
           return request('probe_esplus');
@@ -2491,6 +2506,13 @@
     prepare: function() {
       // This explicit lifecycle entry point is the only way to authorize a
       // stream-scoped WMP process. It never grants application-backend rights.
+      try {
+        if (requiresNativeOnlyApplicationBackend() && !applicationLifetimeActive) {
+          return Promise.reject(makeError('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'));
+        }
+      } catch (platformError) {
+        return Promise.reject(platformError);
+      }
       sessionLifecycleActive = true;
       var connection = applicationLifetimeActive
         ? connect(false, 'application-scoped')
@@ -2595,6 +2617,9 @@
     request: request,
     makeCert: function() { return request('make_cert'); },
     setHttpIdentity: function(certPem, keyPem, uniqueId) {
+      if (!applicationLifetimeActive && !sessionLifecycleActive) {
+        return Promise.reject(makeError('HTTP identity rejected: no authorized WMP lifecycle is active'));
+      }
       return enqueueNativeHttp(function() {
         storeNativeHttpIdentity(certPem, keyPem, uniqueId);
         return true;

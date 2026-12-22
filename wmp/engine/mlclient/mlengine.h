@@ -14,7 +14,7 @@ extern "C" {
 
 typedef void (*ml_engine_network_test_progress_fn)(
     const ml_network_test_progress *progress, void *userdata);
-int ml_engine_network_test_run(const char *base_url_https, const char *uid_query,
+int ml_engine_network_test_run(const char *base_url_https, const char *unique_id,
                                const char *ppk, unsigned int duration_ms,
                                ml_engine_network_test_progress_fn progress,
                                void *progress_userdata);

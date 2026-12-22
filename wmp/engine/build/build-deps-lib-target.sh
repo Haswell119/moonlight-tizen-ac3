@@ -33,7 +33,10 @@ for p in "$HERE"/common-c-patches/*.patch; do
   fi
 done
 
-OUT=${OUT:-./deps-build}; mkdir -p "$OUT/obj" "$OUT/gs" "$OUT/shim"
+OUT=${OUT:-./deps-build}
+case "$OUT" in ""|"/"|".") echo "Unsafe dependency output directory: $OUT" >&2; exit 1 ;; esac
+rm -rf "$OUT/obj" "$OUT/gs" "$OUT/shim" "$OUT/linktest" "$OUT/linktest.c" "$OUT/linktest.o" "$OUT/.wmp-deps-manifest"
+mkdir -p "$OUT/obj" "$OUT/gs" "$OUT/shim"
 TARGET="${WMP_BUILD_TARGET:-legacy}"
 MAX_GLIBC_VERSION="${WMP_MAX_GLIBC_VERSION:-2.24}"
 ARCH="${WMP_ARM_ARCH_FLAGS:--mcpu=cortex-a53 -mfpu=neon-vfpv4 -mfloat-abi=softfp}"

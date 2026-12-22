@@ -546,6 +546,10 @@ NvHTTP.prototype = {
         finishPoll();
         return;
       }
+      if (DEBUG_MODE) {
+        console.warn('%c[utils.js, pollServer]', 'color: orange;',
+          'Host address selection failed; original per-address errors are retained:', candidateFailures);
+      }
       if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100) {
         // refreshServerInfoAtAddress() already updated the shared reachability
         // state. Only -101 changes paired=false; -100 is a server-key pin

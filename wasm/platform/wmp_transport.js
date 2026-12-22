@@ -1467,7 +1467,7 @@
     if (authorization === 'persistent-or-session' && !applicationLifetimeActive &&
         !applicationBackendStarting && !sessionLifecycleActive)
       throw makeError(command + ' rejected: HTTP is available only through the persistent backend or an authorized WMP session');
-    if (authorization === 'session' && !applicationLifetimeActive && !sessionLifecycleActive)
+    if (authorization === 'session' && !sessionLifecycleActive)
       throw makeError(command + ' rejected: no authorized WMP session lifecycle is active');
     if (authorization === 'diagnostic' && !applicationLifetimeActive && !applicationBackendStarting &&
         !sessionLifecycleActive && !applicationShutdownInProgress)
@@ -1611,6 +1611,7 @@
       if (applicationLifetimeActive) {
         // Keep the persistent application backend and its trusted channel
         // intact; only this session attempt has failed.
+        sessionLifecycleActive = false;
         throw error;
       }
 
@@ -2740,7 +2741,7 @@
       // reconnect or launch WMP when startup failed before a session was accepted.
       startSessionAccepted = false;
       if (!sessionAcceptedForRelease) {
-        if (!applicationLifetimeActive) sessionLifecycleActive = false;
+        sessionLifecycleActive = false;
         return Promise.resolve({
           status: 'ok',
           payload: {released: false}
@@ -2749,7 +2750,7 @@
       return request('release_session').then(function(response) {
         if (response && response.status === 'ok') {
           sessionAcceptedForRelease = false;
-          if (!applicationLifetimeActive) sessionLifecycleActive = false;
+          sessionLifecycleActive = false;
         }
         return response;
       });
@@ -2785,7 +2786,7 @@
     syncGamepads: syncNativeGamepads,
     close: function() {
       resetGamepadShortcutState();
-      if (!applicationLifetimeActive) sessionLifecycleActive = false;
+      sessionLifecycleActive = false;
       close();
     }
   };

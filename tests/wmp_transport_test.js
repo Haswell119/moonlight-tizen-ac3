@@ -167,7 +167,7 @@ assert.throws(function() {
   'platforms older than the supported range must not select an arbitrary backend');
 assert.throws(function() {
   getPlatformProbeInfo('10.1.0').getEngineVariant();
-}, /Unsupported Tizen platform version/,
+}, /native WMP engine ABI is not supported/,
   'unverified Tizen minor releases must fail closed');
 assert.ok(wmpTransport.includes('requestParameters.engineVariant = global.MoonlightPlatformProbe.getEngineVariant()') &&
   hostProtocol.includes('value.EngineVariant = Arg(bundle, "engineVariant")') &&

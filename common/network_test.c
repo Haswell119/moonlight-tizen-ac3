@@ -288,6 +288,9 @@ int ml_network_test_run(const ml_network_test_config *config,
         if (rc == 0) {
             s.baseline_ids[s.baseline_count++] = s.app_ids[i];
             s.baseline_bytes += bytes;
+        } else if (rc == 1 && cancelled(&s)) {
+            rc = 1;
+            break;
         } else {
             ++s.baseline_errors;
             rc = 0;

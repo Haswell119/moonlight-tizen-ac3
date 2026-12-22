@@ -24,6 +24,9 @@
   var connectPromise = null;
   var connectionReady = false;
   var applicationLifetimeActive = false;
+  var applicationBackendStarting = false;
+  var applicationShutdownInProgress = false;
+  var sessionLifecycleActive = false;
   var supervisorLifecycleMode = 'session-scoped';
   var supervisorEngineVariant = null;
   var supervisorConfiguredResolve = null;
@@ -1431,9 +1434,51 @@
     pollStartupDiagnosticLogs();
   }
 
+  function getCommandAuthorization(command) {
+    if (command === 'make_cert' || command === 'http_init' ||
+        command === 'pair' || command === 'stun' ||
+        command === 'wake_on_lan' || command === 'probe_host') return 'persistent';
+    if (command === 'open_url') return 'persistent-or-session';
+    if (command === 'start_session' || command === 'stop_session' ||
+        command === 'toggle_stats' || command === 'get_surround_upmix_status' ||
+        command === 'set_surround_upmix_enabled') return 'session';
+    if (command === 'release_session' || command === 'cancel_request') return 'cleanup';
+    if (command === 'ping' || command === 'get_status' ||
+        command === 'get_new_logs' || command === 'probe_esplus') return 'diagnostic';
+    if (command === 'set_app_lifetime') return 'application-startup';
+    if (command === 'shutdown_app') return 'application-shutdown';
+    return null;
+  }
+
+  function authorizeCommand(command) {
+    var authorization = getCommandAuthorization(command);
+    if (!authorization) throw makeError('command is not exposed by the authorized transport contract: ' + command);
+    var connected = connectionReady && !!remotePort && !!localPort;
+    if (!connected) throw makeError(command + ' rejected: WMP is not already connected; implicit service startup is disabled');
+    if (authorization === 'persistent' && !applicationLifetimeActive && !applicationBackendStarting)
+      throw makeError(command + ' rejected: persistent-backend operations require an explicitly started application-lifetime WMP backend');
+    if (authorization === 'persistent-or-session' && !applicationLifetimeActive &&
+        !applicationBackendStarting && !sessionLifecycleActive)
+      throw makeError(command + ' rejected: HTTP is available only through the persistent backend or an authorized WMP session');
+    if (authorization === 'session' && !applicationLifetimeActive && !sessionLifecycleActive)
+      throw makeError(command + ' rejected: no authorized WMP session lifecycle is active');
+    if (authorization === 'diagnostic' && !applicationLifetimeActive && !applicationBackendStarting &&
+        !sessionLifecycleActive && !applicationShutdownInProgress)
+      throw makeError(command + ' rejected: no authorized WMP lifecycle is active');
+    if (authorization === 'application-startup' && !applicationBackendStarting)
+      throw makeError(command + ' rejected: application backend startup was not explicitly requested');
+    if (authorization === 'application-shutdown' && (!applicationShutdownInProgress || !applicationLifetimeActive))
+      throw makeError(command + ' rejected: application backend shutdown was not explicitly requested');
+  }
+
   function request(command, payload) {
     if (typeof command !== 'string' || !command) {
       return Promise.reject(makeError('command must be a non-empty string'));
+    }
+    try {
+      authorizeCommand(command);
+    } catch (authorizationError) {
+      return Promise.reject(authorizationError);
     }
 
     var engineCommands = command === 'start_session' ||
@@ -1494,7 +1539,7 @@
       (command === 'make_cert' || command === 'http_init' ||
        command === 'cancel_request' ? 10000 : undefined));
 
-    return connect(false).then(function() {
+    return Promise.resolve().then(function() {
       if (command === 'start_session') {
         startSessionPending = true;
         startSessionAccepted = false;
@@ -1549,6 +1594,13 @@
         error: errorDetails(error)
       });
       if (command !== 'start_session') throw error;
+
+      // A failed session start must not tear down the persistent Tizen 5.x
+      // application backend. Only a stream-scoped WMP process is disposable.
+      if (applicationLifetimeActive) {
+        close();
+        throw error;
+      }
 
       // A failed readiness check or rejected start request must not leave the
       // just-launched service process behind as a partial startup.
@@ -2389,7 +2441,11 @@
   global.addEventListener('esplusgamepadstate', onGamepadState);
 
   global.ESPlusPlayerTransport = {
-    connect: connect,
+    // Public connect is observational: only explicit lifecycle methods launch WMP.
+    connect: function() {
+      if (connectionReady && connectPromise) return connectPromise;
+      return Promise.reject(makeError('connect rejected: use prepare() or startApplicationBackend() to authorize WMP startup'));
+    },
     startApplicationBackend: function() {
       if (applicationLifetimeActive) {
         return connect(false).then(function() {
@@ -2398,12 +2454,17 @@
       }
       if (applicationBackendStartPromise) return applicationBackendStartPromise;
 
+      applicationBackendStarting = true;
       var startOperation = connect(true, 'application-scoped').then(function() {
         return request('set_app_lifetime', {persistent: true});
       }).then(function() {
         applicationLifetimeActive = true;
         return request('probe_esplus');
-      }).then(validatePreflightStatus).catch(function(error) {
+      }).then(validatePreflightStatus).then(function(status) {
+        applicationBackendStarting = false;
+        return status;
+      }).catch(function(error) {
+        applicationBackendStarting = false;
         var cleanup = applicationLifetimeActive
           ? global.ESPlusPlayerTransport.shutdownApplicationBackend()
           : global.ESPlusPlayerTransport.abortPreparedStartup();
@@ -2425,13 +2486,18 @@
       return applicationBackendStartPromise;
     },
     prepare: function() {
-      // A native-only Tizen 5.x app owns WMP for its whole lifetime; streaming
-      // preparation must reuse that process. Tizen 6+ keeps the stream-scoped
-      // fresh-process behavior used by the optional native streaming engine.
-      var connection = applicationLifetimeActive ? connect(false, 'application-scoped') : connect(true, 'session-scoped');
+      // This explicit lifecycle entry point is the only way to authorize a
+      // stream-scoped WMP process. It never grants application-backend rights.
+      sessionLifecycleActive = true;
+      var connection = applicationLifetimeActive
+        ? connect(false, 'application-scoped')
+        : connect(true, 'session-scoped');
       return connection.then(function() {
         return request('probe_esplus');
-      }).then(validatePreflightStatus);
+      }).then(validatePreflightStatus).catch(function(error) {
+        if (!applicationLifetimeActive) sessionLifecycleActive = false;
+        throw error;
+      });
     },
     shutdownApplicationBackend: function() {
       if (applicationShutdownPromise) return applicationShutdownPromise;
@@ -2446,7 +2512,9 @@
         return global.ESPlusPlayerTransport.abortPreparedStartup();
       }
 
+      applicationShutdownInProgress = true;
       applicationShutdownPromise = request('shutdown_app').then(function() {
+        applicationShutdownInProgress = false;
         applicationLifetimeActive = false;
         applicationBackendStartPromise = null;
         supervisorLifecycleMode = 'session-scoped';
@@ -2456,6 +2524,7 @@
         applicationShutdownPromise = null;
         return true;
       }, function(error) {
+        applicationShutdownInProgress = false;
         applicationLifetimeActive = false;
         applicationBackendStartPromise = null;
         supervisorLifecycleMode = 'session-scoped';
@@ -2469,6 +2538,8 @@
       return applicationLifetimeActive;
     },
     abortPreparedStartup: function() {
+      // Cleanup never grants permission to start or recover WMP.
+      if (!applicationLifetimeActive) sessionLifecycleActive = false;
       // A failed stream startup must release only its session when WMP belongs
       // to the whole app. The process and native engine remain available.
       if (applicationLifetimeActive) {
@@ -2640,12 +2711,18 @@
       // A released session must never accept further control input. Do not
       // reconnect or launch WMP when startup failed before a session was accepted.
       startSessionAccepted = false;
-      if (!sessionAcceptedForRelease) return Promise.resolve({
-        status: 'ok',
-        payload: {released: false}
-      });
+      if (!sessionAcceptedForRelease) {
+        if (!applicationLifetimeActive) sessionLifecycleActive = false;
+        return Promise.resolve({
+          status: 'ok',
+          payload: {released: false}
+        });
+      }
       return request('release_session').then(function(response) {
-        if (response && response.status === 'ok') sessionAcceptedForRelease = false;
+        if (response && response.status === 'ok') {
+          sessionAcceptedForRelease = false;
+          if (!applicationLifetimeActive) sessionLifecycleActive = false;
+        }
         return response;
       });
     },
@@ -2680,6 +2757,7 @@
     syncGamepads: syncNativeGamepads,
     close: function() {
       resetGamepadShortcutState();
+      if (!applicationLifetimeActive) sessionLifecycleActive = false;
       close();
     }
   };

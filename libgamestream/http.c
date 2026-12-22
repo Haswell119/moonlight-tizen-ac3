@@ -171,7 +171,7 @@ static int _progress_callback(void *clientp, double dltotal, double dlnow, doubl
 }
 
 static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA data,
-                                 HTTP_REQUEST_CONTEXT* context, int timeout_ms,
+                                 HTTP_REQUEST_CONTEXT* context, int connect_timeout_ms, int timeout_ms,
                                  int reset_global_cancel) {
   int ret;
   CURL *curl;
@@ -207,11 +207,9 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, _progress_callback);
-  if (context != NULL) {
-    curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, context);
-    if (timeout_ms > 0) {
-      curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout_ms);
-    }
+  if (context != NULL) curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, context);
+  if (timeout_ms > 0) {
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout_ms);
   }
   *tls_client_certificate_rejected = 0;
   curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, *sslctx_function);
@@ -223,7 +221,8 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
   }
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS,
+                   (long)(connect_timeout_ms > 0 ? connect_timeout_ms : 3000));
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_ENABLE_ALPN, 0L);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, data);
@@ -340,17 +339,24 @@ cleanup:
 }
 
 int http_request(const char* url, const char* ppkstr, PHTTP_DATA data) {
-  return http_request_internal(url, ppkstr, data, NULL, 0, 1);
+  return http_request_internal(url, ppkstr, data, NULL, 3000, 0, 1);
 }
 
 int http_request_with_global_cancel(const char* url, const char* ppkstr, PHTTP_DATA data) {
-  return http_request_internal(url, ppkstr, data, NULL, 0, 0);
+  return http_request_internal(url, ppkstr, data, NULL, 3000, 0, 0);
+}
+
+int http_request_with_global_cancel_timeouts(const char* url, const char* ppkstr, PHTTP_DATA data,
+                                             int connect_timeout_ms, int request_timeout_ms) {
+  if (connect_timeout_ms <= 0 || request_timeout_ms <= 0 || connect_timeout_ms > request_timeout_ms)
+    return GS_INVALID;
+  return http_request_internal(url, ppkstr, data, NULL, connect_timeout_ms, request_timeout_ms, 0);
 }
 
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
                               HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
   if (context == NULL) return GS_INVALID;
-  return http_request_internal(url, ppkstr, data, context, timeout_ms, 0);
+  return http_request_internal(url, ppkstr, data, context, 3000, timeout_ms, 0);
 }
 
 PHTTP_DATA http_create_data() {

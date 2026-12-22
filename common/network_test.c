@@ -254,7 +254,7 @@ static int download_asset(test_state *s, uint32_t app_id,
     int rc;
     snprintf(query, sizeof(query), "appid=%u&AssetType=2&AssetIdx=0", app_id);
     url = make_url(s, "appasset", query);
-    if (!url) return ML_NET_ERR_MEMORY;
+    if (!url) return ML_NET_ERR_URL;
     rc = perform_request(s, url, 0, &response);
     free(url);
     if (rc != 0) {
@@ -308,7 +308,7 @@ int ml_network_test_run(const ml_network_test_config *config,
         duration = ML_NETWORK_TEST_MIN_DURATION_MS;
 
     url = make_url(&s, "applist", NULL);
-    if (!url) { rc = ML_NET_ERR_MEMORY; goto done; }
+    if (!url) { rc = ML_NET_ERR_URL; goto done; }
     rc = perform_request(&s, url, 1, &response);
     free(url); url = NULL;
     if (rc != 0) {
@@ -395,6 +395,8 @@ done:
             ? "The required data could not be retrieved from the host. The test has been aborted."
             : rc == ML_NET_ERR_MEMORY
             ? "Not enough memory to run the network test."
+            : rc == ML_NET_ERR_URL
+            ? "Could not construct a request for the host."
             : "The network test could not be completed.";
         emit(&s, ML_NETWORK_TEST_EVENT_FAILED, 1, 0, rc, message, 0);
     }

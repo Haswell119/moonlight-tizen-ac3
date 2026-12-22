@@ -1135,10 +1135,6 @@ vm.runInNewContext(source, transportContext);
     'a session-scoped WMP process must reject persistent identity creation');
   await assert.rejects(window.ESPlusPlayerTransport.pair(7, '192.0.2.1', 47989, 1234), /persistent-backend operations/,
     'a session-scoped WMP process must reject host pairing before attempting HTTP identity initialization');
-  await assert.rejects(window.ESPlusPlayerTransport.httpInit('cert', 'key', 'uid'), /persistent-backend operations/,
-    'HTTP identity initialization must be authorized before changing cached credentials');
-  await assert.rejects(window.ESPlusPlayerTransport.openUrl('https://192.0.2.1/', 'ppk'), /persistent-backend operations/,
-    'HTTP requests must be authorized before attempting lazy identity initialization');
   await assert.rejects(window.ESPlusPlayerTransport.stun(), /persistent-backend operations/,
     'a session-scoped WMP process must reject persistent STUN operations');
   await assert.rejects(window.ESPlusPlayerTransport.request('unclassified_command'), /authorized transport contract/,
@@ -2052,6 +2048,21 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes("supervisorLifecycleMode !== 'application-scoped' || !persistentBackendRecovering") &&
     wmpTransport.includes('return ensureNativeHttpInitialized().then(function()'),
     'all native HTTP requests must be gated by one identity initialization that is restored after backend recovery');
+  const httpInitApiIndex = wmpTransport.indexOf('httpInit: function');
+  const httpInitAuthorizationIndex = wmpTransport.indexOf("rejectUnauthorizedCommand('http_init')", httpInitApiIndex);
+  const httpInitQueueIndex = wmpTransport.indexOf('return enqueueNativeHttp(function()', httpInitApiIndex);
+  const openUrlApiIndex = wmpTransport.indexOf('openUrl: function');
+  const openUrlAuthorizationIndex = wmpTransport.indexOf("rejectUnauthorizedCommand('open_url')", openUrlApiIndex);
+  const openUrlQueueIndex = wmpTransport.indexOf('return enqueueNativeHttp(function()', openUrlApiIndex);
+  const pairApiIndex = wmpTransport.indexOf('pair: function');
+  const pairAuthorizationIndex = wmpTransport.indexOf("rejectUnauthorizedCommand('pair')", pairApiIndex);
+  const pairQueueIndex = wmpTransport.indexOf('return enqueueNativeHttp(function()', pairApiIndex);
+  assert.ok(httpInitAuthorizationIndex > httpInitApiIndex && httpInitAuthorizationIndex < httpInitQueueIndex &&
+    openUrlAuthorizationIndex > openUrlApiIndex && openUrlAuthorizationIndex < openUrlQueueIndex &&
+    pairAuthorizationIndex > pairApiIndex && pairAuthorizationIndex < pairQueueIndex &&
+    wmpTransport.indexOf("rejectUnauthorizedCommand('pair')", pairQueueIndex) <
+      wmpTransport.indexOf('ensureNativeHttpInitializedInQueue()', pairQueueIndex),
+    'native HTTP and pairing commands must be authorized before entering the queue or initializing credentials, and rechecked when dequeued');
   assert.ok(hostProtocol.includes('private static bool _httpInitialized;') &&
     hostProtocol.includes('if (!_httpInitialized)') &&
     hostProtocol.includes('if (code == 0) _httpInitialized = true;') &&

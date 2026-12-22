@@ -9,10 +9,16 @@
 var common = (function() {
   var wasmModuleStarted = false;
 
-  // Stable JavaScript-facing backend error contract. Native engines retain their
-  // own codes; this layer classifies failures without erasing their diagnostics.
+  // Canonical JavaScript-facing backend error contract.
+  //
+  // IMPORTANT: normalization is metadata enrichment, never error translation.
+  // The original numeric code, descriptive message, payload, cause, stack and
+  // backend-specific fields must remain available. In particular, "code" is
+  // NEVER used for a category string: consumers may rely on it being numeric.
+  // Symbolic native identifiers (for example payload.error) live in
+  // symbolicCode/nativePayload and category is separate diagnostic metadata.
   window.MoonlightBackendErrors = window.MoonlightBackendErrors || (function() {
-    var codes = {
+    var categories = {
       BACKEND_UNAVAILABLE: 'BACKEND_UNAVAILABLE',
       HTTP_IDENTITY_NOT_INITIALIZED: 'HTTP_IDENTITY_NOT_INITIALIZED',
       ENGINE_LOAD_FAILED: 'ENGINE_LOAD_FAILED',
@@ -20,66 +26,116 @@ var common = (function() {
       HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED'
     };
 
-    function create(code, backend, stage, message, cause, nativeCode, nativePayload) {
-      var error = new Error(message || code);
+    function getCode(error) {
+      if (typeof error === 'number' && isFinite(error)) return error;
+      if (!error || typeof error !== 'object') return undefined;
+      if (typeof error.code === 'number' && isFinite(error.code)) return error.code;
+      if (typeof error.nativeCode === 'number' && isFinite(error.nativeCode)) return error.nativeCode;
+      if (error.nativePayload && typeof error.nativePayload.code === 'number' &&
+          isFinite(error.nativePayload.code)) return error.nativePayload.code;
+      return undefined;
+    }
+
+    function create(category, backend, stage, message, cause, nativeCode, nativePayload) {
+      var error = new Error(message === undefined || message === null ? '' : String(message));
       error.name = 'MoonlightBackendError';
-      error.code = codes[code] || codes.ENGINE_LOAD_FAILED;
+      error.category = categories[category] || category || 'BACKEND_UNAVAILABLE';
       error.backend = backend || 'unknown';
       error.stage = stage || null;
+      if (typeof nativeCode === 'number' && isFinite(nativeCode)) error.code = nativeCode;
       if (cause !== undefined) error.cause = cause;
       if (nativeCode !== undefined && nativeCode !== null) error.nativeCode = nativeCode;
       if (nativePayload !== undefined && nativePayload !== null) error.nativePayload = nativePayload;
       return error;
     }
 
-    function normalize(error, fallbackCode, backend, stage) {
-      if (error && codes[error.code]) return error;
-      var payload = error && error.nativePayload ? error.nativePayload :
-        (error && typeof error === 'object' ? error : {});
-      var nativeError = String(payload.error || '');
-      var message = error && error.message ? error.message : String(error);
-      var text = (nativeError + ' ' + message).toLowerCase();
-      var code = fallbackCode || 'ENGINE_LOAD_FAILED';
+    function normalize(error, fallbackCategory, backend, stage) {
+      // Idempotence matters: several transport layers enrich the same failure.
+      if (error && error.name === 'MoonlightBackendError' &&
+          error.__moonlightBackendError === true) return error;
+
+      var sourceObject = error && typeof error === 'object' ? error : null;
+      var payload = sourceObject && sourceObject.nativePayload &&
+        typeof sourceObject.nativePayload === 'object'
+          ? sourceObject.nativePayload : {};
+      var sourceCode = getCode(error);
+      var symbolicCode = sourceObject && typeof sourceObject.code === 'string'
+        ? sourceObject.code
+        : (payload && typeof payload.code === 'string' ? payload.code : undefined);
+      var nativeError = typeof payload.error === 'string' ? payload.error : '';
+      var message = sourceObject && typeof sourceObject.message === 'string'
+        ? sourceObject.message
+        : (typeof error === 'string' ? error : String(error));
+      var text = (nativeError + ' ' + (symbolicCode || '') + ' ' + message).toLowerCase();
+      var category = fallbackCategory || 'BACKEND_UNAVAILABLE';
 
       if (/native_engine_unavailable|engine_unavailable|native engine.*unavailable|engine.*unavailable|engine load|library.*load/.test(text)) {
-        code = 'ENGINE_LOAD_FAILED';
+        category = 'ENGINE_LOAD_FAILED';
       } else if (/http_not_initialized|http_identity_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
-        code = 'HTTP_IDENTITY_NOT_INITIALIZED';
+        category = 'HTTP_IDENTITY_NOT_INITIALIZED';
       } else if (nativeError === 'http_init_failed' && typeof payload.code === 'number' &&
                  payload.code < 0 && payload.code !== -3) {
-        code = 'BACKEND_UNAVAILABLE';
+        category = 'BACKEND_UNAVAILABLE';
       } else if (/make_cert_failed|http_init_failed|certificate|private key|certificat/.test(text)) {
-        code = 'CERTIFICATE_INITIALIZATION_FAILED';
+        category = 'CERTIFICATE_INITIALIZATION_FAILED';
       } else if (/open_url_failed|http request|https request/.test(text) ||
-                 typeof error === 'number' || (error && typeof error.code === 'number')) {
-        code = 'HTTP_REQUEST_FAILED';
+                 sourceCode !== undefined) {
+        category = 'HTTP_REQUEST_FAILED';
       } else if (/backend.*unavailable|transport.*unavailable|service.*unavailable|service.*not ready|messageport|could not send command|control port|remote port|no authorized .*lifecycle/.test(text) ||
                  (stage !== 'open_url' && /response timed out/.test(text))) {
-        code = 'BACKEND_UNAVAILABLE';
+        category = 'BACKEND_UNAVAILABLE';
       }
 
-      var nativeCode = payload.code;
-      if (nativeCode === undefined && error && typeof error.code === 'number') nativeCode = error.code;
-      if (nativeCode === undefined && typeof error === 'number') nativeCode = error;
-      return create(code, backend, stage, message, error, nativeCode, payload);
+      // Copy every own source field before adding metadata. This retains fields
+      // unknown to this layer as well as native diagnostics added in the future.
+      var normalized = new Error(message);
+      if (sourceObject) {
+        var propertyNames = Object.getOwnPropertyNames(sourceObject);
+        for (var i = 0; i < propertyNames.length; i++) {
+          var property = propertyNames[i];
+          if (property === 'message' || property === 'stack' || property === 'name' ||
+              property === 'code') continue;
+          try { normalized[property] = sourceObject[property]; } catch (copyError) {}
+        }
+        if (sourceObject.stack) normalized.stack = sourceObject.stack;
+      }
+      normalized.name = 'MoonlightBackendError';
+      normalized.__moonlightBackendError = true;
+      normalized.category = categories[category] || category;
+      normalized.backend = backend || (sourceObject && sourceObject.backend) || 'unknown';
+      normalized.stage = stage || (sourceObject && sourceObject.stage) || null;
+      // Preserve numeric identity exactly. Never replace it with category text.
+      if (sourceCode !== undefined) {
+        normalized.code = sourceCode;
+        normalized.nativeCode = sourceCode;
+      } else {
+        try { delete normalized.code; } catch (deleteError) {}
+        if (symbolicCode !== undefined) normalized.symbolicCode = symbolicCode;
+      }
+      if (payload && Object.keys(payload).length) normalized.nativePayload = payload;
+      if (sourceObject && sourceObject.cause !== undefined) normalized.cause = sourceObject.cause;
+      normalized.originalError = error;
+      return normalized;
     }
 
     function record(error) {
       window.MOONLIGHT_LAST_BACKEND_ERROR = error;
       if (window.console && typeof window.console.error === 'function') {
         window.console.error('[Moonlight backend]', {
-          code: error && error.code,
+          code: getCode(error),
+          category: error && error.category,
           backend: error && error.backend,
           stage: error && error.stage,
-          nativeCode: error && error.nativeCode,
+          symbolicCode: error && error.symbolicCode,
           message: error && error.message,
+          nativePayload: error && error.nativePayload,
           cause: error && error.cause
         });
       }
       return error;
     }
 
-    return {codes: codes, create: create, normalize: normalize, record: record};
+    return {categories: categories, create: create, normalize: normalize, getCode: getCode, record: record};
   })();
 
   function isNativeOnlyPlatform() {

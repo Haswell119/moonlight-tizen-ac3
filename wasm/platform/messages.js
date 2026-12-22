@@ -278,8 +278,8 @@ const AsyncFunctions = {
   // url, ppk, binaryResponse, connectTimeoutMs, requestTimeoutMs
   'openUrl': (id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs) =>
     Module.openUrl(id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs),
-  'networkTest': (id, token, baseUrl, uidQuery, ppk, durationMs) =>
-    Module.networkTest(id, token, baseUrl, uidQuery, ppk, durationMs),
+  'networkTest': (id, token, baseUrl, uniqueId, ppk, durationMs) =>
+    Module.networkTest(id, token, baseUrl, uniqueId, ppk, durationMs),
   // no parameters
   'STUN': (...args) => Module.stun(...args),
   // serverMajorVersion, address, httpPort, randomNumber

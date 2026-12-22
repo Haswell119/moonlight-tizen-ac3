@@ -333,6 +333,9 @@ import sys, zipfile
 import xml.etree.ElementTree as ET
 with zipfile.ZipFile(sys.argv[1]) as package:
     names = set(package.namelist())
+    pdb_files = sorted(name for name in names if name.lower().endswith(".pdb"))
+    if pdb_files:
+        raise SystemExit("WMP TPK contains forbidden debug symbol files: " + ", ".join(pdb_files))
     required = {"bin/MoonlightHost.dll", "res/lib/libmlengine_legacy.so", "res/lib/libmlengine_tizen10.so", "shared/res/WmpService.png", "tizen-manifest.xml"}
     missing = sorted(required - names)
     if missing:
@@ -554,6 +557,9 @@ from pathlib import Path, PurePosixPath
 package_path, service_tpk_path, wmp_tpk_path, source_path = map(Path, sys.argv[1:])
 with zipfile.ZipFile(package_path) as package, zipfile.ZipFile(service_tpk_path) as service, zipfile.ZipFile(wmp_tpk_path) as wmp:
     names = set(package.namelist())
+    pdb_files = sorted(name for name in names if name.lower().endswith(".pdb"))
+    if pdb_files:
+        raise SystemExit("Final signed hybrid WGT contains forbidden debug symbol files: " + ", ".join(pdb_files))
     service_names = set(service.namelist())
     wmp_names = set(wmp.namelist())
     # Tizen Core's hybrid packer expands the referenced service TPK

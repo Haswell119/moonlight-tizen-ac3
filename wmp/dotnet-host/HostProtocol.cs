@@ -1251,7 +1251,7 @@ namespace MoonlightWmpHost
                     !String.IsNullOrEmpty(id))
                 {
                     RespondChunked(appId, remotePort, id, "error",
-                        "{\\"error\\":\\"message_dispatch_failed\\",\\"message\\":" +
+                        "{\"error\":\"message_dispatch_failed\",\"message\":" +
                         JsonQuote(ex.ToString()) + "}");
                 }
             }

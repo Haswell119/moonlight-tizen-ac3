@@ -1950,6 +1950,7 @@ vm.runInNewContext(source, transportContext);
   const dependencyBuildWrapper = fs.readFileSync(path.join(__dirname, '../wmp/engine/build/build-deps-lib.sh'), 'utf8');
   const dependencyBuildTarget = fs.readFileSync(path.join(__dirname, '../wmp/engine/build/build-deps-lib-target.sh'), 'utf8');
   const staticCryptoBuild = fs.readFileSync(path.join(__dirname, '../wmp/engine/build/build-static-crypto.sh'), 'utf8');
+  const armFfmpegBuild = fs.readFileSync(path.join(__dirname, '../scripts/build-ffmpeg-arm.sh'), 'utf8');
   assert.ok(dependencyBuildWrapper.includes('WMP_BUILD_TARGET=legacy') &&
     dependencyBuildWrapper.includes('WMP_BUILD_TARGET=tizen10') &&
     dependencyBuildWrapper.includes('OUT="${OUT}-tizen10"') &&
@@ -1971,6 +1972,11 @@ vm.runInNewContext(source, transportContext);
     buildEngineScript.includes('sysroot_libc_sha256='),
     'each engine must reject dependency objects and archives from the other platform');
 
+  assert.ok(armFfmpegBuild.includes('.ffmpeg-build-manifest') &&
+    armFfmpegBuild.includes('COMPILER_SHA256') &&
+    armFfmpegBuild.includes('SYSROOT_LIBC_SHA256') &&
+    armFfmpegBuild.includes('OPUS_TREE_SHA'),
+    'native FFmpeg caches must be invalidated when compiler, sysroot or vendored Opus sources change');
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {
   console.error(error);

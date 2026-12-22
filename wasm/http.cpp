@@ -75,7 +75,7 @@ LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) 
   if (!certStr || !keyStr || !*certStr || !*keyStr) return LoadResult::CertErr;
 
   BIO* bio = BIO_new_mem_buf((void*)certStr, -1);
-  if (!bio) return LoadResult::CertErr;
+  if (!bio) return LoadResult::MemoryErr;
   X509* cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
   BIO_free_all(bio);
   if (!cert) return LoadResult::CertErr;
@@ -83,7 +83,7 @@ LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) 
   bio = BIO_new_mem_buf((void*)keyStr, -1);
   if (!bio) {
     X509_free(cert);
-    return LoadResult::PrivateKeyErr;
+    return LoadResult::MemoryErr;
   }
   EVP_PKEY* privateKey = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
   BIO_free_all(bio);
@@ -102,7 +102,7 @@ LoadResult MoonlightInstance::LoadCert(const char* certStr, const char* keyStr) 
   if (!certHex) {
     X509_free(cert);
     EVP_PKEY_free(privateKey);
-    return LoadResult::CertErr;
+    return LoadResult::MemoryErr;
   }
   for (size_t i = 0; i < certLength; i++)
     sprintf(&certHex[i * 2], "%02x", (unsigned char)certStr[i]);
@@ -127,15 +127,17 @@ MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateK
     return MessageResult::Reject(emscripten::val(std::string("Error loading cert into memory")));
   } else if (res == LoadResult::PrivateKeyErr) {
     return MessageResult::Reject(emscripten::val(std::string("Error loading private key into memory")));
+  } else if (res == LoadResult::MemoryErr) {
+    return MessageResult::Reject(emscripten::val(std::string("BACKEND_UNAVAILABLE: certificate identity allocation failed")));
   }
 
   char* uniqueId = strdup(myUniqueId.c_str());
   if (!uniqueId) {
-    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_INITIALIZATION_FAILED: unique ID allocation failed")));
+    return MessageResult::Reject(emscripten::val(std::string("BACKEND_UNAVAILABLE: unique ID allocation failed")));
   }
   if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
     free(uniqueId);
-    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_INITIALIZATION_FAILED: curl initialization failed")));
+    return MessageResult::Reject(emscripten::val(std::string("BACKEND_UNAVAILABLE: curl initialization failed")));
   }
   free(g_UniqueId);
   g_UniqueId = uniqueId;

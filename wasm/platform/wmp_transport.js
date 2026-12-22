@@ -612,7 +612,6 @@
                   global.clearTimeout(pendingRequest.timeoutId);
                 }
                 pendingRequest.reject(verificationError);
-              if (pendingRequest.complete) pendingRequest.complete();
                 if (pendingRequest.complete) pendingRequest.complete();
               });
             } else if (startSessionAccepted) {
@@ -640,6 +639,7 @@
                 global.clearTimeout(pendingRequest.timeoutId);
               }
               pendingRequest.reject(verificationError);
+              if (pendingRequest.complete) pendingRequest.complete();
             });
           } else if (startSessionAccepted) {
             reportUnexpectedServiceExit(reason);

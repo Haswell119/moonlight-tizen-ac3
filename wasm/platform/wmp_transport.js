@@ -370,25 +370,34 @@
     if (supervisorRecoveryPromise || supervisorLifecycleMode !== 'application-scoped') {
       return supervisorRecoveryPromise || Promise.resolve(false);
     }
-    supervisorRemotePort = null;
-    supervisorRecoveryPromise = launchSupervisorAndWait(
-      supervisorLifecycleMode, supervisorEngineVariant
-    ).then(function() {
-      return getRunningServiceContexts(SERVICE_APP_ID);
-    }).then(function(contexts) {
-      return sendSupervisorControl('ensure_backend', {
-        backendPresent: contexts.length > 0
+    var attempt = 0;
+    function launchAndReconcile() {
+      attempt++;
+      supervisorRemotePort = null;
+      return launchSupervisorAndWait(
+        supervisorLifecycleMode, supervisorEngineVariant
+      ).then(function() {
+        return getRunningServiceContexts(SERVICE_APP_ID);
+      }).then(function(contexts) {
+        return sendSupervisorControl('ensure_backend', {
+          backendPresent: contexts.length > 0
+        });
+      }).then(function() {
+        supervisorStatusWasActive = true;
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovered and backend state reconciled', {
+          attempt: attempt
+        });
+        return true;
+      }).catch(function(error) {
+        if (attempt >= 5) throw error;
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovery attempt failed; retrying', {
+          attempt: attempt,
+          error: errorDetails(error)
+        });
+        return delay(Math.min(8000, 500 << (attempt - 1))).then(launchAndReconcile);
       });
-    }).then(function() {
-      supervisorStatusWasActive = true;
-      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovered and backend state reconciled', {});
-      return true;
-    }).catch(function(error) {
-      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovery failed', {
-        error: errorDetails(error)
-      });
-      throw error;
-    }).then(function(value) {
+    }
+    supervisorRecoveryPromise = launchAndReconcile().then(function(value) {
       supervisorRecoveryPromise = null;
       return value;
     }, function(error) {

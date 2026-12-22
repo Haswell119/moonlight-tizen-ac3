@@ -16,6 +16,7 @@ extern "C" {
 
 #include <chrono>
 #include <cstring>
+#include <limits>
 
 static bool WriteUpmixFifoFrame(AVAudioFifo* fifo, AVFrame* frame, int samples) {
   if (samples <= 0) return true;
@@ -370,9 +371,12 @@ bool OpusDolbyTranscoder::Transcode(
 
   if (measurePerformance) {
     const auto processingElapsed = std::chrono::steady_clock::now() - processingStart;
-    const uint32_t processingTimeUs = static_cast<uint32_t>(
+    const uint64_t processingTimeUs = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::microseconds>(processingElapsed).count());
-    SaturatingAtomicAdd(m_ProcessingTimeUs, processingTimeUs);
+    const uint32_t boundedProcessingTimeUs = processingTimeUs > std::numeric_limits<uint32_t>::max()
+      ? std::numeric_limits<uint32_t>::max()
+      : static_cast<uint32_t>(processingTimeUs);
+    SaturatingAtomicAdd(m_ProcessingTimeUs, boundedProcessingTimeUs);
     SaturatingAtomicAdd(m_ProcessedPackets, 1);
   }
   return true;

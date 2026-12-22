@@ -122,6 +122,18 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertLess(pair.index("this.paired = false;"), public_info)
         self.assertLess(pair.index("saveHosts();"), public_info)
 
+    def test_pairing_waits_for_persisted_pin_invalidation_before_network_io(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        persist = pair.index("var hostTrustInvalidation = typeof saveHosts === 'function'")
+        wait_for_persist = pair.index("Promise.resolve(hostTrustInvalidation)")
+        public_info = pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)")
+        self.assertLess(persist, wait_for_persist)
+        self.assertLess(wait_for_persist, public_info)
+        index_source = (ROOT / "wasm/platform/index.js").read_text(encoding="utf-8")
+        self.assertIn("function saveHosts() {\n  return storeData('hosts', hosts, null);", index_source)
+
     def test_new_server_pin_is_committed_only_after_successful_pair_challenge(self):
         start = UTILS.index("pair: function(randomNumber)")
         end = UTILS.index("  sendWOL: function()", start)

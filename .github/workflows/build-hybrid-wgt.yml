@@ -178,7 +178,7 @@ jobs:
             -w /workspace \
             -e WMP_DEPS=/opt/wmp-tizen50-deps \
             -e WMP_BACKPORT_DEPS=/opt/wmp-backport-deps \
-            -e CCACHE_DIR=/runner-temp/moonlight-home/.cache/ccache \\
+            -e CCACHE_DIR=/runner-temp/moonlight-home/.cache/ccache \
             -e WMP_CRYPTO_CACHE_ROOT=/runner-temp/wmp-crypto-cache \
             -e WMP_CRYPTO_SOURCE_ID=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6 \
             "$image" bash -lc '

@@ -697,17 +697,25 @@ namespace MoonlightWmpHost
         private static void Respond(string appId, string remotePort, string id,
                                      string status, string payload)
         {
+            var message = new Bundle();
+            message.AddItem("protocol", Protocol);
+            message.AddItem("id", id ?? String.Empty);
+            message.AddItem("type", "response");
+            message.AddItem("status", status ?? "error");
+            message.AddItem("payload", payload ?? "{}");
+            Send(message, appId, remotePort);
+        }
+
+        // HTTP binary payloads are Base64 ASCII. Keep each MessagePort Bundle
+        // below Tizen's 4 KB message limit, including its protocol metadata.
+        private static void RespondChunked(string appId, string remotePort, string id,
+                                           string status, string payload)
+        {
             payload = payload ?? "{}";
             const int chunkPayloadSize = 2800;
             if (payload.Length <= chunkPayloadSize)
             {
-                var message = new Bundle();
-                message.AddItem("protocol", Protocol);
-                message.AddItem("id", id ?? String.Empty);
-                message.AddItem("type", "response");
-                message.AddItem("status", status ?? "error");
-                message.AddItem("payload", payload);
-                Send(message, appId, remotePort);
+                Respond(appId, remotePort, id, status, payload);
                 return;
             }
 
@@ -1408,7 +1416,7 @@ namespace MoonlightWmpHost
                                 byte[] bytes = new byte[outputLength];
                                 if (outputLength > 0) Marshal.Copy(output, bytes, 0, outputLength);
                                 string encoded = Convert.ToBase64String(bytes);
-                                Respond(appId, remotePort, id, "ok",
+                                RespondChunked(appId, remotePort, id, "ok",
                                     "{\"dataBase64\":" + JsonQuote(encoded) +
                                     ",\"length\":" + outputLength.ToString(CultureInfo.InvariantCulture) + "}");
                             }

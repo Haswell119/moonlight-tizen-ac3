@@ -2195,6 +2195,8 @@ vm.runInNewContext(source, transportContext);
   assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
     'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
   assert.ok(hostProtocol.includes('"response_chunk"') &&
+    hostProtocol.includes('private static void RespondChunked') &&
+    hostProtocol.includes('RespondChunked(appId, remotePort, id, "ok"') &&
     hostProtocol.includes('const int chunkPayloadSize = 2800') &&
     !hostProtocol.includes('outputLength > 4 * 1024 * 1024'),
     'large native HTTP responses must be fragmented for MessagePort instead of being rejected at 4 MB');

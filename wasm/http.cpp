@@ -97,7 +97,8 @@ static std::string GetHttpPathForLog(const std::string& url) {
   return url.substr(pathStart, queryStart == std::string::npos ? std::string::npos : queryStart - pathStart);
 }
 
-void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse) {
+void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse,
+                                         int connectTimeoutMs, int requestTimeoutMs) {
   // For launch/resume requests, append the additional query parameters
   if (url.find("/launch?") != std::string::npos || url.find("/resume?") != std::string::npos) {
     url += LiGetLaunchUrlQueryParameters();
@@ -115,7 +116,8 @@ void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::st
   }
 
   ClLogMessage("[http] Request started callback=%d path=%s\n", callbackId, requestPath.c_str());
-  err = http_request(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data);
+  err = http_request_with_global_cancel_timeouts(url.c_str(), ppk.empty() ? NULL : ppk.c_str(), data,
+                                                 connectTimeoutMs, requestTimeoutMs);
   ClLogMessage("[http] Request finished callback=%d path=%s result=%d responseBytes=%zu\n",
                callbackId, requestPath.c_str(), err, data->size);
   if (err) {
@@ -137,10 +139,12 @@ void MoonlightInstance::OpenUrl_private(int callbackId, std::string url, std::st
   }
 }
 
-void MoonlightInstance::OpenUrl(int callbackId, std::string url, std::string ppk, bool binaryResponse) {
+void MoonlightInstance::OpenUrl(int callbackId, std::string url, std::string ppk, bool binaryResponse,
+                                int connectTimeoutMs, int requestTimeoutMs) {
   const std::string requestPath = GetHttpPathForLog(url);
   ClLogMessage("[http] Request queued callback=%d path=%s\n", callbackId, requestPath.c_str());
-  if (!m_Dispatcher.post_job(std::bind(&MoonlightInstance::OpenUrl_private, this, callbackId, url, ppk, binaryResponse), false)) {
+  if (!m_Dispatcher.post_job(std::bind(&MoonlightInstance::OpenUrl_private, this, callbackId, url, ppk, binaryResponse,
+                                      connectTimeoutMs, requestTimeoutMs), false)) {
     ClLogMessage("[http] Worker queue rejected callback=%d path=%s\n", callbackId, requestPath.c_str());
     PostPromiseMessage(callbackId, "reject", "HTTP worker queue is full");
   }
@@ -154,12 +158,13 @@ MessageResult httpInit(std::string cert, std::string privateKey, std::string myU
   return g_Instance->HttpInit(cert, privateKey, myUniqueId);
 }
 
-void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse) {
+void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse,
+             int connectTimeoutMs, int requestTimeoutMs) {
   std::string ppkstr = "";
   if (ppk != emscripten::val::null()) {
     ppkstr = ppk.as<std::string>();
   }
-  g_Instance->OpenUrl(callbackId, url, ppkstr, binaryResponse);
+  g_Instance->OpenUrl(callbackId, url, ppkstr, binaryResponse, connectTimeoutMs, requestTimeoutMs);
 }
 
 

@@ -97,7 +97,11 @@ var common = (function() {
           var property = propertyNames[i];
           if (property === 'message' || property === 'stack' || property === 'name' ||
               property === 'code') continue;
-          try { normalized[property] = sourceObject[property]; } catch (copyError) {}
+          try {
+            Object.defineProperty(normalized, property, {
+              value: sourceObject[property], configurable: true, enumerable: true, writable: true
+            });
+          } catch (copyError) {}
         }
         if (sourceObject.stack) normalized.stack = sourceObject.stack;
       }
@@ -141,7 +145,6 @@ var common = (function() {
           stage: error && error.stage,
           symbolicCode: error && error.symbolicCode,
           message: error && error.message,
-          nativePayload: error && error.nativePayload,
           cause: error && error.cause
         });
       }

@@ -399,7 +399,17 @@ NvHTTP.prototype = {
       // A timeout or network-level failure (including DNS and connection refused)
       // means the C++ request cannot succeed. Do not block its HTTP queue.
       console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: orange;', 'Skipping unreachable URL after HTTP preflight failure: ' + url, e);
-      return Promise.reject(-1); // Instantly fail (GS_FAILED), don't pass to C++!
+      // Preserve the browser's original network diagnostic while retaining
+      // GS_FAILED as a numeric code for the host-state decision logic.
+      var preflightError = new Error(
+        e && typeof e.message === 'string' ? e.message : String(e));
+      preflightError.code = -1;
+      preflightError.cause = e;
+      preflightError.originalError = e;
+      var classifier = window.MoonlightBackendErrors;
+      return Promise.reject(classifier && typeof classifier.normalize === 'function'
+        ? classifier.normalize(preflightError, 'HTTP_REQUEST_FAILED', 'WASM', 'http-preflight')
+        : preflightError);
     });
   },
 

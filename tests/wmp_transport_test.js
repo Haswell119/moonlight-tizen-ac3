@@ -42,6 +42,7 @@ const supervisor = fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/WmpS
 const esplusAdapter = fs.readFileSync(path.join(__dirname, '../wmp/service/src/wmp_esplus_adapter.c'), 'utf8');
 const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad.js'), 'utf8');
 const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
+const hybridBuildWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/build-hybrid-wgt.yml'), 'utf8');
 
 function getPlatformProbeInfo(platformVersion) {
   const probeContext = {
@@ -1985,6 +1986,24 @@ vm.runInNewContext(source, transportContext);
     !staticCryptoBuild.includes('--cross-compile-prefix=') &&
     staticCryptoBuild.includes('--host="$HOST"'),
     'OpenSSL must use the explicitly selected compiler without prepending a second cross-compile prefix, and cURL must use the same toolchain and private prefix');
+  assert.ok(dependencyBuildWrapper.includes('WMP_CRYPTO_CACHE_ROOT') &&
+    dependencyBuildWrapper.includes('CRYPTO_CACHE_ROOT/arm-static') &&
+    dependencyBuildWrapper.includes('CRYPTO_CACHE_ROOT/arm-static-tizen10'),
+    'legacy and Tizen 10 static crypto archives must use separate persistent cache directories');
+  assert.ok(staticCryptoBuild.includes('CACHE_MANIFEST="$PREFIX/.wmp-crypto-manifest"') &&
+    staticCryptoBuild.includes('COMPILER_SHA256') &&
+    staticCryptoBuild.includes('LIBC_SHA256') &&
+    staticCryptoBuild.includes('SCRIPT_SHA256') &&
+    staticCryptoBuild.includes('Reusing validated static crypto/network stack') &&
+    staticCryptoBuild.includes('printf') && staticCryptoBuild.includes('"$CACHE_ID" > "$CACHE_MANIFEST"'),
+    'static crypto artifacts must be reused only when their compiler, sysroot, architecture, source and build-script identity matches');
+  assert.ok(dependencyBuildTarget.includes('WMP_ARM_REAL_CC="$COMPILER_REAL"'),
+    'crypto cache validation must identify the real compiler rather than the ccache wrapper');
+  assert.ok(hybridBuildWorkflow.includes('Restore native ARM static crypto dependency cache') &&
+    hybridBuildWorkflow.includes('Save native ARM static crypto dependency cache') &&
+    hybridBuildWorkflow.includes('WMP_CRYPTO_CACHE_ROOT=/runner-temp/wmp-crypto-cache') &&
+    hybridBuildWorkflow.includes('steps.restore-wmp-crypto-cache.outputs.cache-hit'),
+    'the build workflow must persist and restore the isolated native crypto caches between runs');
   assert.ok(buildEngineScript.includes('DEPSBUILD="${DEPSBUILD}-tizen10"') &&
     buildEngineScript.includes('arm-static-tizen10') &&
     buildEngineScript.includes('target=$EXPECTED_DEPS_TARGET') &&

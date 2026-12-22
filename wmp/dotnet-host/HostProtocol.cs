@@ -90,7 +90,7 @@ namespace MoonlightWmpHost
                     ",\"successfulRequests\":" + p.SuccessfulRequests.ToString(CultureInfo.InvariantCulture) +
                     ",\"failedRequests\":" + p.FailedRequests.ToString(CultureInfo.InvariantCulture) +
                     ",\"averageMbps\":" + p.AverageMbps.ToString("R", CultureInfo.InvariantCulture) +
-                    ",\"averageLatencyMs\":" + (Double.IsNaN(p.AverageLatencyMs) ? "null" :
+                    ",\"averageLatencyMs\":" + (p.AverageLatencyMs < 0 || Double.IsNaN(p.AverageLatencyMs) ? "null" :
                         p.AverageLatencyMs.ToString("R", CultureInfo.InvariantCulture)) +
                     ",\"minPassMbps\":" + p.MinPassMbps.ToString("R", CultureInfo.InvariantCulture) +
                     ",\"maxPassMbps\":" + p.MaxPassMbps.ToString("R", CultureInfo.InvariantCulture) +
@@ -130,6 +130,16 @@ namespace MoonlightWmpHost
                 };
             }
 
+            try { engine.NetworkTestPrepare(); }
+            catch (Exception ex)
+            {
+                lock (NetworkTestGate) _networkTestRequest = null;
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"network_test_prepare_failed\",\"message\":" +
+                    JsonQuote(ex.Message) + "}");
+                return;
+            }
+
             BeginNativeHttpOperation();
             Thread worker = new Thread(delegate()
             {
@@ -156,7 +166,15 @@ namespace MoonlightWmpHost
             });
             worker.IsBackground = true;
             worker.Name = "WMP-NetworkTest";
-            worker.Start();
+            try { worker.Start(); }
+            catch (Exception ex)
+            {
+                lock (NetworkTestGate) _networkTestRequest = null;
+                EndNativeHttpOperation();
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"network_test_worker_start_failed\",\"message\":" +
+                    JsonQuote(ex.Message) + "}");
+            }
         }
 
         private static void CancelNativeNetworkTest(

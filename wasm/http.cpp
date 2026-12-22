@@ -115,11 +115,16 @@ MessageResult MoonlightInstance::HttpInit(std::string cert, std::string privateK
     return MessageResult::Reject(emscripten::val(std::string("Error loading private key into memory")));
   }
 
-  g_UniqueId = strdup(myUniqueId.c_str());
-
+  char* uniqueId = strdup(myUniqueId.c_str());
+  if (!uniqueId) {
+    return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_INITIALIZATION_FAILED: unique ID allocation failed")));
+  }
   if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+    free(uniqueId);
     return MessageResult::Reject(emscripten::val(std::string("CERTIFICATE_INITIALIZATION_FAILED: curl initialization failed")));
   }
+  free(g_UniqueId);
+  g_UniqueId = uniqueId;
   g_HttpIdentityInitialized = true;
   return MessageResult::Resolve();
 }

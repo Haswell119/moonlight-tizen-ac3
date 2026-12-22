@@ -9483,8 +9483,7 @@ function updateFramePacingSettingAvailability(engine) {
   updateStreamingEngineSelectorAvailability(selectedEngine);
 }
 
-var STREAMING_ENGINE_DESCRIPTION_DEFAULT = 'The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.';
-var STREAMING_ENGINE_DESCRIPTION_NATIVE_ONLY = 'Tizen 5.0 and 5.5 require the Native streaming engine. The WASM streaming engine is not used on these platforms.';
+var STREAMING_ENGINE_DESCRIPTION_DEFAULT = 'The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.';
 
 function updateStreamingEngineSelectorAvailability(engine) {
   var nativeOnly = isNativeStreamingEngineRequired();
@@ -9517,11 +9516,10 @@ function updateStreamingEngineSelectorAvailability(engine) {
 
   var description = document.getElementById('streamingEngineDescription');
   if (description) {
-    var descriptionKey = nativeOnly
-      ? STREAMING_ENGINE_DESCRIPTION_NATIVE_ONLY
+    description.setAttribute('data-i18n', STREAMING_ENGINE_DESCRIPTION_DEFAULT);
+    description.textContent = typeof t === 'function'
+      ? t(STREAMING_ENGINE_DESCRIPTION_DEFAULT)
       : STREAMING_ENGINE_DESCRIPTION_DEFAULT;
-    description.setAttribute('data-i18n', descriptionKey);
-    description.textContent = typeof t === 'function' ? t(descriptionKey) : descriptionKey;
   }
 
   if (nativeOnly && typeof closePopupMenu === 'function') {

@@ -2273,6 +2273,8 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(normalizedError.cause, originalCause);
   assert.strictEqual(normalizedError.backendSpecificDiagnostic, originalError.backendSpecificDiagnostic);
   assert.strictEqual(normalizedError.originalError, originalError);
+  assert.strictEqual(normalizedError.name, originalError.name,
+    'normalization must not rewrite the original error name');
   assert.strictEqual(backendErrors.getCode(normalizedError), -101);
   assert.strictEqual(backendErrors.normalize(normalizedError, 'BACKEND_UNAVAILABLE', 'WASM', 'open_url'),
     normalizedError, 'normalization must be idempotent and must not overwrite the original backend/stage');
@@ -2300,6 +2302,15 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(symbolicError.symbolicCode, 'ENGINE_LOAD_FAILED');
   assert.strictEqual(symbolicError.detail, 'dlopen: library not found');
   assert.strictEqual(symbolicError.category, 'ENGINE_LOAD_FAILED');
+
+  const numericStringCode = backendErrors.normalize({
+    message: 'native failure code was incorrectly serialized as text',
+    nativePayload: {code: '-101', error: 'open_url_failed'}
+  }, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url');
+  assert.strictEqual(numericStringCode.code, undefined,
+    'a numeric-looking string must never be silently coerced into the numeric code field');
+  assert.strictEqual(numericStringCode.nativePayload.code, '-101');
+  assert.strictEqual(numericStringCode.symbolicCode, '-101');
 
   const stringIdentifier = backendErrors.normalize('HTTP_IDENTITY_NOT_INITIALIZED',
     'HTTP_REQUEST_FAILED', 'WASM', 'open_url');

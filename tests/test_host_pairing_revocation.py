@@ -12,8 +12,8 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
         end = UTILS.index("// Called every few seconds to poll the server", start)
         refresh = UTILS[start:end]
-        rejection = refresh.index("if (error == -101)")
-        server_pin_mismatch = refresh.index("} else if (error == -100)", rejection)
+        rejection = refresh.index("if (getMoonlightBackendErrorCode(error) === -101)")
+        server_pin_mismatch = refresh.index("} else if (getMoonlightBackendErrorCode(error) === -100)", rejection)
         rejected_branch = refresh[rejection:server_pin_mismatch]
         self.assertIn("this.paired = false;", rejected_branch)
         self.assertIn("this.online = true;", rejected_branch)
@@ -26,7 +26,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
         end = UTILS.index("// Called every few seconds to poll the server", start)
         refresh = UTILS[start:end]
-        mismatch = refresh.index("} else if (error == -100)")
+        mismatch = refresh.index("} else if (getMoonlightBackendErrorCode(error) === -100)")
         rejection = refresh.index("return Promise.reject(error);", mismatch)
         mismatch_branch = refresh[mismatch:rejection]
         self.assertNotIn("this.paired = false;", mismatch_branch)
@@ -42,7 +42,7 @@ class HostPairingRevocationTests(unittest.TestCase):
 
     def test_address_selection_preserves_certificate_mismatch(self):
         self.assertIn("var rejectedClientCertificateAddress = null;", UTILS)
-        self.assertIn("if (error == -101) rejectedClientCertificateAddress = addr;", UTILS)
+        self.assertIn("if (getMoonlightBackendErrorCode(error) === -101) rejectedClientCertificateAddress = addr;", UTILS)
         self.assertIn("onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED", UTILS)
         self.assertIn("onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
 
@@ -50,7 +50,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
-        mismatch = poll.index("if (error == -101 || error == -100)")
+        mismatch = poll.index("if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100)")
         offline = poll.index("} else {", mismatch)
         mismatch_branch = poll[mismatch:offline]
         self.assertNotIn("this.paired =", mismatch_branch)
@@ -61,7 +61,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
-        failure = poll[poll.index("} else {", poll.index("if (error == -101 || error == -100)")):]
+        failure = poll[poll.index("} else {", poll.index("if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100)")):]
         self.assertIn("this._consecutivePollFailures++;", failure)
         self.assertIn("this.online = false;", failure)
         self.assertNotIn("this._memCachedApplist = null;", failure)
@@ -79,7 +79,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")
         end = PLATFORM.index("}).then(function() {", start)
         initial_refresh = PLATFORM[start:end]
-        self.assertIn("if (failedRefreshInfo == -101 || failedRefreshInfo == -100)", initial_refresh)
+        self.assertIn("if (getMoonlightBackendErrorCode(failedRefreshInfo) === -101 || getMoonlightBackendErrorCode(failedRefreshInfo) === -100)", initial_refresh)
         self.assertIn("refreshServerInfoSucceeded = true;", initial_refresh)
         self.assertNotIn("host.paired =", initial_refresh)
         self.assertNotIn("host.online =", initial_refresh)

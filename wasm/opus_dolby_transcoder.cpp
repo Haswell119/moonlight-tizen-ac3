@@ -370,10 +370,10 @@ bool OpusDolbyTranscoder::Transcode(
 
   if (measurePerformance) {
     const auto processingElapsed = std::chrono::steady_clock::now() - processingStart;
-    const uint64_t processingTimeNs = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(processingElapsed).count());
-    m_ProcessingTimeNs.fetch_add(processingTimeNs, std::memory_order_relaxed);
-    m_ProcessedPackets.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t processingTimeUs = static_cast<uint32_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(processingElapsed).count());
+    SaturatingAtomicAdd(m_ProcessingTimeUs, processingTimeUs);
+    SaturatingAtomicAdd(m_ProcessedPackets, 1);
   }
   return true;
 }
@@ -383,12 +383,12 @@ int OpusDolbyTranscoder::GetOutputFrameSamples() const {
 }
 
 double OpusDolbyTranscoder::GetAverageProcessingLatencyMs() const {
-  const uint64_t packetCount = m_ProcessedPackets.load(std::memory_order_relaxed);
+  const uint32_t packetCount = m_ProcessedPackets.load(std::memory_order_relaxed);
   if (packetCount == 0) {
     return 0.0;
   }
-  const uint64_t totalNs = m_ProcessingTimeNs.load(std::memory_order_relaxed);
-  return static_cast<double>(totalNs) / static_cast<double>(packetCount) / 1000000.0;
+  const uint32_t totalUs = m_ProcessingTimeUs.load(std::memory_order_relaxed);
+  return static_cast<double>(totalUs) / static_cast<double>(packetCount) / 1000.0;
 }
 
 
@@ -430,6 +430,6 @@ void OpusDolbyTranscoder::Cleanup() {
   m_InputChannels = 0;
   m_Channels = 0;
   m_NextEncoderPts = 0;
-  m_ProcessingTimeNs.store(0, std::memory_order_relaxed);
+  m_ProcessingTimeUs.store(0, std::memory_order_relaxed);
   m_ProcessedPackets.store(0, std::memory_order_relaxed);
 }

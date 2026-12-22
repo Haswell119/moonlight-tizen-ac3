@@ -166,7 +166,7 @@ class MoonlightInstance {
   void RecordEmssAppendPacketDuration(uint64_t durationNs, bool accepted) {
     m_EmssAppendPacketTiming.Record(durationNs);
     if (!accepted) {
-      m_EmssAppendPacketFailures.fetch_add(1, std::memory_order_relaxed);
+      SaturatingAtomicAdd(m_EmssAppendPacketFailures, 1);
     }
   }
   MessageResult StopStream();
@@ -342,11 +342,11 @@ class MoonlightInstance {
   std::string m_AudioPlaybackMode {"EMSS_OPUS_HARDWARE"};
   int m_AudioConfig;
   std::string m_DolbyChannelLayout {"Stereo"};
-  std::atomic<uint64_t> m_AudioBytesReceived {0};
-  std::atomic<uint64_t> m_AudioBytesOutput {0};
+  std::atomic<uint32_t> m_AudioBytesReceived {0};
+  std::atomic<uint32_t> m_AudioBytesOutput {0};
   AudioTimingHistogram m_EmssAudioCallbackTiming;
   AudioTimingHistogram m_EmssAppendPacketTiming;
-  std::atomic<uint64_t> m_EmssAppendPacketFailures{0};
+  std::atomic<uint32_t> m_EmssAppendPacketFailures{0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;

@@ -160,6 +160,15 @@ function NvHTTP(address, clientUid, userEnteredAddress = '', macAddress) {
   this.clientUid = clientUid;
   this.serverUid = '';
   this.ppkstr = null;
+  // Pairing invalidates the previous server pin immediately. Keep its
+  // lifecycle flags non-enumerable so saveHosts() never persists an
+  // in-progress operation across application restarts.
+  Object.defineProperty(this, '_pairingInProgress', {
+    value: false, writable: true, configurable: true, enumerable: false
+  });
+  Object.defineProperty(this, '_pairingGeneration', {
+    value: 0, writable: true, configurable: true, enumerable: false
+  });
   this._pollCount = 0;
   this._consecutivePollFailures = 0;
   this._pollCompletionCallbacks = [];
@@ -332,11 +341,18 @@ NvHTTP.prototype = {
 
   // Refreshes the server info using a given address. This is useful for testing whether we can successfully ping a host at a given address
   refreshServerInfoAtAddress: function(givenAddress) {
+    if (this._pairingInProgress) {
+      return Promise.reject(new Error('Host status refresh is suspended during pairing.'));
+    }
+    var pairingGeneration = this._pairingGeneration;
     var urlAddr = formatAddressForUrl(givenAddress);
     // Unpaired hosts have no established certificate trust, so HTTP is allowed.
     if (this.ppkstr == null) { // No pinned cert
       // Use HTTP if we have no pinned cert
       return this._openUrlWithTimeout('http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr(), this.ppkstr).then(function(retHttp) {
+        if (this._pairingInProgress || pairingGeneration !== this._pairingGeneration) {
+          return Promise.reject(new Error('Host status refresh was superseded by pairing.'));
+        }
         var parsed = this._parseServerInfo(retHttp);
         if (!parsed) { // If that fails
           return Promise.reject("Failed to parse server info from HTTP");
@@ -346,6 +362,9 @@ NvHTTP.prototype = {
     }
     // Paired hosts must use HTTPS with the pinned certificate. Do not fall back to unauthenticated HTTP for server metadata.
     return this._openUrlWithTimeout('https://' + urlAddr + ':' + this.httpsPort + '/serverinfo?' + this._buildUidStr(), this.ppkstr).then(function(ret) {
+      if (this._pairingInProgress || pairingGeneration !== this._pairingGeneration) {
+        return Promise.reject(new Error('Host status refresh was superseded by pairing.'));
+      }
       var parsed = this._parseServerInfo(ret);
       if (!parsed) { // If that fails
         console.warn('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Warning: Failed to parse server info from HTTPS. Please verify the host is reachable and re-pair the host if necessary!');
@@ -378,7 +397,14 @@ NvHTTP.prototype = {
   // Called every few seconds to poll the server for updated info
   pollServer: function(onComplete) {
     this._pollCompletionCallbacks.push(onComplete);
+    if (this._pairingInProgress) {
+      this._pollInProgress = false;
+      var pairingCompletion;
+      while ((pairingCompletion = this._pollCompletionCallbacks.pop())) pairingCompletion(this);
+      return;
+    }
     if (this._pollCompletionCallbacks.length > 1) return;
+    var pollPairingGeneration = this._pairingGeneration;
 
     if (typeof hostPollingPausedForNetworkTest !== 'undefined' && hostPollingPausedForNetworkTest === true) {
       this._pollInProgress = false;
@@ -402,6 +428,10 @@ NvHTTP.prototype = {
     }.bind(this);
 
     this.selectServerAddress(function(successfulAddress) {
+      if (this._pairingInProgress || pollPairingGeneration !== this._pairingGeneration) {
+        finishPoll();
+        return;
+      }
       var urlAddr = formatAddressForUrl(successfulAddress);
       this.address = successfulAddress;
       this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
@@ -433,6 +463,10 @@ NvHTTP.prototype = {
       this.online = true;
       finishPoll();
     }.bind(this), function(error, reachableAddress) {
+      if (this._pairingInProgress || pollPairingGeneration !== this._pairingGeneration) {
+        finishPoll();
+        return;
+      }
       if (error == -101 || error == -100) {
         // refreshServerInfoAtAddress() already updated the shared reachability
         // state. Only -101 changes paired=false; -100 is a server-key pin
@@ -601,7 +635,12 @@ NvHTTP.prototype = {
     }
 
     // These are present in all supported GFE versions
-    this.paired = $root.find('PairStatus').text().trim() == 1;
+    // Pairing itself is authoritative while a fresh pairing transaction is
+    // running. Do not let a concurrent/stale serverinfo response restore the
+    // previous paired state before the new HTTPS challenge succeeds.
+    if (!this._pairingInProgress) {
+      this.paired = $root.find('PairStatus').text().trim() == 1;
+    }
     this.appVersion = $root.find('appversion').text().trim();
     this.serverMajorVersion = parseInt(this.appVersion.substring(0, 1), 10);
 
@@ -1484,8 +1523,20 @@ NvHTTP.prototype = {
   },
 
   pair: function(randomNumber) {
-    // Pairing is always a fresh authorization flow. Never present credentials
-    // retained from an earlier pairing, even if a public-key pin is available.
+    if (this._pairingInProgress) {
+      return Promise.reject(new Error('A host pairing operation is already in progress.'));
+    }
+
+    // Re-pairing starts by revoking all trust derived from the previous host
+    // certificate. Persist this immediately so a failed/cancelled attempt
+    // cannot silently restore the old pin after an application restart.
+    this._pairingInProgress = true;
+    this._pairingGeneration++;
+    this.ppkstr = null;
+    this.paired = false;
+    this._memCachedApplist = null;
+    if (typeof saveHosts === 'function') saveHosts();
+
     var urlAddr = formatAddressForUrl(this.address);
     var publicServerInfoUrl = 'http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr();
     return this._openUrlWithTimeout(publicServerInfoUrl, null).then(function(ret) {
@@ -1512,8 +1563,8 @@ NvHTTP.prototype = {
         this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
       ]);
     }.bind(this)).then(function(newPpkstr) {
-      // Replace the retained pin only with credentials generated for this pairing.
-      this.ppkstr = newPpkstr;
+      // Keep the new pin local to this transaction until the host confirms
+      // the pairing challenge. A failed challenge must leave the host unpaired.
       this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
       var pairingUrl = this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge';
       var pairingRequest = requiresNativeWmpApplicationBackend()
@@ -1521,10 +1572,18 @@ NvHTTP.prototype = {
         : sendMessage('openUrl', [pairingUrl, newPpkstr, false, 5000]);
       return pairingRequest.then(function(ret) {
         $xml = this._parseXML(ret);
-        this.paired = $xml.find('paired').html() == '1';
-        if (this.paired && typeof saveHosts === 'function') saveHosts();
-        return this.paired;
+        var pairingSucceeded = $xml.find('paired').html() == '1';
+        if (!pairingSucceeded) {
+          throw new Error('Host rejected the new pairing challenge.');
+        }
+        this.ppkstr = newPpkstr;
+        this.paired = true;
+        this._memCachedApplist = null;
+        if (typeof saveHosts === 'function') saveHosts();
+        return true;
       }.bind(this));
+    }.bind(this)).finally(function() {
+      this._pairingInProgress = false;
     }.bind(this));
   },
 

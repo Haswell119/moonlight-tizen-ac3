@@ -24,6 +24,14 @@
   var connectPromise = null;
   var connectionReady = false;
   var applicationLifetimeActive = false;
+  var supervisorLifecycleMode = 'session-scoped';
+  var supervisorEngineVariant = null;
+  var supervisorConfiguredResolve = null;
+  var supervisorConfiguredReject = null;
+  var supervisorStatusWasActive = false;
+  var supervisorRecoveryPromise = null;
+  var persistentBackendRecovering = false;
+  var persistentBackendReconnectPromise = null;
   var applicationBackendStartPromise = null;
   var applicationShutdownPromise = null;
   var nativeHttpQueue = Promise.resolve();
@@ -236,7 +244,60 @@
     return stopExistingApplication(SUPERVISOR_APP_ID, 'WMP supervisor');
   }
 
-  function launchSupervisorAndWait() {
+  function sendSupervisorControl(command, values) {
+    if (!supervisorRemotePort || supervisorRemotePort.isTrusted !== true || !localPort) {
+      return Promise.reject(makeError('trusted WMP supervisor control channel is unavailable'));
+    }
+    var items = [
+      {key: 'protocol', value: 'moonlight-wmp-supervisor/1'},
+      {key: 'command', value: command}
+    ];
+    Object.keys(values || {}).forEach(function(key) {
+      if (values[key] === undefined || values[key] === null) return;
+      items.push({key: key, value: String(values[key])});
+    });
+    try {
+      supervisorRemotePort.sendMessage(items, localPort);
+      return Promise.resolve(true);
+    } catch (error) {
+      return Promise.reject(makeError('could not send supervisor command: ' +
+        (error && error.message ? error.message : String(error))));
+    }
+  }
+
+  function configureSupervisor(lifecycleMode, engineVariant) {
+    return new Promise(function(resolve, reject) {
+      if (supervisorConfiguredResolve) {
+        reject(makeError('a supervisor configuration request is already pending'));
+        return;
+      }
+      var timeoutId = global.setTimeout(function() {
+        supervisorConfiguredResolve = null;
+        supervisorConfiguredReject = null;
+        reject(makeError('WMP supervisor did not acknowledge its lifecycle configuration'));
+      }, SERVICE_LIFECYCLE_CALLBACK_TIMEOUT_MS);
+      supervisorConfiguredResolve = function() {
+        global.clearTimeout(timeoutId);
+        supervisorConfiguredResolve = null;
+        supervisorConfiguredReject = null;
+        resolve(true);
+      };
+      supervisorConfiguredReject = function(error) {
+        global.clearTimeout(timeoutId);
+        supervisorConfiguredResolve = null;
+        supervisorConfiguredReject = null;
+        reject(error);
+      };
+      sendSupervisorControl('configure_mode', {
+        lifecycleMode: lifecycleMode,
+        engineVariant: engineVariant
+      }).catch(function(error) {
+        if (supervisorConfiguredReject) supervisorConfiguredReject(error);
+      });
+    });
+  }
+
+  function launchSupervisorAndWait(lifecycleMode, engineVariant) {
     return new Promise(function(resolve, reject) {
       if (!global.tizen || !tizen.application ||
           typeof tizen.application.launch !== 'function' ||
@@ -263,7 +324,7 @@
             controlPort: SUPERVISOR_CONTROL_PORT,
             attempts: attempt
           });
-          resolve(true);
+          configureSupervisor(lifecycleMode, engineVariant).then(resolve, reject);
         } catch (error) {
           var notReady = error && (error.name === 'NotFoundError' ||
             /port.{0,80}not found|not found.{0,80}port/i.test(error.message || ''));
@@ -304,6 +365,38 @@
   // OS lifecycle notification, not a JavaScript stream watchdog or a session
   // state inference. It lets the UI report a native process that vanished
   // without sending its streamTerminated event.
+  function recoverSupervisorProcess() {
+    if (supervisorRecoveryPromise || supervisorLifecycleMode !== 'application-scoped') {
+      return supervisorRecoveryPromise || Promise.resolve(false);
+    }
+    supervisorRemotePort = null;
+    supervisorRecoveryPromise = launchSupervisorAndWait(
+      supervisorLifecycleMode, supervisorEngineVariant
+    ).then(function() {
+      return getRunningServiceContexts(SERVICE_APP_ID);
+    }).then(function(contexts) {
+      return sendSupervisorControl('ensure_backend', {
+        backendPresent: contexts.length > 0
+      });
+    }).then(function() {
+      supervisorStatusWasActive = true;
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovered and backend state reconciled', {});
+      return true;
+    }).catch(function(error) {
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovery failed', {
+        error: errorDetails(error)
+      });
+      throw error;
+    }).then(function(value) {
+      supervisorRecoveryPromise = null;
+      return value;
+    }, function(error) {
+      supervisorRecoveryPromise = null;
+      throw error;
+    });
+    return supervisorRecoveryPromise;
+  }
+
   function registerServiceStatusListener() {
     if (!global.tizen || !tizen.application ||
         typeof tizen.application.addAppStatusChangeListener !== 'function' ||
@@ -312,6 +405,7 @@
     }
 
     serviceStatusWasActive = false;
+    supervisorStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
     sessionAcceptedForRelease = false;
@@ -323,6 +417,27 @@
 
     appStatusListenerId = tizen.application.addAppStatusChangeListener(
       function(appId, isActive) {
+        if (appId === SUPERVISOR_APP_ID) {
+          if (isActive) {
+            supervisorStatusWasActive = true;
+            return;
+          }
+          if (!supervisorStatusWasActive ||
+              supervisorLifecycleMode !== 'application-scoped') return;
+          supervisorStatusWasActive = false;
+          getRunningServiceContexts(SUPERVISOR_APP_ID).then(function(contexts) {
+            if (!contexts.length && supervisorLifecycleMode === 'application-scoped') {
+              recoverSupervisorProcess().catch(function() {});
+            } else if (contexts.length) {
+              supervisorStatusWasActive = true;
+            }
+          }).catch(function(error) {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('could not verify supervisor process after inactive notification', {
+              error: errorDetails(error)
+            });
+          });
+          return;
+        }
         if (appId !== SERVICE_APP_ID) return;
         if (isActive) {
           serviceStatusWasActive = true;
@@ -356,6 +471,10 @@
               return;
             }
 
+            if (supervisorLifecycleMode === 'application-scoped') {
+              handlePersistentBackendLoss('Tizen confirmed that the persistent WMP process disappeared');
+              return;
+            }
             if (nativeTerminationEventSeen || unexpectedServiceExitReported) return;
             if (startSessionPending) {
               serviceExitObservedDuringStart = true;
@@ -433,6 +552,82 @@
     });
   }
 
+  function handlePersistentBackendLoss(reason) {
+    if (supervisorLifecycleMode !== 'application-scoped' || persistentBackendRecovering)
+      return;
+    persistentBackendRecovering = true;
+    var streamWasActive = startSessionPending || startSessionAccepted;
+    startSessionPending = false;
+    startSessionAccepted = false;
+    sessionAcceptedForRelease = false;
+    serviceStatusWasActive = false;
+    remotePort = null;
+    connectionReady = false;
+    connectPromise = null;
+    Object.keys(pending).forEach(function(id) {
+      var pendingRequest = pending[id];
+      delete pending[id];
+      if (pendingRequest.timeoutId !== null && pendingRequest.timeoutId !== undefined)
+        global.clearTimeout(pendingRequest.timeoutId);
+      pendingRequest.reject(makeError('persistent WMP backend is restarting'));
+    });
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('persistent_backend_restarting');
+    if (streamWasActive && !nativeTerminationEventSeen) {
+      nativeTerminationEventSeen = true;
+      global.pendingStreamApiMessage = reason ||
+        'The persistent native backend terminated unexpectedly and is being restarted.';
+      if (typeof global.handleMessage === 'function')
+        global.handleMessage('streamTerminated: -1');
+    }
+  }
+
+  function recoverPersistentBackendConnection() {
+    if (supervisorLifecycleMode !== 'application-scoped')
+      return Promise.resolve(false);
+    if (persistentBackendReconnectPromise) return persistentBackendReconnectPromise;
+    var attempt = 0;
+    function openPort() {
+      attempt++;
+      try {
+        var candidate = tizen.messageport.requestTrustedRemoteMessagePort(
+          SERVICE_APP_ID, CONTROL_PORT
+        );
+        if (!candidate || candidate.isTrusted !== true)
+          throw makeError('recovered WMP control port is not trusted');
+        remotePort = candidate;
+        connectionReady = true;
+        connectPromise = Promise.resolve({
+          serviceAppId: SERVICE_APP_ID,
+          controlPort: CONTROL_PORT,
+          trusted: true
+        });
+        return waitForServiceReady(0).then(function() {
+          return request('probe_esplus');
+        }).then(validatePreflightStatus).then(function(status) {
+          applicationLifetimeActive = true;
+          persistentBackendRecovering = false;
+          supervisorTerminationObserved = false;
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('persistent WMP backend is ready after recovery', {
+            attempts: attempt,
+            engineVariant: supervisorEngineVariant
+          });
+          return status;
+        });
+      } catch (error) {
+        if (attempt < 50) return delay(200).then(openPort);
+        return Promise.reject(error);
+      }
+    }
+    persistentBackendReconnectPromise = delay(100).then(openPort).then(function(value) {
+      persistentBackendReconnectPromise = null;
+      return value;
+    }, function(error) {
+      persistentBackendReconnectPromise = null;
+      throw error;
+    });
+    return persistentBackendReconnectPromise;
+  }
+
   function reportUnexpectedServiceExit(reason) {
     if (unexpectedServiceExitReported || nativeTerminationEventSeen) return;
     unexpectedServiceExitReported = true;
@@ -502,6 +697,20 @@
         nativeTerminationEventSeen = true;
         if (unexpectedServiceExitReported) return;
       }
+      if (message.event === 'wmpSupervisorConfigured') {
+        if (supervisorConfiguredResolve) supervisorConfiguredResolve();
+        return;
+      }
+      if (message.event === 'wmpBackendReady') {
+        if (supervisorLifecycleMode === 'application-scoped') {
+          recoverPersistentBackendConnection().catch(function(error) {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('persistent WMP backend reconnection failed', {
+              error: errorDetails(error)
+            });
+          });
+        }
+        return;
+      }
       if (message.event === 'wmpSupervisorTerminated') {
         supervisorTerminationObserved = true;
         supervisorTerminationDetail = message.detail || 'Tizen ApplicationManager reported WMP termination';
@@ -510,6 +719,11 @@
           startSessionPending: startSessionPending,
           startSessionAccepted: startSessionAccepted
         });
+        if (supervisorLifecycleMode === 'application-scoped') {
+          handlePersistentBackendLoss('Persistent WMP backend terminated: ' +
+            supervisorTerminationDetail);
+          return;
+        }
         if (nativeTerminationEventSeen || unexpectedServiceExitReported) return;
         if (startSessionPending) {
           serviceExitObservedDuringStart = true;
@@ -727,7 +941,13 @@
     }
   }
 
-  function connect(forceFreshStart) {
+  function connect(forceFreshStart, lifecycleMode) {
+    if (lifecycleMode === 'application-scoped' || lifecycleMode === 'session-scoped')
+      supervisorLifecycleMode = lifecycleMode;
+    if (global.MoonlightPlatformProbe &&
+        typeof global.MoonlightPlatformProbe.getEngineVariant === 'function') {
+      supervisorEngineVariant = global.MoonlightPlatformProbe.getEngineVariant();
+    }
     if (connectPromise) {
       // Concurrent callers share an in-progress launch. Once a connection is
       // established, a new start_session explicitly requests a fresh process.
@@ -737,11 +957,11 @@
         });
         return connectPromise;
       }
-      close();
+      close(true);
     } else {
       // Drop all references/listeners from the previous transport before
       // touching the service process. This also rejects stale pending calls.
-      close();
+      close(true);
     }
 
     var connectStartedAt = Date.now();
@@ -776,7 +996,7 @@
           listenerId = localPort.addMessagePortListener(handleMessage);
           if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('fresh local MessagePort listener registered', {listenerId: listenerId});
 
-          launchSupervisorAndWait().then(function() {
+          launchSupervisorAndWait(supervisorLifecycleMode, supervisorEngineVariant).then(function() {
             if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('launching fresh ESPlusPlayer ServiceApp', {
               serviceAppId: SERVICE_APP_ID,
               supervisorAppId: SUPERVISOR_APP_ID
@@ -1335,9 +1555,11 @@
     });
   }
 
-  function close() {
+  function close(forceFull) {
+    var preserveApplicationSupervisor = !forceFull &&
+      supervisorLifecycleMode === 'application-scoped';
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('transport_closed');
-    if (appStatusListenerId !== null && global.tizen && tizen.application &&
+    if (!preserveApplicationSupervisor && appStatusListenerId !== null && global.tizen && tizen.application &&
         typeof tizen.application.removeAppStatusChangeListener === 'function') {
       try {
         tizen.application.removeAppStatusChangeListener(appStatusListenerId);
@@ -1348,7 +1570,7 @@
         });
       }
     }
-    appStatusListenerId = null;
+    if (!preserveApplicationSupervisor) appStatusListenerId = null;
     serviceStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
@@ -1370,7 +1592,7 @@
       listenerRegistered: listenerId !== null,
       pendingRequests: pendingCount
     });
-    if (localPort && listenerId !== null) {
+    if (!preserveApplicationSupervisor && localPort && listenerId !== null) {
       try {
         localPort.removeMessagePortListener(listenerId);
       } catch (error) {
@@ -1380,10 +1602,12 @@
         });
       }
     }
-    localPort = null;
+    if (!preserveApplicationSupervisor) {
+      localPort = null;
+      supervisorRemotePort = null;
+      listenerId = null;
+    }
     remotePort = null;
-    supervisorRemotePort = null;
-    listenerId = null;
     connectionReady = false;
     connectPromise = null;
 
@@ -2076,7 +2300,7 @@
       }
       if (applicationBackendStartPromise) return applicationBackendStartPromise;
 
-      var startOperation = connect(true).then(function() {
+      var startOperation = connect(true, 'application-scoped').then(function() {
         return request('set_app_lifetime', {persistent: true});
       }).then(function() {
         applicationLifetimeActive = true;
@@ -2106,7 +2330,7 @@
       // A native-only Tizen 5.x app owns WMP for its whole lifetime; streaming
       // preparation must reuse that process. Tizen 6+ keeps the stream-scoped
       // fresh-process behavior used by the optional native streaming engine.
-      var connection = applicationLifetimeActive ? connect(false) : connect(true);
+      var connection = applicationLifetimeActive ? connect(false, 'application-scoped') : connect(true, 'session-scoped');
       return connection.then(function() {
         return request('probe_esplus');
       }).then(validatePreflightStatus);
@@ -2127,7 +2351,8 @@
       applicationShutdownPromise = request('shutdown_app').then(function() {
         applicationLifetimeActive = false;
         applicationBackendStartPromise = null;
-        close();
+        supervisorLifecycleMode = 'session-scoped';
+        close(true);
         return global.ESPlusPlayerTransport.waitForTermination(5000);
       }).then(function() {
         applicationShutdownPromise = null;
@@ -2135,7 +2360,8 @@
       }, function(error) {
         applicationLifetimeActive = false;
         applicationBackendStartPromise = null;
-        close();
+        supervisorLifecycleMode = 'session-scoped';
+        close(true);
         applicationShutdownPromise = null;
         throw error;
       });

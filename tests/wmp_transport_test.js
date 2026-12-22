@@ -834,6 +834,27 @@ assert.ok(!hostProtocol.includes('SendDiagnosticLogs('),
   'historical full-ring diagnostic replay must not exist');
 assert.ok(hostProtocol.includes('lock (DiagnosticDispatchGate)'),
   'all diagnostic drains must serialize snapshot and event delivery to preserve order');
+assert.ok(supervisor.includes('application-scoped') &&
+  supervisor.includes('session-scoped') &&
+  supervisor.includes('AppControl.SendLaunchRequest(control)') &&
+  supervisor.includes('backend_recovery_scheduled') &&
+  supervisor.includes('wmpBackendReady'),
+  'the supervisor must recover WMP only for the persistent application-scoped lifecycle');
+assert.ok(supervisor.includes('command == "configure_mode"') &&
+  supervisor.includes('command == "ensure_backend"') &&
+  supervisor.includes('command == "backend_ready"'),
+  'the supervisor must receive explicit lifecycle configuration and backend readiness');
+assert.ok(fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8')
+  .includes('OnAppControlReceived(AppControlReceivedEventArgs e)') &&
+  fs.readFileSync(path.join(__dirname, '../wmp/dotnet-host/Program.cs'), 'utf8')
+    .includes('NotifySupervisorBackendReady'),
+  'recovered WMP must initialize the selected engine and acknowledge readiness');
+assert.ok(wmpTransport.includes('configureSupervisor(lifecycleMode, engineVariant)') &&
+  wmpTransport.includes('handlePersistentBackendLoss') &&
+  wmpTransport.includes('recoverPersistentBackendConnection') &&
+  wmpTransport.includes('recoverSupervisorProcess'),
+  'the WebApp must configure the supervisor and restore persistent WMP and supervisor channels');
+
 const expectedServiceAppId = 'MoonLightS.WmpService';
 const expectedSupervisorAppId = 'MoonLightS.WmpSupervisor';
 assert.ok(manifest.includes('appid="' + expectedServiceAppId + '"'), 'ESPlusPlayer ServiceApp appid must match the transport');

@@ -278,6 +278,44 @@ namespace MoonlightWmpHost
             }
         }
 
+        protected override void OnAppControlReceived(AppControlReceivedEventArgs e)
+        {
+            base.OnAppControlReceived(e);
+            if (_isSupervisorProcess || e == null || e.ReceivedAppControl == null)
+                return;
+
+            try
+            {
+                ReceivedAppControl control = e.ReceivedAppControl;
+                if (control.CallerApplicationId != "MoonLightS.WmpSupervisor")
+                    return;
+
+                string lifecycleMode = control.ExtraData.Get<string>("lifecycleMode");
+                string engineVariant = control.ExtraData.Get<string>("engineVariant");
+                string generationText = control.ExtraData.Get<string>("generation");
+                int generation;
+                if (lifecycleMode != "application-scoped" ||
+                    (engineVariant != "legacy" && engineVariant != "tizen10") ||
+                    !Int32.TryParse(generationText, NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out generation) || generation <= 0)
+                    throw new InvalidOperationException("Invalid supervisor recovery AppControl");
+
+                Lifecycle("recovery_appcontrol_received",
+                    "generation=" + generation.ToString(CultureInfo.InvariantCulture) +
+                    " engineVariant=" + engineVariant);
+                SetPersistentLifetime(true);
+                if (!InitializeEngine(engineVariant))
+                    throw new InvalidOperationException("Native engine initialization failed during backend recovery");
+
+                HostProtocol.NotifySupervisorBackendReady(engineVariant, generation);
+            }
+            catch (Exception ex)
+            {
+                Lifecycle("recovery_appcontrol_failed", ex.ToString());
+                Log.Error("WMP recovery AppControl failed: " + ex);
+            }
+        }
+
         protected override void OnTerminate()
         {
             Lifecycle("on_terminate_enter", "service_application_termination_callback");

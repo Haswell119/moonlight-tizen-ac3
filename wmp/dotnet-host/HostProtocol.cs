@@ -310,6 +310,28 @@ namespace MoonlightWmpHost
             }
         }
 
+        internal static void NotifySupervisorBackendReady(string engineVariant, int generation)
+        {
+            try
+            {
+                if (_port == null)
+                    throw new InvalidOperationException("WMP control port is unavailable");
+                var message = new Bundle();
+                message.AddItem("protocol", "moonlight-wmp-supervisor/1");
+                message.AddItem("command", "backend_ready");
+                message.AddItem("engineVariant", engineVariant);
+                message.AddItem("generation", generation.ToString(CultureInfo.InvariantCulture));
+                _port.Send(message, SupervisorAppId, SupervisorControlPortName, true);
+                Log.Info("WMP_LIFECYCLE supervisor_backend_ready_sent generation=" +
+                    generation.ToString(CultureInfo.InvariantCulture) +
+                    " engineVariant=" + engineVariant);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WMP_LIFECYCLE supervisor_backend_ready_send_failed " + ex);
+            }
+        }
+
         internal static string GetLifecycleSnapshot()
         {
             lock (Gate)

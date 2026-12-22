@@ -163,7 +163,9 @@ var modelName = null;
 var modelGroup = null;
 var startupDeviceInfoInitialized = false;
 
-function isNativeStreamingEngineRequired() {
+// Read the backend selected once during startup; this is not the optional
+// streaming-engine selection used by Tizen 6.0 and later.
+function isNativeApplicationBackendRequired() {
   if (!window.MoonlightPlatformProbe ||
       typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
     throw new Error('The immutable Moonlight application-backend decision is unavailable.');
@@ -1267,7 +1269,7 @@ function attachListeners() {
 
   // Lock the engine selector before the normal UI becomes interactive; saved
   // preferences are loaded later and must never expose EMSS on Tizen 5.0/5.5.
-  if (isNativeStreamingEngineRequired()) {
+  if (isNativeApplicationBackendRequired()) {
     updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
   }
 
@@ -1283,7 +1285,7 @@ function attachListeners() {
   i18nInitPromise.finally(() => {
     // Reapply after localization so the forced Native label and explanation
     // use the selected language before the settings view is revealed.
-    if (isNativeStreamingEngineRequired()) {
+    if (isNativeApplicationBackendRequired()) {
       updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
     }
     if (window.i18n && typeof window.i18n.populateLanguageMenu === 'function') {
@@ -1654,7 +1656,7 @@ function startDeferredNormalStartup() {
       // HTML launch presentation has completed. Keep it aligned with host recovery.
       restoreUpdateBadgeFromCache();
       loadUserData().then(function() {
-        if (!isNativeStreamingEngineRequired()) return;
+        if (!isNativeApplicationBackendRequired()) return;
         var transport = window.ESPlusPlayerTransport;
         if (!transport || typeof transport.startApplicationBackend !== 'function') {
           throw new Error('The persistent native WMP application backend is unavailable.');
@@ -1669,7 +1671,7 @@ function startDeferredNormalStartup() {
       }).then(function() {
         isStartupUserDataReady = true;
         tryStartPendingNormalSmartHubLaunch();
-        if (isNativeStreamingEngineRequired()) {
+        if (isNativeApplicationBackendRequired()) {
           console.info('%c[index.js, startDeferredNormalStartup]', 'color: gray;',
             'Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.');
           // moduleDidLoad() is intentionally never called on native-only
@@ -1687,7 +1689,7 @@ function startDeferredNormalStartup() {
         handleDeepLink();
       }).catch(function(error) {
         console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Normal startup could not initialize its required backend:', error);
-        snackbarLogPersistent(isNativeStreamingEngineRequired()
+        snackbarLogPersistent(isNativeApplicationBackendRequired()
           ? t('The local device could not prepare the native video playback service.')
           : t('Moonlight could not load its saved streaming settings.'));
       });
@@ -1743,7 +1745,7 @@ function startDirectSmartHubHttpInitialization() {
   // start and validate the supervised service before opening IndexedDB for
   // the saved certificate and unique ID.
   var transport = window.ESPlusPlayerTransport;
-  var nativeOnlyPlatform = isNativeStreamingEngineRequired();
+  var nativeOnlyPlatform = isNativeApplicationBackendRequired();
   if (!transport ||
       (nativeOnlyPlatform && typeof transport.startApplicationBackend !== 'function') ||
       (!nativeOnlyPlatform && typeof transport.prepare !== 'function')) {
@@ -3291,7 +3293,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     $('#cancelPairing').off('click');
     $('#cancelPairing').on('click', function() {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
-      if (isNativeStreamingEngineRequired()) {
+      if (isNativeApplicationBackendRequired()) {
         if (window.ESPlusPlayerTransport &&
             typeof window.ESPlusPlayerTransport.cancelRequest === 'function') {
           window.ESPlusPlayerTransport.cancelRequest().catch(function(error) {
@@ -7482,7 +7484,7 @@ function pollStreamEncryptionStatus() {
   // WMP owns its stream encryption pipeline natively. Do not wait for or poll
   // the WebAssembly module once it is selected, including before startRequest
   // has populated the active-engine state.
-  if (isNativeStreamingEngineRequired() ||
+  if (isNativeApplicationBackendRequired() ||
       (typeof getSelectedStreamingEngine === 'function' &&
        getSelectedStreamingEngine() === 'ESPLUSPLAYER') ||
       (window.getStreamingEngineState &&
@@ -7831,7 +7833,7 @@ function showStreamMode(streamWidth, streamHeight, startupGeneration) {
     window._normalStreamVideoReady = false;
     if (isDirectLaunch) window._directSmartHubVideoReady = false;
     resetStreamEncryptionStatus();
-    if (!isNativeStreamingEngineRequired() &&
+    if (!isNativeApplicationBackendRequired() &&
         getSelectedStreamingEngine() !== 'ESPLUSPLAYER' &&
         typeof Module !== 'undefined' && typeof Module.resetEncryptionStatus === 'function') {
       Module.resetEncryptionStatus();
@@ -8604,7 +8606,7 @@ function stopGame(host, callbackFunction, cachedRunningApp) {
 
 // Route keyboard events through the selected streaming engine.
 function sendKeyboardEventToHost(keyCode, keyAction, modifiers) {
-  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     var transport = window.ESPlusPlayerTransport;
     if (!transport || typeof transport.sendKey !== 'function') {
       console.error('[stream menu] ESPlusPlayer keyboard transport is unavailable');
@@ -8723,7 +8725,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
         action: function() {
           var enable = !(surroundStatus & 4);
-          var isWmpEngine = isNativeStreamingEngineRequired() ||
+          var isWmpEngine = isNativeApplicationBackendRequired() ||
             window._activeStreamingEngine === 'ESPLUSPLAYER';
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
@@ -8752,7 +8754,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
 }
 
 function getSurroundUpmixStatus() {
-  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.getSurroundUpmixStatus !== 'function') {
       return Promise.reject(new Error('Native surround upmix status is unavailable.'));
@@ -8779,7 +8781,7 @@ function setSurroundUpmixEnabled(enabled) {
   if (surroundUpmixFailed) {
     return Promise.reject(new Error('Surround upmix has failed for this session.'));
   }
-  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.setSurroundUpmixEnabled !== 'function') {
       return Promise.reject(new Error('Native surround upmix control is unavailable.'));
@@ -8810,7 +8812,7 @@ function setSurroundUpmixEnabled(enabled) {
 function requestManualStreamStop() {
   // Both engines use the same visual closing transition. Only the final stop
   // command differs: WMP must stop through its native Common C session owner.
-  var nativeOnlyPlatform = isNativeStreamingEngineRequired();
+  var nativeOnlyPlatform = isNativeApplicationBackendRequired();
   var nativeStreamSelected = nativeOnlyPlatform ||
     window.getStreamingEngineState().active === 'ESPLUSPLAYER';
   var isWmpStream = nativeStreamSelected &&
@@ -8952,7 +8954,7 @@ function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
     document.exitPointerLock();
   }
   window.addEventListener('mousemove', stopMouseMovePropagation, true);
-  if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (window.ESPlusPlayerTransport &&
         typeof window.ESPlusPlayerTransport.setStreamMenuInputBlocked === 'function') {
       window.ESPlusPlayerTransport.setStreamMenuInputBlocked(true);
@@ -8995,7 +8997,7 @@ function closeStreamMenuDialog(returnToStream, onClosed) {
     if (!overlayFadeOutComplete || !dialogFadeOutComplete || closedCallbackCalled) return;
     closedCallbackCalled = true;
     streamMenuDialogOverlay.remove();
-    if (isNativeStreamingEngineRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
       if (window.ESPlusPlayerTransport &&
           typeof window.ESPlusPlayerTransport.setStreamMenuInputBlocked === 'function') {
         window.ESPlusPlayerTransport.setStreamMenuInputBlocked(false);
@@ -9498,7 +9500,7 @@ function updateFramePacingSettingAvailability(engine) {
 var STREAMING_ENGINE_DESCRIPTION_DEFAULT = 'The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.';
 
 function updateStreamingEngineSelectorAvailability(engine) {
-  var nativeOnly = isNativeStreamingEngineRequired();
+  var nativeOnly = isNativeApplicationBackendRequired();
   var selectedEngine = nativeOnly ? 'ESPLUSPLAYER' : engine;
   if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
     selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
@@ -9541,7 +9543,7 @@ function updateStreamingEngineSelectorAvailability(engine) {
 }
 
 function saveStreamingEngine() {
-  if (isNativeStreamingEngineRequired()) {
+  if (isNativeApplicationBackendRequired()) {
     updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
     return;
   }
@@ -11161,7 +11163,7 @@ function saveDolbyChannelLayout() {
 }
 
 function refreshAudioPlaybackModeAvailability() {
-  if (isNativeStreamingEngineRequired()) {
+  if (isNativeApplicationBackendRequired()) {
     // The native-only platform has no EMSS/WASM capability surface.
     audioPlaybackCapabilities = { hasEmss: false, hasDecodingMode: false };
     audioPlaybackCapabilitiesLoaded = true;
@@ -11712,7 +11714,7 @@ function restoreDefaultsSettingsValues() {
   applyUiViewportPreference(UI_VIEWPORT_DEFAULT);
   storeData('uiViewport', UI_VIEWPORT_DEFAULT, null);
 
-  const defaultStreamingEngine = isNativeStreamingEngineRequired() ? 'ESPLUSPLAYER' : 'EMSS';
+  const defaultStreamingEngine = isNativeApplicationBackendRequired() ? 'ESPLUSPLAYER' : 'EMSS';
   var defaultStreamingEngineOption = $('.streamingEngineMenu li').filter(function() {
     return $(this).data('value') === defaultStreamingEngine;
   }).first();
@@ -11735,7 +11737,7 @@ function restoreDefaultsSettingsValues() {
   $('#bitrateSlider')[0].MaterialSlider.change(defaultBitrate);
   storeData('bitrate', defaultBitrate, null);
 
-  const defaultFramePacing = !isNativeStreamingEngineRequired();
+  const defaultFramePacing = !isNativeApplicationBackendRequired();
   if (defaultFramePacing) document.querySelector('#framePacingBtn').MaterialSwitch.on();
   else document.querySelector('#framePacingBtn').MaterialSwitch.off();
   storeData('framePacing', defaultFramePacing, null);
@@ -11821,7 +11823,7 @@ function restoreDefaultsSettingsValues() {
   const defaultAc3AudioMode = false;
   document.querySelector('#ac3AudioModeBtn').MaterialSwitch.off();
   storeData('ac3AudioMode', defaultAc3AudioMode, null);
-  const defaultAudioPlaybackMode = isNativeStreamingEngineRequired()
+  const defaultAudioPlaybackMode = isNativeApplicationBackendRequired()
     ? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE';
   setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', defaultAudioPlaybackMode);
   storeData('audioPlaybackMode', defaultAudioPlaybackMode, null);
@@ -11831,7 +11833,7 @@ function restoreDefaultsSettingsValues() {
   $('#selectAudio').text('Stereo').attr('data-value', defaultAudioConfig).data('value', defaultAudioConfig);
   storeData('audioConfig', defaultAudioConfig, null);
 
-  const defaultAudioSync = isNativeStreamingEngineRequired();
+  const defaultAudioSync = isNativeApplicationBackendRequired();
   if (defaultAudioSync) document.querySelector('#audioSyncBtn').MaterialSwitch.on();
   else document.querySelector('#audioSyncBtn').MaterialSwitch.off();
   storeData('audioSync', defaultAudioSync, null);
@@ -12490,7 +12492,7 @@ function applyPersistedPreferenceToSnapshot(key, value) {
   preferences[key] = value;
   var engine = preferences.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : preferences.streamingEngine;
   if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
-  if (isNativeStreamingEngineRequired()) engine = 'ESPLUSPLAYER';
+  if (isNativeApplicationBackendRequired()) engine = 'ESPLUSPLAYER';
   preferences.streamingEngine = engine;
   var ac3Enabled = preferences.ac3AudioMode === true ||
     preferences.ac3AudioMode === 'true' || preferences.ac3AudioMode === 1;
@@ -12612,7 +12614,7 @@ function readStreamingSettingsSnapshot() {
     }
     var engine = values.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : values.streamingEngine;
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
-    if (isNativeStreamingEngineRequired()) {
+    if (isNativeApplicationBackendRequired()) {
       engine = 'ESPLUSPLAYER';
       if (stored.streamingEngine !== 'ESPLUSPLAYER' && stored.streamingEngine !== 'WMP') {
         Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
@@ -12751,7 +12753,7 @@ function loadUserDataCb() {
     var engine = previousValue && previousValue.streamingEngine;
     if (engine === 'WMP') engine = 'ESPLUSPLAYER';
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
-    if (isNativeStreamingEngineRequired()) {
+    if (isNativeApplicationBackendRequired()) {
       engine = 'ESPLUSPLAYER';
       if (!previousValue || (previousValue.streamingEngine !== 'ESPLUSPLAYER' && previousValue.streamingEngine !== 'WMP')) {
         Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
@@ -13386,13 +13388,13 @@ function loadHTTPCertsCb() {
         myUniqueid = uniqueid();
       }
 
-      var nativeWmpCredentials = (isNativeStreamingEngineRequired() || directWmpSelected) &&
+      var nativeWmpCredentials = (isNativeApplicationBackendRequired() || directWmpSelected) &&
         window.ESPlusPlayerTransport &&
         typeof window.ESPlusPlayerTransport.startApplicationBackend === 'function' &&
         typeof window.ESPlusPlayerTransport.makeCert === 'function' &&
         typeof window.ESPlusPlayerTransport.httpInit === 'function';
 
-      if ((isNativeStreamingEngineRequired() || directWmpSelected) && !nativeWmpCredentials) {
+      if ((isNativeApplicationBackendRequired() || directWmpSelected) && !nativeWmpCredentials) {
         var nativeBackendError = new Error('The native WMP application backend is unavailable.');
         console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', nativeBackendError);
         if (_directSmartHubLaunch) {
@@ -14776,7 +14778,7 @@ window.onload = onWindowLoad;
 
 var nativeApplicationBackendShutdownPromise = null;
 function shutdownNativeApplicationBackend() {
-  if (!isNativeStreamingEngineRequired()) return;
+  if (!isNativeApplicationBackendRequired()) return;
   var transport = window.ESPlusPlayerTransport;
   if (!transport || typeof transport.shutdownApplicationBackend !== 'function' ||
       (typeof transport.isApplicationBackendActive === 'function' &&

@@ -215,11 +215,9 @@ function _base64ToArrayBuffer(base64) {
 }
 
 function requiresNativeWmpApplicationBackend() {
-  if (!window.MoonlightPlatformProbe ||
-      typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
-    throw new Error('The immutable Moonlight application-backend decision is unavailable.');
-  }
-  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
+  return !!(window.MoonlightPlatformProbe &&
+    typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+    window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
 }
 
 

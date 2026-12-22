@@ -1692,8 +1692,8 @@ vm.runInNewContext(source, transportContext);
   assert.ok(indexSource.includes('showStreamTransitionBackground(finishFailure, false, true)') &&
     !messagesSource.includes("$('body').css('backgroundColor', 'transparent')") &&
     !indexSource.includes("$('body, .mdl-layout__container") &&
-    messagesSource.includes('showStreamTransitionBackground(showDirectClosingTransition, false, true)') &&
-    messagesSource.includes('showStreamTransitionBackground(beginClosingOperations, true, true)'),
+    messagesSource.includes('showStreamTransitionBackground(showDirectClosingTransition, false, true, true)') &&
+    messagesSource.includes('showStreamTransitionBackground(beginClosingOperations, true, true, true)'),
     'connection and video-ready callbacks must not independently change the body background');
   const transitionHideStartForBackground = indexSource.indexOf('function hideStreamTransitionBackground(');
   const transitionHideEndForBackground = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStartForBackground);

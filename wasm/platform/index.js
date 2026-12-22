@@ -1766,6 +1766,7 @@ function startDirectSmartHubHttpInitialization() {
     if (_directSmartHubLaunchFailed) return;
     loadHTTPCerts();
   }).catch(function(error) {
+    error = classifyBackendStartupError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'service-preparation');
     console.error('%c[index.js, startDirectSmartHubHttpInitialization]', 'color: red;', 'Could not prepare the native playback service before loading the saved streaming identity:', error);
     directSmartHubLaunchFailure(t('The local device could not prepare the native video playback service.'));
   });
@@ -13286,11 +13287,20 @@ function runInitialHostDiscovery(hasConfiguredHosts) {
     });
   });
 }
+function classifyBackendStartupError(error, fallbackCode, backend, stage) {
+  var classifier = window.MoonlightBackendErrors;
+  if (!classifier || typeof classifier.normalize !== 'function') return error;
+  var classified = classifier.normalize(error, fallbackCode, backend, stage);
+  return classifier.record(classified);
+}
+
 function initializeESPlusNativeHttp() {
   var transport = window.ESPlusPlayerTransport;
   if (!transport || typeof transport.makeCert !== 'function' ||
       typeof transport.httpInit !== 'function') {
-    return Promise.reject(new Error('ESPlusPlayer native HTTP transport is unavailable.'));
+    return Promise.reject(classifyBackendStartupError(
+      new Error('ESPlusPlayer native HTTP transport is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'WMP', 'transport-lookup'));
   }
 
   var cert = pairingCert;
@@ -13329,18 +13339,26 @@ function initializeESPlusNativeHttp() {
       }
       return nativeCert;
     });
+  }).catch(function(error) {
+    throw classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http-initialization');
   });
 }
 
 function cacheNativeWmpHttpIdentityIfAvailable() {
   var transport = window.ESPlusPlayerTransport;
   if (!transport || typeof transport.setHttpIdentity !== 'function') {
-    return Promise.resolve(false);
+    return Promise.reject(classifyBackendStartupError(
+      new Error('The native WMP HTTP identity transport is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'WMP', 'identity-cache'));
   }
   if (!pairingCert || !pairingCert.cert || !pairingCert.privateKey || !myUniqueid) {
-    return Promise.reject(new Error('The saved client identity is incomplete.'));
+    return Promise.reject(classifyBackendStartupError(
+      new Error('The saved client identity is incomplete.'),
+      'HTTP_IDENTITY_NOT_INITIALIZED', 'WMP', 'identity-cache'));
   }
-  return transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid);
+  return transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid).catch(function(error) {
+    throw classifyBackendStartupError(error, 'HTTP_IDENTITY_NOT_INITIALIZED', 'WMP', 'identity-cache');
+  });
 }
 
 function loadHTTPCerts() {
@@ -13395,7 +13413,9 @@ function loadHTTPCertsCb() {
         typeof window.ESPlusPlayerTransport.httpInit === 'function';
 
       if ((isNativeApplicationBackendRequired() || directWmpSelected) && !nativeWmpCredentials) {
-        var nativeBackendError = new Error('The native WMP application backend is unavailable.');
+        var nativeBackendError = classifyBackendStartupError(
+          new Error('The native WMP application backend is unavailable.'),
+          'BACKEND_UNAVAILABLE', 'WMP', 'startup-capability-check');
         console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', nativeBackendError);
         if (_directSmartHubLaunch) {
           directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
@@ -13457,6 +13477,7 @@ function loadHTTPCertsCb() {
           else maybeRestoreUiAfterStartup();
         }).catch(function(error) {
           if (_directSmartHubLaunchFailed) return;
+          error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'certificate-or-http-init');
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Native WMP certificate/HTTP initialization failed:', error);
           if (_directSmartHubLaunch) {
             directSmartHubLaunchFailure(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
@@ -13496,6 +13517,8 @@ function loadHTTPCertsCb() {
           maybeStartDirectSmartHubLaunch();
         }).catch(function(error) {
           if (_directSmartHubLaunchFailed) return;
+          error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM',
+            directCredentialStage === 'http' ? 'http-init' : 'make-cert');
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', 'Direct EMSS credential/HTTP initialization failed:', error);
           directSmartHubLaunchFailure(directCredentialStage === 'http'
             ? t('Moonlight could not initialize its streaming connection.')
@@ -13529,10 +13552,12 @@ function loadHTTPCertsCb() {
               return initializeWasmHttpAndCacheNativeIdentity();
             });
           }).catch(function(error) {
+            error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM', 'make-cert-or-http-init');
             console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Could not generate or initialize the HTTP client identity:', error);
           });
         } else {
           initializeWasmHttpAndCacheNativeIdentity().catch(function(error) {
+            error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM', 'http-init');
             console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error initializing the HTTP client identity:', error);
           });
         }

@@ -2194,6 +2194,17 @@ vm.runInNewContext(source, transportContext);
 
   assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
     'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
+
+  assert.ok(utilsJs.includes('var MAX_BINARY_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;') &&
+    utilsJs.includes('function validateBinaryHttpResponse(buffer)') &&
+    utilsJs.includes('byteLength > MAX_BINARY_HTTP_RESPONSE_BYTES') &&
+    utilsJs.includes('boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);') &&
+    utilsJs.includes('validateBinaryHttpResponse(buffer);'),
+    'the shared JavaScript image consumers must enforce the same 4 MiB limit for WASM and WMP responses');
+  assert.ok(utilsJs.includes("typeof payload.length !== 'number'") &&
+    utilsJs.includes('responseBuffer.byteLength !== payload.length') &&
+    utilsJs.includes('Native HTTP response byte length does not match its declaration.'),
+    'native HTTP responses must declare a valid byte length matching the decoded Base64 payload');
   assert.ok(hostProtocol.includes('"response_chunk"') &&
     hostProtocol.includes('private static void RespondChunked') &&
     hostProtocol.includes('RespondChunked(appId, remotePort, id, "ok"') &&

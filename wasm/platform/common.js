@@ -46,6 +46,7 @@ var common = (function() {
       if (cause !== undefined) error.cause = cause;
       if (nativeCode !== undefined && nativeCode !== null) error.nativeCode = nativeCode;
       if (nativePayload !== undefined && nativePayload !== null) error.nativePayload = nativePayload;
+      error.__moonlightBackendError = true;
       return error;
     }
 
@@ -62,7 +63,8 @@ var common = (function() {
       var symbolicCode = sourceObject && typeof sourceObject.code === 'string'
         ? sourceObject.code
         : (payload && typeof payload.code === 'string' ? payload.code :
-          (typeof error === 'string' && /^[A-Z0-9_]+$/.test(error) ? error : undefined));
+          (payload && typeof payload.error === 'string' ? payload.error :
+          (typeof error === 'string' && /^[A-Z0-9_]+$/.test(error) ? error : undefined)));
       var nativeError = typeof payload.error === 'string' ? payload.error : '';
       var message = sourceObject && typeof sourceObject.message === 'string'
         ? sourceObject.message
@@ -100,7 +102,9 @@ var common = (function() {
         }
         if (sourceObject.stack) normalized.stack = sourceObject.stack;
       }
-      normalized.name = 'MoonlightBackendError';
+      // Keep the source error name; the marker, not a rewritten name, identifies
+      // an enriched error and makes repeated normalization idempotent.
+      normalized.name = sourceObject && sourceObject.name ? sourceObject.name : 'Error';
       normalized.__moonlightBackendError = true;
       normalized.category = categories[category] || category;
       normalized.backend = backend || (sourceObject && sourceObject.backend) || 'unknown';
@@ -136,7 +140,7 @@ var common = (function() {
       return error;
     }
 
-    return {categories: categories, create: create, normalize: normalize, getCode: getCode, record: record};
+    return {categories: categories, codes: categories, create: create, normalize: normalize, getCode: getCode, record: record};
   })();
 
   function isNativeOnlyPlatform() {

@@ -9,6 +9,74 @@
 var common = (function() {
   var wasmModuleStarted = false;
 
+  // Stable JavaScript-facing backend error contract. Native engines retain their
+  // own codes; this layer classifies failures without erasing their diagnostics.
+  window.MoonlightBackendErrors = window.MoonlightBackendErrors || (function() {
+    var codes = {
+      BACKEND_UNAVAILABLE: 'BACKEND_UNAVAILABLE',
+      HTTP_IDENTITY_NOT_INITIALIZED: 'HTTP_IDENTITY_NOT_INITIALIZED',
+      ENGINE_LOAD_FAILED: 'ENGINE_LOAD_FAILED',
+      CERTIFICATE_INITIALIZATION_FAILED: 'CERTIFICATE_INITIALIZATION_FAILED',
+      HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED'
+    };
+
+    function create(code, backend, stage, message, cause, nativeCode, nativePayload) {
+      var error = new Error(message || code);
+      error.name = 'MoonlightBackendError';
+      error.code = codes[code] || codes.ENGINE_LOAD_FAILED;
+      error.backend = backend || 'unknown';
+      error.stage = stage || null;
+      if (cause !== undefined) error.cause = cause;
+      if (nativeCode !== undefined && nativeCode !== null) error.nativeCode = nativeCode;
+      if (nativePayload !== undefined && nativePayload !== null) error.nativePayload = nativePayload;
+      return error;
+    }
+
+    function normalize(error, fallbackCode, backend, stage) {
+      if (error && codes[error.code]) return error;
+      var payload = error && error.nativePayload ? error.nativePayload :
+        (error && typeof error === 'object' ? error : {});
+      var nativeError = String(payload.error || '');
+      var message = error && error.message ? error.message : String(error);
+      var text = (nativeError + ' ' + message).toLowerCase();
+      var code = fallbackCode || 'ENGINE_LOAD_FAILED';
+
+      if (/native_engine_unavailable|engine_unavailable|engine load|library.*load/.test(text)) {
+        code = 'ENGINE_LOAD_FAILED';
+      } else if (/http_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
+        code = 'HTTP_IDENTITY_NOT_INITIALIZED';
+      } else if (/make_cert_failed|http_init_failed|certificate|private key|certificat/.test(text)) {
+        code = 'CERTIFICATE_INITIALIZATION_FAILED';
+      } else if (/open_url_failed|http request|https request/.test(text) ||
+                 typeof error === 'number' || (error && typeof error.code === 'number')) {
+        code = 'HTTP_REQUEST_FAILED';
+      } else if (/backend.*unavailable|transport.*unavailable|service.*unavailable|messageport/.test(text)) {
+        code = 'BACKEND_UNAVAILABLE';
+      }
+
+      var nativeCode = payload.code;
+      if (nativeCode === undefined && error && typeof error.code === 'number') nativeCode = error.code;
+      return create(code, backend, stage, message, error, nativeCode, payload);
+    }
+
+    function record(error) {
+      window.MOONLIGHT_LAST_BACKEND_ERROR = error;
+      if (window.console && typeof window.console.error === 'function') {
+        window.console.error('[Moonlight backend]', {
+          code: error && error.code,
+          backend: error && error.backend,
+          stage: error && error.stage,
+          nativeCode: error && error.nativeCode,
+          message: error && error.message,
+          cause: error && error.cause
+        });
+      }
+      return error;
+    }
+
+    return {codes: codes, create: create, normalize: normalize, record: record};
+  })();
+
   function isNativeOnlyPlatform() {
     try {
       return !!(window.MoonlightPlatformProbe &&
@@ -39,6 +107,10 @@ var common = (function() {
     }
     if (!checkWasmCompatibility()) {
       window.WASM_COMPATIBILITY_FAILED = true;
+      window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+        window.MoonlightBackendErrors.create('BACKEND_UNAVAILABLE', 'WASM', 'runtime-preflight',
+          'WebAssembly is unavailable or incomplete.')
+      );
       console.warn('[common.js, createWASMModule] WASM startup blocked: WebAssembly is unavailable or incomplete.');
       return;
     }
@@ -48,6 +120,10 @@ var common = (function() {
     // generated runtime to discover it implicitly.
     const canvas = document.getElementById('canvas');
     if (!canvas || typeof canvas.getContext !== 'function') {
+      window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+        window.MoonlightBackendErrors.create('ENGINE_LOAD_FAILED', 'WASM', 'canvas-preflight',
+          'The SDL/WebGL canvas is missing.')
+      );
       console.error('[common.js, createWASMModule] Cannot start WASM: the SDL/WebGL canvas is missing.');
       return;
     }
@@ -64,8 +140,12 @@ var common = (function() {
           window.moduleDidLoad();
         }
       },
-      onAbort: () => {
-        console.warn('%c[common.js, createWASMModule]', 'color: gray;', 'Warning: WASM abort called!');
+      onAbort: (reason) => {
+        window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+          window.MoonlightBackendErrors.create('ENGINE_LOAD_FAILED', 'WASM', 'runtime-abort',
+            'The WebAssembly runtime aborted.', reason)
+        );
+        console.warn('%c[common.js, createWASMModule]', 'color: gray;', 'Warning: WASM abort called!', reason);
       },
       onExit: (status) => {
         console.log('%c[common.js, createWASMModule]', 'color: gray;', 'WASM exit called. Status: ' + status + '.');
@@ -74,6 +154,12 @@ var common = (function() {
 
     const script = document.createElement('script');
     document.body.appendChild(script);
+    script.onerror = function(error) {
+      window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+        window.MoonlightBackendErrors.create('ENGINE_LOAD_FAILED', 'WASM', 'script-load',
+          'The WebAssembly engine script could not be loaded.', error)
+      );
+    };
     script.src = "moonlight-wasm.js";
   }
 

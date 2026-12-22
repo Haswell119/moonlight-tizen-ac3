@@ -456,26 +456,6 @@ function isESPlusPlayerStartupDiagnostic(message) {
   ].indexOf(stage) !== -1;
 }
 
-function formatESPlusPlayerStartupDiagnostic(message) {
-  if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return message;
-
-  var pulseMatch = message.match(/\bpulse_op=([^\s]+)\s+pulse_rc=(-?\d+)(?:\s+pulse_channels=(\d+)\s+pulse_rate=(\d+))?/);
-  if (pulseMatch) {
-    var pulseDetails = pulseMatch[3]
-      ? ', ' + pulseMatch[3] + ' channels at ' + pulseMatch[4] + ' Hz'
-      : '';
-    return 'PulseAudio::' + pulseMatch[1] + ' (code ' + pulseMatch[2] + pulseDetails + ')';
-  }
-
-  // ML-ERROR is a debug record containing internal state. Expose only its
-  // stage in the dialog, prefixed with its originating engine.
-  var stage = getESPlusPlayerDiagnosticStage(message);
-  if (stage) return 'ESPlusPlayer::' + stage;
-
-  return 'ESPlusPlayer::Stream startup';
-}
-
-
 function stopStreamAfterMediaPipelineError() {
   if (pendingMediaPipelineStopRequested || !isInGame ||
       window._streamStartupFailureHandled || window._manualStreamStopRequested) return;
@@ -3110,9 +3090,7 @@ function handleMessage(msg) {
           ? t('The connection was interrupted because a keyframe was lost during reception. Video packets had arrived, but the client could not assemble a complete keyframe (IDR frame).')          : transitionStatusMessage));
     var streamErrorApiMessage = streamVideoTrackAddApiMessage || streamAudioTrackAddApiMessage ||
       streamMediaPipelineApiMessage || streamApiMessage || streamVideoTrackCloseApiMessage || null;
-    // Keep the ESPlusPlayer engine and failing startup stage identifiable in the dialog,
-    // while leaving the full ML-ERROR record exclusively in DEBUG_MODE logs.
-    streamErrorApiMessage = formatESPlusPlayerStartupDiagnostic(streamErrorApiMessage);
+    // Preserve the backend diagnostic verbatim for the dialog's technical-details field.
     console.info('[stream]', 'Stream ended. Error code: ' + errorCode +
       (hasStreamError ? ' — ' + streamErrorDialogMessage : ''));
     if (typeof logStreamModeClosing === 'function') logStreamModeClosing();

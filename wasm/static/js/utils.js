@@ -1535,11 +1535,13 @@ NvHTTP.prototype = {
     this.ppkstr = null;
     this.paired = false;
     this._memCachedApplist = null;
-    if (typeof saveHosts === 'function') saveHosts();
-
+    var hostTrustInvalidation = typeof saveHosts === 'function'
+      ? saveHosts() : Promise.resolve();
     var urlAddr = formatAddressForUrl(this.address);
     var publicServerInfoUrl = 'http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr();
-    return this._openUrlWithTimeout(publicServerInfoUrl, null).then(function(ret) {
+    return Promise.resolve(hostTrustInvalidation).then(function() {
+      return this._openUrlWithTimeout(publicServerInfoUrl, null);
+    }.bind(this)).then(function(ret) {
       var parsed = this._parseServerInfo(ret);
       if (!parsed) {
         return Promise.reject("Failed to parse server info from HTTP before pairing");

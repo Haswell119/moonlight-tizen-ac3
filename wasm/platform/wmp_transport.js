@@ -2542,6 +2542,7 @@
       applicationShutdownPromise = request('shutdown_app').then(function() {
         applicationShutdownInProgress = false;
         applicationLifetimeActive = false;
+        sessionLifecycleActive = false;
         applicationBackendStartPromise = null;
         supervisorLifecycleMode = 'session-scoped';
         close(true);
@@ -2552,6 +2553,7 @@
       }, function(error) {
         applicationShutdownInProgress = false;
         applicationLifetimeActive = false;
+        sessionLifecycleActive = false;
         applicationBackendStartPromise = null;
         supervisorLifecycleMode = 'session-scoped';
         close(true);

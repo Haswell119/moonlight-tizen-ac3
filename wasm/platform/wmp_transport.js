@@ -811,7 +811,9 @@
         if (chunkRequest.timeoutId !== null && chunkRequest.timeoutId !== undefined)
           global.clearTimeout(chunkRequest.timeoutId);
         if (chunkRequest.complete) chunkRequest.complete();
-        chunkRequest.reject(makeError('native service returned an invalid response chunk'));
+        var invalidChunkError = makeError('native service returned an invalid response chunk');
+        invalidChunkError.nativeRawPayload = message;
+        chunkRequest.reject(invalidChunkError);
         return;
       }
 
@@ -830,7 +832,14 @@
         if (chunkRequest.timeoutId !== null && chunkRequest.timeoutId !== undefined)
           global.clearTimeout(chunkRequest.timeoutId);
         if (chunkRequest.complete) chunkRequest.complete();
-        chunkRequest.reject(makeError('native service returned inconsistent response chunks'));
+        var inconsistentChunksError = makeError('native service returned inconsistent response chunks');
+        inconsistentChunksError.nativeRawPayload = {
+          previousStatus: assembly.status,
+          previousChunkCount: assembly.count,
+          previousChunks: assembly.parts,
+          receivedMessage: message
+        };
+        chunkRequest.reject(inconsistentChunksError);
         return;
       }
 

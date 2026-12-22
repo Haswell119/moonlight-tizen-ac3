@@ -1482,6 +1482,19 @@
       throw makeError(command + ' rejected: cancellation requires an authorized WMP lifecycle');
   }
 
+  // Check command authorization before any queued preparation can mutate
+  // HTTP identity state or report a secondary initialization error. request()
+  // repeats the check immediately before dispatch to cover lifecycle changes
+  // while an operation waits in the queue.
+  function rejectUnauthorizedCommand(command) {
+    try {
+      authorizeCommand(command);
+      return null;
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
   function request(command, payload) {
     if (typeof command !== 'string' || !command) {
       return Promise.reject(makeError('command must be a non-empty string'));
@@ -2629,19 +2642,29 @@
       });
     },
     httpInit: function(certPem, keyPem, uniqueId) {
+      var authorization = rejectUnauthorizedCommand('http_init');
+      if (authorization) return authorization;
       return enqueueNativeHttp(function() {
+        var queuedAuthorization = rejectUnauthorizedCommand('http_init');
+        if (queuedAuthorization) return queuedAuthorization;
         storeNativeHttpIdentity(certPem, keyPem, uniqueId);
         return ensureNativeHttpInitializedInQueue();
       });
     },
     openUrl: function(url, ppk) {
+      var authorization = rejectUnauthorizedCommand('open_url');
+      if (authorization) return authorization;
       return enqueueNativeHttp(function() {
+        var queuedAuthorization = rejectUnauthorizedCommand('open_url');
+        if (queuedAuthorization) return queuedAuthorization;
         return ensureNativeHttpInitializedInQueue().then(function() {
           return request('open_url', {url: url, ppk: ppk});
         });
       });
     },
     pair: function(serverMajor, address, httpPort, pin) {
+      var authorization = rejectUnauthorizedCommand('pair');
+      if (authorization) return authorization;
       var pairing = {cancelled: false};
       queuedNativePairing = pairing;
       return enqueueNativeHttp(function() {
@@ -2649,6 +2672,8 @@
         if (pairing.cancelled) {
           return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
         }
+        var queuedAuthorization = rejectUnauthorizedCommand('pair');
+        if (queuedAuthorization) return queuedAuthorization;
         return ensureNativeHttpInitializedInQueue().then(function() {
           if (pairing.cancelled) {
             return Promise.reject(new Error('Native host pairing was cancelled before it started.'));

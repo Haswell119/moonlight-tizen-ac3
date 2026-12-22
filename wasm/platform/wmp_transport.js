@@ -1575,7 +1575,9 @@
     if (command === 'start_session' || command === 'stop_session' ||
         command === 'toggle_stats' || command === 'get_surround_upmix_status' ||
         command === 'set_surround_upmix_enabled') return 'session';
-    if (command === 'release_session' || command === 'cancel_request') return 'cleanup';
+    if (command === 'release_session' || command === 'cancel_request' ||
+        command === 'cancel_network_test') return 'cleanup';
+    if (command === 'network_test') return 'persistent-or-session';
     if (command === 'ping' || command === 'get_status' ||
         command === 'get_new_logs' || command === 'probe_esplus') return 'diagnostic';
     if (command === 'set_app_lifetime') return 'application-startup';

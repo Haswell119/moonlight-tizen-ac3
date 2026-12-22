@@ -28,12 +28,37 @@ export CFLAGS="$ARCH -O2 -fPIC --sysroot=$SYSROOT"
 export CPPFLAGS="--sysroot=$SYSROOT"
 export LDFLAGS="--sysroot=$SYSROOT"
 
+COMPILER_REAL="${WMP_ARM_REAL_CC:-$(readlink -f "$GCC")}"
+[[ -x "$COMPILER_REAL" ]] || { echo "Missing real target compiler: $COMPILER_REAL" >&2; exit 1; }
+COMPILER_SHA256="$(sha256sum "$COMPILER_REAL" | awk '{print $1}')"
+SYSROOT_REAL="$(readlink -f "$SYSROOT")"
+LIBC_PATH="$SYSROOT/usr/lib/libc.so.6"
+[[ -e "$LIBC_PATH" ]] || LIBC_PATH="$SYSROOT/lib/libc.so.6"
+[[ -e "$LIBC_PATH" ]] || { echo "Missing target libc in sysroot: $SYSROOT" >&2; exit 1; }
+LIBC_SHA256="$(sha256sum "$LIBC_PATH" | awk '{print $1}')"
+OPENSSL_REV="$(git -C "$BPD/openssl111" rev-parse HEAD 2>/dev/null || echo image-baked)"
+CURL_REV="$(git -C "$BPD/curl759" rev-parse HEAD 2>/dev/null || echo image-baked)"
+SCRIPT_SHA256="$(sha256sum "$0" | awk '{print $1}')"
+CACHE_ID="$(printf '%s\\n' "$COMPILER_SHA256" "$LIBC_SHA256" "$SYSROOT_REAL" "$HOST" "$ARCH" "$OPENSSL_REV" "$CURL_REV" "$SCRIPT_SHA256" | sha256sum | awk '{print $1}')"
+CACHE_MANIFEST="$PREFIX/.wmp-crypto-manifest"
+
+if [[ -s "$CACHE_MANIFEST" &&
+      "$(cat "$CACHE_MANIFEST")" == "$CACHE_ID" &&
+      -s "$PREFIX/lib/libcrypto.a" &&
+      -s "$PREFIX/lib/libssl.a" &&
+      -s "$PREFIX/lib/libcurl.a" &&
+      -s "$PREFIX/include/openssl/opensslv.h" &&
+      -s "$PREFIX/include/curl/curl.h" ]]; then
+  echo "Reusing validated static crypto/network stack: $PREFIX (cache $CACHE_ID)"
+  exit 0
+fi
+
+echo "Static crypto cache miss for $HOST; rebuilding $PREFIX."
 rm -rf "$PREFIX"
 mkdir -p "$PREFIX"
 
-# These source trees are reused sequentially for the two platform builds.
-# Remove generated objects/configuration so no archive can contain objects
-# left by a previous compiler or sysroot.
+# Source trees are shared sequentially, so a cache miss must discard generated
+# objects/configuration before switching compiler or sysroot.
 if [[ -f "$BPD/openssl111/Makefile" ]]; then make -C "$BPD/openssl111" clean; fi
 if [[ -f "$BPD/curl759/Makefile" ]]; then make -C "$BPD/curl759" distclean || true; fi
 
@@ -72,6 +97,7 @@ make install
 
 test -s "$PREFIX/lib/libcurl.a"
 test -f "$PREFIX/include/curl/curl.h"
+printf '%s\\n' "$CACHE_ID" > "$CACHE_MANIFEST"
 
 echo "Static ARM crypto/network stack ready for $("$GCC" -dumpmachine):"
 file "$PREFIX/lib/libcrypto.a" "$PREFIX/lib/libssl.a" "$PREFIX/lib/libcurl.a"

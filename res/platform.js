@@ -251,7 +251,7 @@ window.MoonlightPlatformProbe = (function() {
   return {
     initializeApplicationBackend: function() {
       if (cachedInfo === null) {
-        cachedInfo = detectPlatform();
+        cachedInfo = Object.freeze(detectPlatform());
         cachedApplicationBackend = cachedInfo.applicationBackend;
       }
       return cachedApplicationBackend;

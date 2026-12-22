@@ -2082,7 +2082,7 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'),
     'persistent WMP lifecycle must be restricted to Tizen 5.0 and 5.5 while later generations remain session-scoped');
   assert.ok(wmpTransport.includes('function getCommandAuthorization(command)') &&
-    wmpTransport.includes("if (command === 'make_cert' || command === 'http_init' || command === 'open_url')") &&
+    wmpTransport.includes("if (command === 'make_cert' || command === 'http_init' || command === 'open_url')\n      return 'persistent-or-session';") &&
     wmpTransport.includes('function authorizeCommand(command)') &&
     wmpTransport.includes('implicit service startup is disabled') &&
     wmpTransport.includes("if (authorization === 'persistent'") &&

@@ -2199,6 +2199,7 @@ vm.runInNewContext(source, transportContext);
     utilsJs.includes('function validateBinaryHttpResponse(buffer)') &&
     utilsJs.includes('byteLength > MAX_BINARY_HTTP_RESPONSE_BYTES') &&
     utilsJs.includes('boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);') &&
+    utilsJs.includes('reject(validationError);') &&
     utilsJs.includes('validateBinaryHttpResponse(buffer);'),
     'the shared JavaScript image consumers must enforce the same 4 MiB limit for WASM and WMP responses');
   assert.ok(utilsJs.includes("typeof payload.length !== 'number'") &&

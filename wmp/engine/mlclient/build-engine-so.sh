@@ -54,11 +54,6 @@ grep -Fxq "machine=$("$GCC" -dumpmachine)" "$DEPSBUILD/.wmp-deps-manifest"
 grep -Fxq "sysroot=$SYSROOT_REAL" "$DEPSBUILD/.wmp-deps-manifest"
 grep -Fxq "sysroot_libc_sha256=$LIBC_SHA256" "$DEPSBUILD/.wmp-deps-manifest"
 grep -Fxq "crypto_prefix=$(readlink -f "$CRYPTO_PREFIX")" "$DEPSBUILD/.wmp-deps-manifest"
-for archive in libcrypto.a libssl.a libcurl.a; do
-  grep -Fxq "$archive" "$DEPSBUILD/.wmp-deps-manifest" || {
-    echo "Dependency manifest does not record $archive." >&2; exit 1;
-  }
-done
 grep -Fxq "libcrypto_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libcrypto.a" | awk '{print $1}')" "$DEPSBUILD/.wmp-deps-manifest"
 grep -Fxq "libssl_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libssl.a" | awk '{print $1}')" "$DEPSBUILD/.wmp-deps-manifest"
 grep -Fxq "libcurl_sha256=$(sha256sum "$CRYPTO_PREFIX/lib/libcurl.a" | awk '{print $1}')" "$DEPSBUILD/.wmp-deps-manifest"

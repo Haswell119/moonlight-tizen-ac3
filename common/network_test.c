@@ -78,7 +78,8 @@ static void emit(test_state *s, ml_network_test_event_type event,
     p.baseline_asset_count = (uint32_t)s->baseline_count;
     p.baseline_errors = s->baseline_errors;
     p.current_asset = current_asset;
-    p.total_assets = (uint32_t)s->baseline_count;
+    p.total_assets = event == ML_NETWORK_TEST_EVENT_BASELINE
+        ? (uint32_t)s->app_count : (uint32_t)s->baseline_count;
     p.error_code = error_code;
     p.error_message = error_message;
     if (s->cb->on_progress) s->cb->on_progress(s->cb->userdata, &p);

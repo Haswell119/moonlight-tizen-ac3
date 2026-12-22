@@ -796,7 +796,7 @@
       var chunkCount = Number(message.chunkCount);
       if (!isFinite(chunkIndex) || Math.floor(chunkIndex) !== chunkIndex ||
           !isFinite(chunkCount) || Math.floor(chunkCount) !== chunkCount ||
-          chunkCount < 1 || chunkCount > 100000 ||
+          chunkCount < 1 || chunkCount > 1000000 ||
           chunkIndex < 0 || chunkIndex >= chunkCount ||
           typeof message.payloadChunk !== 'string') {
         delete pending[chunkId];

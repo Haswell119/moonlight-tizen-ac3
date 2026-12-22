@@ -283,7 +283,8 @@ static int wasm_network_test_request(void *userdata, const char *url,
   int rc;
   if (!ctx || !ctx->http || !data) return -1;
   started = wasm_network_test_now_ms(NULL);
-  rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http, 30000);
+  rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http,
+      strstr(url, "/applist") ? 10000 : 5000);
   response->elapsed_ms = (double)(wasm_network_test_now_ms(NULL) - started);
   response->transport_error = rc;
   response->http_status = rc == 0 ? 200 : 0;

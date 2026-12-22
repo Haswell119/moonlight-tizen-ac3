@@ -2407,7 +2407,9 @@ var _queuedPairing = null;
 function isNativeOnlyBackendRequired() {
   if (!window.MoonlightPlatformProbe ||
       typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
-    throw new Error('The immutable Moonlight application-backend decision is unavailable.');
+    throw normalizeMoonlightBackendError(
+      new Error('The immutable Moonlight application-backend decision is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'unknown', 'backend-probe');
   }
   return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
 }
@@ -2523,7 +2525,9 @@ function dispatchNativeOnlyMessage(method, params) {
       return Promise.reject(new Error('No native-only handler is registered for operation: ' + method));
   }
 
-  return Promise.reject(new Error('Native WMP does not implement operation: ' + method));
+  return Promise.reject(normalizeMoonlightBackendError(
+    new Error('Native WMP does not implement operation: ' + method),
+    'BACKEND_UNAVAILABLE', 'WMP', method));
 }
 
 var sendMessage = function(method, params) {

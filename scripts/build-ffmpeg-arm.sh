@@ -22,6 +22,28 @@ RANLIB="${WMP_ARM_RANLIB:-$TOOL_BIN/arm-linux-gnueabi-ranlib}"
 for tool in "$CC" "$CXX" "$AR" "$NM" "$RANLIB"; do
   test -x "$tool" || { echo "Missing ARM toolchain executable: $tool" >&2; exit 1; }
 done
+REAL_CC="${WMP_ARM_REAL_CC:-$TOOL_BIN/$(basename "$CC")}"
+test -x "$REAL_CC" || REAL_CC="$(readlink -f "$CC")"
+COMPILER_SHA256="$(sha256sum "$REAL_CC" | awk '{print $1}')"
+COMPILER_VERSION="$("$CC" -dumpfullversion -dumpversion)"
+COMPILER_TARGET="$("$CC" -dumpmachine)"
+SYSROOT_REAL="$(readlink -f "$SYSROOT")"
+LIBC_PATH="$SYSROOT/usr/lib/libc.so.6"
+[[ -e "$LIBC_PATH" ]] || LIBC_PATH="$SYSROOT/lib/libc.so.6"
+test -e "$LIBC_PATH"
+SYSROOT_LIBC_SHA256="$(sha256sum "$LIBC_PATH" | awk '{print $1}')"
+OPUS_TREE_SHA="$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD:opus)"
+EXPECTED_MANIFEST="$(printf '%s\\n' \
+  "build_tag=$BUILD_TAG" \
+  "compiler=$REAL_CC" \
+  "compiler_sha256=$COMPILER_SHA256" \
+  "compiler_version=$COMPILER_VERSION" \
+  "compiler_target=$COMPILER_TARGET" \
+  "sysroot=$SYSROOT_REAL" \
+  "sysroot_libc_sha256=$SYSROOT_LIBC_SHA256" \
+  "opus_tree=$OPUS_TREE_SHA" \
+  "arch=$ARCH" \
+  "opus_arch=$OPUS_ARCH")"
 test -s "$SYSROOT/usr/include/stdio.h"
 test -s "$SOURCE_DIR/configure" || {
   echo "Vendored FFmpeg source is missing: $SOURCE_DIR/configure" >&2
@@ -30,13 +52,15 @@ test -s "$SOURCE_DIR/configure" || {
 
 if [[ -s "$PREFIX/.ffmpeg-version" &&
       "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus:$BUILD_TAG" &&
+      -s "$PREFIX/.ffmpeg-build-manifest" &&
+      "$(cat "$PREFIX/.ffmpeg-build-manifest")" == "$EXPECTED_MANIFEST" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
       -s "$PREFIX/lib/libavfilter.a" &&
       -s "$PREFIX/include/libavcodec/avcodec.h" &&
       -s "$PREFIX/include/libavfilter/avfilter.h" ]]; then
-  echo "FFmpeg 9.0.2 ARM32 is already installed at $PREFIX."
+  echo "FFmpeg 9.0.2 ARM32 cache matches the exact compiler, sysroot and source inputs at $PREFIX."
   exit 0
 fi
 

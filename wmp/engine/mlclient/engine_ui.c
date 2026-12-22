@@ -8,6 +8,7 @@
 #include <openssl/bio.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
+#include <openssl/rand.h>
 #include <curl/curl.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -414,6 +415,11 @@ static uint64_t ml_network_test_now_ms(void *userdata) {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
+static int ml_network_test_random_bytes(void *userdata, unsigned char *buffer, size_t length) {
+  (void)userdata;
+  if (!buffer || length > 0x7fffffffU) return -1;
+  return RAND_bytes(buffer, (int)length) == 1 ? 0 : -1;
+}
 static int ml_network_test_is_cancelled(void *userdata) {
   (void)userdata;
   return __sync_fetch_and_add(&g_network_test_cancelled, 0) != 0;
@@ -456,7 +462,7 @@ static void ml_network_test_on_progress(void *userdata,
   if (ctx && ctx->progress) ctx->progress(progress, ctx->progress_userdata);
 }
 
-int ml_engine_network_test_run(const char *base_url_https, const char *uid_query,
+int ml_engine_network_test_run(const char *base_url_https, const char *unique_id,
                                const char *ppk, unsigned int duration_ms,
                                ml_engine_network_test_progress_fn progress,
                                void *progress_userdata) {
@@ -464,7 +470,7 @@ int ml_engine_network_test_run(const char *base_url_https, const char *uid_query
   ml_network_test_callbacks callbacks;
   ml_network_test_config config;
   int result;
-  if (!base_url_https || !uid_query || !ppk || !*ppk) return GS_INVALID;
+  if (!base_url_https || !unique_id || !*unique_id || !ppk || !*ppk) return GS_INVALID;
   memset(&ctx, 0, sizeof(ctx));
   ctx.http = http_request_context_create();
   if (!ctx.http) return GS_FAILED;
@@ -477,11 +483,12 @@ int ml_engine_network_test_run(const char *base_url_https, const char *uid_query
   callbacks.userdata = &ctx;
   callbacks.request = ml_network_test_http_request;
   callbacks.release_body = ml_network_test_release_body;
+  callbacks.random_bytes = ml_network_test_random_bytes;
   callbacks.now_ms = ml_network_test_now_ms;
   callbacks.is_cancelled = ml_network_test_is_cancelled;
   callbacks.on_progress = ml_network_test_on_progress;
   config.base_url_https = base_url_https;
-  config.uid_query = uid_query;
+  config.unique_id = unique_id;
   config.ppk = ppk;
   config.duration_ms = duration_ms;
   result = ml_network_test_run(&config, &callbacks);

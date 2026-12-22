@@ -62,12 +62,16 @@ int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *u
   static int curl_ready;
   MLT("ml_engine_http_init cert=%s key=%s id=%s", cert_pem ? "(set)" : "(null)",
       key_pem ? "(set)" : "(null)", unique_id ? "(set)" : "(null)");
-  if (!cert_pem || !key_pem || !unique_id) return GS_INVALID;
+  if (!cert_pem || !key_pem || !unique_id || !*unique_id) return GS_INVALID;
+
   BIO *bio = BIO_new_mem_buf((void *)cert_pem, -1);
+  if (!bio) return GS_OUT_OF_MEMORY;
   X509 *cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
   BIO_free_all(bio);
   if (!cert) { MLT("ml_engine_http_init -> 1 (cert)"); return 1; }
+
   bio = BIO_new_mem_buf((void *)key_pem, -1);
+  if (!bio) { X509_free(cert); return GS_OUT_OF_MEMORY; }
   EVP_PKEY *key = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
   BIO_free_all(bio);
   if (!key) { X509_free(cert); MLT("ml_engine_http_init -> 2 (key)"); return 2; }
@@ -80,15 +84,39 @@ int ml_engine_http_init(const char *cert_pem, const char *key_pem, const char *u
 
   size_t clen = strlen(cert_pem);
   char *hex = malloc(clen * 2 + 1);
-  if (!hex) { X509_free(cert); EVP_PKEY_free(key); return GS_OUT_OF_MEMORY; }
-  for (size_t i = 0; i < clen; i++) sprintf(&hex[i * 2], "%02x", (unsigned char)cert_pem[i]);
+  char *unique_id_copy = strdup(unique_id);
+  if (!hex || !unique_id_copy) {
+    X509_free(cert);
+    EVP_PKEY_free(key);
+    free(hex);
+    free(unique_id_copy);
+    return GS_OUT_OF_MEMORY;
+  }
+  for (size_t i = 0; i < clen; i++)
+    sprintf(&hex[i * 2], "%02x", (unsigned char)cert_pem[i]);
+
+  if (!curl_ready) {
+    CURLcode curl_rc = curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (curl_rc != CURLE_OK) {
+      X509_free(cert);
+      EVP_PKEY_free(key);
+      free(hex);
+      free(unique_id_copy);
+      MLT("ml_engine_http_init -> %d (curl_global_init)", (int)curl_rc);
+      return GS_FAILED;
+    }
+    curl_ready = 1;
+  }
 
   if (g_Cert) X509_free(g_Cert);
   if (g_PrivateKey) EVP_PKEY_free(g_PrivateKey);
-  free(g_CertHex); free(g_UniqueId);
-  g_Cert = cert; g_PrivateKey = key; g_CertHex = hex; g_UniqueId = strdup(unique_id);
+  free(g_CertHex);
+  free(g_UniqueId);
+  g_Cert = cert;
+  g_PrivateKey = key;
+  g_CertHex = hex;
+  g_UniqueId = unique_id_copy;
 
-  if (!curl_ready) { curl_global_init(CURL_GLOBAL_DEFAULT); curl_ready = 1; }
   MLT("ml_engine_http_init -> 0");
   return 0;
 }
@@ -97,6 +125,10 @@ static int ml_engine_open_url_internal(const char *url, const char *ppk,
                                        HTTP_REQUEST_CONTEXT *context, int timeout_ms,
                                        unsigned char **out, int *out_len) {
   if (!url || !out || !out_len) return GS_INVALID;
+  if (!g_Cert || !g_PrivateKey || !g_UniqueId || !g_CertHex) {
+    MLT("ml_engine_open_url rejected: HTTP client identity is not initialized");
+    return GS_FAILED;
+  }
   *out = NULL; *out_len = 0;
   char *full = NULL;
   const char *u = url;
@@ -169,6 +201,10 @@ int ml_engine_pair(int server_major, const char *address, int http_port, const c
   MLT("ml_engine_pair major=%d addr=%s port=%d pin=%s", server_major, address ? address : "(null)",
       http_port, pin ? "(set)" : "(null)");
   if (!address || !pin || !server_cert_pem) return GS_INVALID;
+  if (!g_Cert || !g_PrivateKey || !g_UniqueId || !g_CertHex) {
+    MLT("ml_engine_pair rejected: HTTP client identity is not initialized");
+    return GS_FAILED;
+  }
   *server_cert_pem = NULL;
   int rc = gs_pair(server_major, address, (unsigned short)http_port, pin, server_cert_pem);
   MLT("ml_engine_pair -> %d", rc);

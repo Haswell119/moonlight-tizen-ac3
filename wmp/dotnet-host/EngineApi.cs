@@ -308,6 +308,41 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void CancelRequestFn();
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NetworkTestProgress
+        {
+            internal int Event;
+            internal int Completed;
+            internal int Cancelled;
+            internal int MeasurementStarted;
+            internal ulong ElapsedMs;
+            internal ulong Bytes;
+            internal ulong SuccessfulRequests;
+            internal ulong FailedRequests;
+            internal double AverageMbps;
+            internal double AverageLatencyMs;
+            internal double MinPassMbps;
+            internal double MaxPassMbps;
+            internal ulong PassCount;
+            internal ulong BaselineBytes;
+            internal uint BaselineAssetCount;
+            internal uint BaselineErrors;
+            internal uint CurrentAsset;
+            internal uint TotalAssets;
+            internal int ErrorCode;
+            internal IntPtr ErrorMessage;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void NetworkTestProgressFn(IntPtr progress, IntPtr userdata);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int NetworkTestRunFn(string baseUrlHttps, string uidQuery, string ppk,
+            uint durationMs, NetworkTestProgressFn progress, IntPtr userdata);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void NetworkTestCancelFn();
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void ResetCancelRequestFn();
 
@@ -399,6 +434,8 @@ namespace MoonlightWmpHost
         internal readonly WakeOnLanFn WakeOnLan;
         internal readonly ProbeHostFn ProbeHost;
         internal readonly FreeFn Free;
+        internal readonly NetworkTestRunFn NetworkTestRun;
+        internal readonly NetworkTestCancelFn NetworkTestCancel;
 
         private readonly EsplusProbeFn _esplusProbe;
         private readonly EsplusNameFn _esplusProbeResultName;
@@ -499,6 +536,8 @@ namespace MoonlightWmpHost
             WakeOnLan = Bind<WakeOnLanFn>(resolve, "ml_engine_wake_on_lan");
             ProbeHost = Bind<ProbeHostFn>(resolve, "ml_engine_probe_host_ipv4");
             Free = Bind<FreeFn>(resolve, "ml_engine_free");
+            NetworkTestRun = Bind<NetworkTestRunFn>(resolve, "ml_engine_network_test_run");
+            NetworkTestCancel = Bind<NetworkTestCancelFn>(resolve, "ml_engine_network_test_cancel");
 
             // ESPlus discovery is deliberately delegated to the existing native
             // implementation. C# never resolves or calls proprietary ESPlus APIs.

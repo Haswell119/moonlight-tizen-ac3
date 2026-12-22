@@ -143,6 +143,12 @@ namespace MoonlightWmpHost
                     }
                     else
                     {
+                        lock (Gate)
+                        {
+                            _recoveryAttempts = 0;
+                            _recoveryInProgress = false;
+                            CancelRecoveryTimerLocked();
+                        }
                         LogLifecycle("backend_missing_recovery_requested", "requested_by_webapp");
                         BeginRecovery();
                     }

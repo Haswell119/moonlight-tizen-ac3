@@ -1613,6 +1613,8 @@
       localPort = null;
       supervisorRemotePort = null;
       listenerId = null;
+      persistentBackendRecovering = false;
+      persistentBackendReconnectPromise = null;
     }
     remotePort = null;
     connectionReady = false;

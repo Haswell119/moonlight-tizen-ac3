@@ -1,5 +1,20 @@
 /* eslint-disable */
 
+// One HTTP timeout policy shared by WASM and WMP. Keep pairing, service startup,
+// and streaming lifecycle deadlines outside this request profile.
+window.MoonlightHttpTimeouts = window.MoonlightHttpTimeouts || {
+  connectMs: 3000,
+  requestMs: 5000,
+  appListMs: 10000,
+  profileForUrl: function(url) {
+    var path = String(url || '').split(/[?#]/)[0];
+    return {
+      connectTimeoutMs: this.connectMs,
+      requestTimeoutMs: /\\/applist$/i.test(path) ? this.appListMs : this.requestMs
+    };
+  }
+};
+
 function normalizeStreamingEngine(value) {
   return value === 'ESPLUSPLAYER' || value === 'WMP' ? 'ESPLUSPLAYER' : value === 'EMSS' ? 'EMSS' : null;
 }
@@ -256,8 +271,9 @@ const SyncFunctions = {
 };
 
 const AsyncFunctions = {
-  // url, ppk, binaryResponse
-  'openUrl': (id, url, ppk, binary) => Module.openUrl(id, url, ppk, binary),
+  // url, ppk, binaryResponse, connectTimeoutMs, requestTimeoutMs
+  'openUrl': (id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs) =>
+    Module.openUrl(id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs),
   // no parameters
   'STUN': (...args) => Module.stun(...args),
   // serverMajorVersion, address, httpPort, randomNumber
@@ -2450,7 +2466,7 @@ function dispatchNativeOnlyMessage(method, params) {
       });
     case 'openUrl':
       if (typeof transport.openUrl !== 'function') break;
-      return transport.openUrl(params[0], params[1], params[3]).then(function(response) {
+      return transport.openUrl(params[0], params[1], params[3], params[4]).then(function(response) {
         return decodeNativeWmpHttpResponse(response, params[2] === true);
       });
     case 'pair':
@@ -2489,6 +2505,11 @@ function dispatchNativeOnlyMessage(method, params) {
 
 var sendMessage = function(method, params) {
   params = params || [];
+  if (method === 'openUrl') {
+    var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(params[0]);
+    params = [params[0], params[1], params[2] === true,
+      httpProfile.connectTimeoutMs, httpProfile.requestTimeoutMs];
+  }
   if (isNativeOnlyBackendRequired()) {
     var nativeResult = dispatchNativeOnlyMessage(method, params);
     if (nativeResult !== null) return nativeResult;
@@ -2531,7 +2552,8 @@ var sendMessage = function(method, params) {
     // We MUST enforce the timeout in JavaScript because Emscripten's libcurl wrapper
     // completely ignores native timeouts (e.g., CURLOPT_CONNECTTIMEOUT) and relies on
     // the browser's native XHR timeout, which can take up to 1 minute.
-    var timeout_ms = params[3] || 0;
+    var connect_timeout_ms = params[3] || window.MoonlightHttpTimeouts.connectMs;
+    var timeout_ms = params[4] || window.MoonlightHttpTimeouts.requestMs;
 
     return new Promise(function(resolve, reject) {
       _httpLock = _httpLock.catch(function() {}).then(function() {

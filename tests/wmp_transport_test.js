@@ -1994,6 +1994,7 @@ vm.runInNewContext(source, transportContext);
     staticCryptoBuild.includes('COMPILER_SHA256') &&
     staticCryptoBuild.includes('LIBC_SHA256') &&
     staticCryptoBuild.includes('SCRIPT_SHA256') &&
+    staticCryptoBuild.includes('WMP_CRYPTO_SOURCE_ID') &&
     staticCryptoBuild.includes('Reusing validated static crypto/network stack') &&
     staticCryptoBuild.includes('printf') && staticCryptoBuild.includes('"$CACHE_ID" > "$CACHE_MANIFEST"'),
     'static crypto artifacts must be reused only when their compiler, sysroot, architecture, source and build-script identity matches');
@@ -2002,6 +2003,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(hybridBuildWorkflow.includes('Restore native ARM static crypto dependency cache') &&
     hybridBuildWorkflow.includes('Save native ARM static crypto dependency cache') &&
     hybridBuildWorkflow.includes('WMP_CRYPTO_CACHE_ROOT=/runner-temp/wmp-crypto-cache') &&
+    hybridBuildWorkflow.includes('WMP_CRYPTO_SOURCE_ID=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6') &&
     hybridBuildWorkflow.includes('steps.restore-wmp-crypto-cache.outputs.cache-hit'),
     'the build workflow must persist and restore the isolated native crypto caches between runs');
   assert.ok(buildEngineScript.includes('DEPSBUILD="${DEPSBUILD}-tizen10"') &&

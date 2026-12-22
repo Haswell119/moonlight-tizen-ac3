@@ -257,12 +257,14 @@ NvHTTP.prototype = {
   _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse, timeoutMs) {
     // Pre-flight check using native JS fetch to prevent dead IPs (like unreachable external IPs 
     // or unresolvable .local addresses) from permanently freezing the single-threaded C++ WASM network stack.
+    var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(url);
     var nativeTimeoutMs = (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= 60000)
-      ? Math.floor(timeoutMs) : 5000;
+      ? Math.floor(timeoutMs) : httpProfile.requestTimeoutMs;
+    var nativeConnectTimeoutMs = httpProfile.connectTimeoutMs;
     var abortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timeoutId = setTimeout(function() {
       if (abortCtrl) abortCtrl.abort();
-    }, 3000); // 3s max wait to see if the IP is a black hole
+    }, nativeConnectTimeoutMs); // bounded reachability preflight
 
     // Use HTTP /serverinfo for the preflight to guarantee a 200 OK response and eliminate ALL console spam (like 404s).
     // We only rewrite the URL if it targets the Sunshine HTTPS port, preserving this function for generic use.
@@ -327,7 +329,7 @@ NvHTTP.prototype = {
           typeof window.ESPlusPlayerTransport.openUrl !== 'function') {
         return Promise.reject(new Error('The required native WMP HTTP backend is unavailable.'));
       }
-      var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeTimeoutMs);
+      var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs);
       if (typeof onRequestDispatched === 'function') {
         try { onRequestDispatched(); } catch (dispatchCallbackError) {
           console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
@@ -353,7 +355,7 @@ NvHTTP.prototype = {
 
       // EMSS and ordinary UI requests use the original authenticated WASM
       // HTTP bridge. Normal ESPlusPlayer stream requests were routed natively above.
-      var wasmRequest = sendMessage('openUrl', [url, ppkstr, binaryResponse === true, 5000]);
+      var wasmRequest = sendMessage('openUrl', [url, ppkstr, binaryResponse === true]);
       if (typeof onRequestDispatched === 'function') {
         try {
           onRequestDispatched();

@@ -51,27 +51,10 @@ echo "Compiler: $("$GCC" --version | head -n 1)"
 echo "Compiler target: $HOST"
 echo "Sysroot: $SYSROOT_REAL"
 
-# Reuse the pinned static ARM stack when the workflow cache has restored it.
-# Rebuild only on a cache miss or when the cached headers/archives do not match
-# the exact OpenSSL and cURL versions required by this engine.
-if [[ -s "$CRYPTO_PREFIX/lib/libcrypto.a" &&
-      -s "$CRYPTO_PREFIX/lib/libssl.a" &&
-      -s "$CRYPTO_PREFIX/lib/libcurl.a" &&
-      -f "$CRYPTO_PREFIX/include/openssl/opensslv.h" &&
-      -f "$CRYPTO_PREFIX/include/curl/curlver.h" ]] &&
-   grep -q 'OPENSSL_VERSION_NUMBER.*0x101010' "$CRYPTO_PREFIX/include/openssl/opensslv.h" &&
-   grep -Eiq 'LIBCURL_VERSION_NUM[[:space:]]+0x073b00' "$CRYPTO_PREFIX/include/curl/curlver.h"; then
-  echo "Reusing cached static ARM OpenSSL 1.1.1d + cURL 7.59.0 libraries."
-else
-  if [[ -s "$BPD/openssl111/Configure" && -x "$BPD/curl759/buildconf" ]]; then
-    echo "Static ARM crypto cache miss; building pinned dependencies from available sources."
-    WMP_ARM_TOOLCHAIN_DIR="$TOOL_BIN" WMP_ARM_CC="$GCC" WMP_ARM_AR="$AR" WMP_ARM_RANLIB="$RANLIB" WMP_ARM_CROSS_PREFIX="${WMP_ARM_CROSS_PREFIX:-${GCC%gcc}}" WMP_ARM_SYSROOT="$SYSROOT" WMP_ARM_HOST="$HOST" WMP_ARM_ARCH_FLAGS="$ARCH" WMP_CRYPTO_PREFIX="$CRYPTO_PREFIX" bash "$HERE/build-static-crypto.sh"
-  else
-    echo "ERROR: prebuilt ARM OpenSSL/cURL libraries are missing or invalid, and source trees are unavailable." >&2
-    echo "Rebuild the GHCR Tizen build image to restore /opt/wmp-backport-deps/arm-static." >&2
-    exit 1
-  fi
-fi
+# Never reuse a static crypto archive across builds. Rebuild OpenSSL/cURL
+# for this target's compiler and sysroot into a platform-private prefix.
+echo "Building isolated static crypto/network stack for $TARGET."
+WMP_ARM_TOOLCHAIN_DIR="$TOOL_BIN" WMP_ARM_CC="$GCC" WMP_ARM_AR="$AR" WMP_ARM_RANLIB="$RANLIB" WMP_ARM_CROSS_PREFIX="${WMP_ARM_CROSS_PREFIX:-${GCC%gcc}}" WMP_ARM_SYSROOT="$SYSROOT" WMP_ARM_HOST="$HOST" WMP_ARM_ARCH_FLAGS="$ARCH" WMP_CRYPTO_PREFIX="$CRYPTO_PREFIX" bash "$HERE/build-static-crypto.sh"
 cat > "$OUT/shim/emscripten.h" <<'EOF'
 #include <stdio.h>
 #define EM_LOG_CONSOLE 1

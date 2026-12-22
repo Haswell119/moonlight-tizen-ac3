@@ -2748,17 +2748,23 @@
         return ensureNativeHttpInitializedInQueue();
       });
     },
-    openUrl: function(url, ppk, timeoutMs) {
+    openUrl: function(url, ppk, connectTimeoutMs, requestTimeoutMs) {
       var authorization = rejectUnauthorizedCommand('open_url');
       if (authorization) return authorization;
-      timeoutMs = Number(timeoutMs);
-      if (!isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60000) timeoutMs = 5000;
-      timeoutMs = Math.floor(timeoutMs);
+      connectTimeoutMs = Number(connectTimeoutMs);
+      requestTimeoutMs = Number(requestTimeoutMs);
+      if (!isFinite(connectTimeoutMs) || connectTimeoutMs <= 0 || connectTimeoutMs > 60000) connectTimeoutMs = 3000;
+      if (!isFinite(requestTimeoutMs) || requestTimeoutMs <= 0 || requestTimeoutMs > 60000) requestTimeoutMs = 5000;
+      connectTimeoutMs = Math.floor(connectTimeoutMs);
+      requestTimeoutMs = Math.floor(requestTimeoutMs);
       return enqueueNativeHttp(function() {
         var queuedAuthorization = rejectUnauthorizedCommand('open_url');
         if (queuedAuthorization) return queuedAuthorization;
         return ensureNativeHttpInitializedInQueue().then(function() {
-          var openRequest = request('open_url', {url: url, ppk: ppk, timeoutMs: timeoutMs});
+          var openRequest = request('open_url', {
+            url: url, ppk: ppk,
+            connectTimeoutMs: connectTimeoutMs, timeoutMs: requestTimeoutMs
+          });
           return {
             __nativeHttpQueueResult: openRequest,
             __nativeHttpQueueBarrier: openRequest.nativeCompletion

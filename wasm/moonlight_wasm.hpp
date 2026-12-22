@@ -481,7 +481,8 @@ void PostPromiseMessage(int callbackId, const std::string& type, const std::vect
 MessageResult makeCert();
 
 MessageResult httpInit(std::string cert, std::string privateKey, std::string myUniqueId);
-void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse);
+void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse,
+             int connectTimeoutMs, int requestTimeoutMs);
 
 MessageResult startStream(emscripten::val args);
 MessageResult stopStream();

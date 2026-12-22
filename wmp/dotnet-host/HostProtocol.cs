@@ -1503,7 +1503,8 @@ namespace MoonlightWmpHost
                 {
                     Log.Error("WMP native HTTP command failed command=" + command + ": " + ex);
                     Respond(appId, remotePort, id, "error",
-                        "{\"error\":\"native_call_failed\"}");
+                        "{\"error\":\"native_call_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
                 }
                 finally
                 {

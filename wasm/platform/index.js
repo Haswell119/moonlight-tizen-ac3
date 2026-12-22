@@ -13347,9 +13347,7 @@ function initializeESPlusNativeHttp() {
 function cacheNativeWmpHttpIdentityIfAvailable() {
   var transport = window.ESPlusPlayerTransport;
   if (!transport || typeof transport.setHttpIdentity !== 'function') {
-    return Promise.reject(classifyBackendStartupError(
-      new Error('The native WMP HTTP identity transport is unavailable.'),
-      'BACKEND_UNAVAILABLE', 'WMP', 'identity-cache'));
+    return Promise.resolve(false);
   }
   if (!pairingCert || !pairingCert.cert || !pairingCert.privateKey || !myUniqueid) {
     return Promise.reject(classifyBackendStartupError(

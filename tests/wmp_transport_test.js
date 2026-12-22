@@ -1701,6 +1701,23 @@ vm.runInNewContext(source, transportContext);
   assert.ok(indexSource.includes('if (!streamTransitionVisible && !streamTransitionHiding)') &&
     indexSource.includes('hideStreamTransitionBackground() owns that hand-off at the start of its fadeout'),
     'the Apps view must not restore the themed body before the closing transition fades out');
+  assert.ok(indexSource.includes('function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide, reverseStarfield)') &&
+    indexSource.includes('streamTransitionReverse = reverseStarfield === true') &&
+    (indexSource.match(/setSpeed\\(streamTransitionReverse \\? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED\\)/g) || []).length === 2,
+    'the shared transition starfield must support a caller-selected direction in both WebGL initialization and animation');
+  assert.ok(indexSource.includes('star.z += (streamTransitionReverse ? depthStep : -depthStep)') &&
+    indexSource.includes('star.z >= STREAM_TRANSITION_MAX_DEPTH') &&
+    indexSource.includes('resetStreamTransitionFallbackStar(star, false, streamTransitionReverse)') &&
+    indexSource.includes('(reverseDirection ? 1 : STREAM_TRANSITION_MAX_DEPTH)'),
+    'the Canvas 2D fallback must reverse depth travel and respawn stars at the opposite end');
+  assert.ok(messagesSource.includes('showStreamTransitionBackground(showDirectClosingTransition, false, true, true)') &&
+    messagesSource.includes('showStreamTransitionBackground(beginClosingOperations, true, true, true)') &&
+    indexSource.includes('}, false, false, true);'),
+    'all confirmed stream termination paths, including manual stop, must request reverse starfield motion');
+  assert.ok(indexSource.includes('showStreamTransitionBackground(finishFailure, false, true)') &&
+    indexSource.includes('showStreamTransitionBackground(markErrorVisible, true)'),
+    'startup failure transitions must retain their existing forward direction');
+
   assert.ok(transitionHideForBackground.includes('streamTransitionRestoreBodyBackgroundOnHide') &&
     transitionHideForBackground.includes("$('body').css({ background: '', backgroundColor: '' })") &&
     transitionHideForBackground.indexOf("$('body').css({ background: '', backgroundColor: '' })") <

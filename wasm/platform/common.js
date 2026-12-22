@@ -45,6 +45,9 @@ var common = (function() {
         code = 'ENGINE_LOAD_FAILED';
       } else if (/http_not_initialized|http_identity_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
         code = 'HTTP_IDENTITY_NOT_INITIALIZED';
+      } else if (nativeError === 'http_init_failed' && typeof payload.code === 'number' &&
+                 payload.code < 0 && payload.code !== -3) {
+        code = 'BACKEND_UNAVAILABLE';
       } else if (/make_cert_failed|http_init_failed|certificate|private key|certificat/.test(text)) {
         code = 'CERTIFICATE_INITIALIZATION_FAILED';
       } else if (/open_url_failed|http request|https request/.test(text) ||

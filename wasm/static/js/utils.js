@@ -228,9 +228,11 @@ NvHTTP.prototype = {
     return this.isNvidiaServerSoftware ? '0123456789ABCDEF' : this.clientUid;
   },
 
-  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse) {
+  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse, timeoutMs) {
     // Pre-flight check using native JS fetch to prevent dead IPs (like unreachable external IPs 
     // or unresolvable .local addresses) from permanently freezing the single-threaded C++ WASM network stack.
+    var nativeTimeoutMs = (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= 60000)
+      ? Math.floor(timeoutMs) : 5000;
     var abortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timeoutId = setTimeout(function() {
       if (abortCtrl) abortCtrl.abort();
@@ -292,7 +294,7 @@ NvHTTP.prototype = {
           typeof window.ESPlusPlayerTransport.openUrl !== 'function') {
         return Promise.reject(new Error('The required native WMP HTTP backend is unavailable.'));
       }
-      var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
+      var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeTimeoutMs);
       if (typeof onRequestDispatched === 'function') {
         try { onRequestDispatched(); } catch (dispatchCallbackError) {
           console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
@@ -305,7 +307,7 @@ NvHTTP.prototype = {
       clearTimeout(timeoutId);
       // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
-        var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
+        var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeTimeoutMs);
         if (typeof onRequestDispatched === 'function') {
           try {
             onRequestDispatched();
@@ -930,7 +932,7 @@ NvHTTP.prototype = {
   getAppListWithCacheFlush: function(skipMemoryCache) {
     var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
     var appListRequest = (requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)
-      ? this._openUrlWithTimeout(appListUrl, this.ppkstr)
+      ? this._openUrlWithTimeout(appListUrl, this.ppkstr, null, false, 10000)
       : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
     return appListRequest.catch(error => {
       throw error;

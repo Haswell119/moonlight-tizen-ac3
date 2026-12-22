@@ -1296,6 +1296,9 @@ namespace MoonlightWmpHost
             string addressArg = Arg(bundle, "address");
             string pinArg = Arg(bundle, "pin");
             int serverMajorArg = 0, httpPortArg = 0;
+            int connectTimeoutMsArg = 3000, requestTimeoutMsArg = 5000;
+            TryInt(Arg(bundle, "connectTimeoutMs"), out connectTimeoutMsArg);
+            TryInt(Arg(bundle, "timeoutMs"), out requestTimeoutMsArg);
             bool pairNumbersValid = TryInt(Arg(bundle, "serverMajor"), out serverMajorArg) &&
                 TryInt(Arg(bundle, "httpPort"), out httpPortArg);
 
@@ -1371,7 +1374,9 @@ namespace MoonlightWmpHost
                             string url = urlArg;
                             string ppk = ppkArg;
                             if (String.IsNullOrEmpty(url) || url.Length > 32768 ||
-                                (ppk != null && ppk.Length > 32768))
+                                (ppk != null && ppk.Length > 32768) ||
+                                connectTimeoutMsArg <= 0 || requestTimeoutMsArg <= 0 ||
+                                connectTimeoutMsArg > requestTimeoutMsArg || requestTimeoutMsArg > 60000)
                             {
                                 Respond(appId, remotePort, id, "error",
                                     "{\"error\":\"invalid_request\"}");
@@ -1390,7 +1395,8 @@ namespace MoonlightWmpHost
                             }
                             try
                             {
-                                code = engine.OpenUrl(url, ppk, out output, out outputLength);
+                                code = engine.OpenUrlWithTimeouts(url, ppk, connectTimeoutMsArg,
+                                    requestTimeoutMsArg, out output, out outputLength);
                             }
                             finally
                             {

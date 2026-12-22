@@ -1417,8 +1417,22 @@ namespace MoonlightWmpHost
                             IntPtr certPointer = IntPtr.Zero;
                             try
                             {
-                                int code = engine.Pair(serverMajor, address, httpPort, pin,
-                                    out certPointer);
+                                int code;
+                                lock (NativeHttpCancellationGate)
+                                {
+                                    engine.ResetCancelRequest();
+                                    _nativeHttpCancellableOperationActive = true;
+                                }
+                                try
+                                {
+                                    code = engine.Pair(serverMajor, address, httpPort, pin,
+                                        out certPointer);
+                                }
+                                finally
+                                {
+                                    lock (NativeHttpCancellationGate)
+                                        _nativeHttpCancellableOperationActive = false;
+                                }
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",

@@ -1350,6 +1350,7 @@ namespace MoonlightWmpHost
                             string cert = certPemArg;
                             string key = keyPemArg;
                             string uniqueId = uniqueIdArg;
+                            _httpInitialized = false;
                             if (String.IsNullOrEmpty(cert) || String.IsNullOrEmpty(key) ||
                                 String.IsNullOrEmpty(uniqueId) || cert.Length > 32768 ||
                                 key.Length > 32768 || uniqueId.Length > 128)

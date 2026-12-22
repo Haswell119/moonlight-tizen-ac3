@@ -1297,7 +1297,7 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native HTTP cancellation failed: " + ex);
-                    Respond(appId, remotePort, id, "error",
+                    RespondChunked(appId, remotePort, id, "error",
                         "{\"error\":\"native_call_failed\",\"message\":" +
                         JsonQuote(ex.ToString()) + "}");
                 }
@@ -1514,7 +1514,7 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native HTTP command failed command=" + command + ": " + ex);
-                    Respond(appId, remotePort, id, "error",
+                    RespondChunked(appId, remotePort, id, "error",
                         "{\"error\":\"native_call_failed\",\"message\":" +
                         JsonQuote(ex.ToString()) + "}");
                 }
@@ -1581,7 +1581,7 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native utility command failed command=" + command + ": " + ex);
-                    Respond(appId, remotePort, id, "error",
+                    RespondChunked(appId, remotePort, id, "error",
                         "{\"error\":\"native_call_failed\"}");
                 }
                 finally
@@ -1630,7 +1630,7 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native host reachability probe failed: " + ex);
-                    Respond(appId, remotePort, id, "error",
+                    RespondChunked(appId, remotePort, id, "error",
                         "{\"error\":\"native_probe_failed\",\"message\":" +
                         JsonQuote(ex.ToString()) + "}");
                 }

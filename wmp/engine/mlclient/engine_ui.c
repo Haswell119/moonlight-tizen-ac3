@@ -205,7 +205,7 @@ int ml_engine_open_url_with_context(const char *url, const char *ppk, void *cont
                                     int timeout_ms, unsigned char **out, int *out_len) {
   if (context == NULL || timeout_ms <= 0) return GS_INVALID;
   return ml_engine_open_url_internal(url, ppk, (HTTP_REQUEST_CONTEXT*)context,
-                                     timeout_ms, out, out_len);
+                                      3000, timeout_ms, out, out_len);
 }
 
 int ml_engine_pair(int server_major, const char *address, int http_port, const char *pin,

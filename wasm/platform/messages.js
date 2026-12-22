@@ -2425,7 +2425,13 @@ function nativeTransportResponsePayload(response, operation) {
 function decodeNativeWmpHttpResponse(response, binaryResponse) {
   var payload = nativeTransportResponsePayload(response, 'HTTP request');
   if (typeof payload.dataBase64 !== 'string') {
-    throw new Error('Native WMP HTTP response did not contain a body.');
+    var missingBodyError = new Error(
+      typeof payload.message === 'string' ? payload.message :
+      (typeof payload.detail === 'string' ? payload.detail :
+      'Native WMP HTTP response did not contain a body.'));
+    missingBodyError.nativePayload = payload;
+    if (typeof payload.code === 'number' && isFinite(payload.code)) missingBodyError.code = payload.code;
+    throw normalizeMoonlightBackendError(missingBodyError, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url');
   }
   var binary = window.atob(payload.dataBase64);
   var bytes = new Uint8Array(binary.length);

@@ -2627,7 +2627,16 @@ var sendMessage = function(method, params) {
             }
           };
 
-          AsyncFunctions['openUrl'](id, ...params);
+          try {
+            AsyncFunctions['openUrl'](id, ...params);
+          } catch (error) {
+            if (!isFinished) {
+              isFinished = true;
+              if (timeoutId) clearTimeout(timeoutId);
+              reject(normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch'));
+            }
+            innerResolve();
+          }
         });
       });
     });

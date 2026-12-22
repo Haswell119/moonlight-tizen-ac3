@@ -1606,12 +1606,26 @@
   // HTTP identity state or report a secondary initialization error. request()
   // repeats the check immediately before dispatch to cover lifecycle changes
   // while an operation waits in the queue.
+  // One WMP error boundary for both authorization/pre-dispatch failures and
+  // responses returned by the native service. It adds classification metadata
+  // but never changes the original numeric code, message or diagnostic payload.
+  function normalizeWmpCommandError(error, command) {
+    var fallbackCategory = command === 'open_url' || command === 'pair'
+      ? 'HTTP_REQUEST_FAILED'
+      : (command === 'make_cert' || command === 'http_init'
+        ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'BACKEND_UNAVAILABLE');
+    var backendErrors = global.MoonlightBackendErrors;
+    return backendErrors && typeof backendErrors.normalize === 'function'
+      ? backendErrors.normalize(error, fallbackCategory, 'WMP', command)
+      : error;
+  }
+
   function rejectUnauthorizedCommand(command) {
     try {
       authorizeCommand(command);
       return null;
     } catch (error) {
-      return Promise.reject(error);
+      return Promise.reject(normalizeWmpCommandError(error, command));
     }
   }
 
@@ -1622,7 +1636,7 @@
     try {
       authorizeCommand(command);
     } catch (authorizationError) {
-      return Promise.reject(authorizationError);
+      return Promise.reject(normalizeWmpCommandError(authorizationError, command));
     }
 
     var engineCommands = command === 'start_session' ||
@@ -1641,7 +1655,7 @@
         }
         requestPayload.engineVariant = global.MoonlightPlatformProbe.getEngineVariant();
       } catch (platformProbeError) {
-        return Promise.reject(platformProbeError);
+        return Promise.reject(normalizeWmpCommandError(platformProbeError, command));
       }
     }
 
@@ -1661,7 +1675,7 @@
       var serializationError = makeError('payload is not JSON serializable');
       serializationError.cause = error;
       serializationError.originalError = error;
-      return Promise.reject(serializationError);
+      return Promise.reject(normalizeWmpCommandError(serializationError, command));
     }
 
     if (serializedPayload.length > 2048) {
@@ -1670,7 +1684,8 @@
         payloadLength: serializedPayload.length,
         maximumLength: 2048
       });
-      return Promise.reject(makeError('control payload exceeds 2048 characters'));
+      return Promise.reject(normalizeWmpCommandError(
+        makeError('control payload exceeds 2048 characters'), command));
     }
 
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command queued', {
@@ -1749,13 +1764,7 @@
         }
       }
       if (!nativeRequestDispatched) completeCommand();
-      var backendErrors = global.MoonlightBackendErrors;
-      if (backendErrors && typeof backendErrors.normalize === 'function') {
-        var fallbackErrorCode = command === 'open_url' ? 'HTTP_REQUEST_FAILED' :
-          (command === 'make_cert' || command === 'http_init'
-            ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'BACKEND_UNAVAILABLE');
-        error = backendErrors.normalize(error, fallbackErrorCode, 'WMP', command);
-      }
+      error = normalizeWmpCommandError(error, command);
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command failed before receiving a response', {
         command: command,
         error: errorDetails(error)

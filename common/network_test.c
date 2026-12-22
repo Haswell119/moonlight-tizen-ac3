@@ -32,6 +32,7 @@ typedef struct test_state {
     uint64_t pass_bytes;
     uint64_t pass_started_at;
     uint64_t started_at;
+    int measurement_started;
     uint64_t deadline;
     uint64_t pass_count;
 } test_state;
@@ -49,13 +50,13 @@ static void emit(test_state *s, ml_network_test_event_type event,
                  const char *error_message, uint32_t current_asset) {
     ml_network_test_progress p;
     uint64_t now = now_ms(s);
-    uint64_t elapsed = s->started_at && now >= s->started_at ? now - s->started_at : 0;
-    if (s->started_at && elapsed == 0) elapsed = 1;
+    uint64_t elapsed = s->measurement_started && now >= s->started_at ? now - s->started_at : 0;
+    if (s->measurement_started && elapsed == 0) elapsed = 1;
     memset(&p, 0, sizeof(p));
     p.event = event;
     p.completed = completed;
     p.cancelled = was_cancelled;
-    p.measurement_started = s->started_at != 0;
+    p.measurement_started = s->measurement_started;
     p.elapsed_ms = elapsed;
     p.bytes = s->total_bytes;
     p.successful_requests = s->successful_requests;
@@ -347,6 +348,7 @@ int ml_network_test_run(const ml_network_test_config *config,
     if (s.baseline_errors || !s.baseline_count) { rc = ML_NET_ERR_BASELINE; goto done; }
 
     s.started_at = now_ms(&s);
+    s.measurement_started = 1;
     s.deadline = s.started_at + duration;
     s.pass_started_at = s.started_at;
     emit(&s, ML_NETWORK_TEST_EVENT_MEASUREMENT_STARTED, 0, 0, 0, NULL, 0);

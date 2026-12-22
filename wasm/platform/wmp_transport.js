@@ -280,6 +280,7 @@
         global.clearTimeout(timeoutId);
         supervisorConfiguredResolve = null;
         supervisorConfiguredReject = null;
+        supervisorStatusWasActive = true;
         resolve(true);
       };
       supervisorConfiguredReject = function(error) {

@@ -2159,6 +2159,14 @@ vm.runInNewContext(source, transportContext);
     engineUiSource.includes('HTTP client identity is not initialized') &&
     engineUiSource.includes('curl_global_init(CURL_GLOBAL_DEFAULT)'),
     'the WMP service and native engine must reject HTTP and pairing calls until the client identity is installed');
+
+  const nativeHttpStart = utilsJs.indexOf('if (nativeApplicationBackend) {');
+  const nativeHttpEnd = utilsJs.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {', nativeHttpStart);
+  const nativeHttpBranch = utilsJs.slice(nativeHttpStart, nativeHttpEnd);
+  assert.ok(nativeHttpBranch.includes('directNativeRequest.then(decodeNativeResponse, function(error)') &&
+    nativeHttpBranch.includes("typeof error.code === 'number' && isFinite(error.code)") &&
+    nativeHttpBranch.includes('return Promise.reject(error.code);'),
+    'native WMP HTTP failures must expose numeric GS_* codes to shared host-state logic, matching WASM');
   assert.ok(settingsJs.includes('function cacheNativeWmpHttpIdentityIfAvailable()') &&
     settingsJs.includes('transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid)'),
     'the optional WMP stream backend must receive the same persisted client identity used by the normal HTTP client');

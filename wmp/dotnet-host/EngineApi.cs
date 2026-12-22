@@ -305,6 +305,9 @@ namespace MoonlightWmpHost
         internal delegate void CancelRequestFn();
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void ResetCancelRequestFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int StunFn(out IntPtr externalIpv4);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
@@ -386,6 +389,7 @@ namespace MoonlightWmpHost
         internal readonly OpenUrlWithContextFn OpenUrlWithContext;
         internal readonly PairFn Pair;
         internal readonly CancelRequestFn CancelRequest;
+        internal readonly ResetCancelRequestFn ResetCancelRequest;
         internal readonly StunFn Stun;
         internal readonly WakeOnLanFn WakeOnLan;
         internal readonly ProbeHostFn ProbeHost;
@@ -484,6 +488,7 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_open_url_with_context");
             Pair = Bind<PairFn>(resolve, "ml_engine_pair");
             CancelRequest = Bind<CancelRequestFn>(resolve, "ml_engine_cancel_request");
+            ResetCancelRequest = Bind<ResetCancelRequestFn>(resolve, "ml_engine_reset_cancel_request");
             Stun = Bind<StunFn>(resolve, "ml_engine_stun");
             WakeOnLan = Bind<WakeOnLanFn>(resolve, "ml_engine_wake_on_lan");
             ProbeHost = Bind<ProbeHostFn>(resolve, "ml_engine_probe_host_ipv4");

@@ -111,7 +111,7 @@ static char *make_uid_query(test_state *s) {
     }
     uuid[36] = '\\0';
 
-    query_length = 9 + unique_id_length + 5 + 36;
+    query_length = 9 + unique_id_length + 6 + 36;
     query = (char *)malloc(query_length + 1);
     if (!query) return NULL;
     snprintf(query, query_length + 1, "uniqueid=%s&uuid=%s", s->config->unique_id, uuid);

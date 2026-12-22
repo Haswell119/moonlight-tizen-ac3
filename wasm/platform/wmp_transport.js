@@ -165,8 +165,16 @@
     if (!error) return {message: String(error)};
     return {
       name: error.name || null,
-      message: error.message || String(error),
+      message: error.message !== undefined ? error.message : String(error),
       code: error.code !== undefined ? error.code : null,
+      symbolicCode: error.symbolicCode !== undefined ? error.symbolicCode : null,
+      category: error.category !== undefined ? error.category : null,
+      backend: error.backend !== undefined ? error.backend : null,
+      stage: error.stage !== undefined ? error.stage : null,
+      nativeCode: error.nativeCode !== undefined ? error.nativeCode : null,
+      nativePayload: error.nativePayload !== undefined ? error.nativePayload : null,
+      nativeRawPayload: error.nativeRawPayload !== undefined ? error.nativeRawPayload : null,
+      cause: error.cause !== undefined ? error.cause : null,
       domain: error.domain !== undefined ? error.domain : null
     };
   }
@@ -1081,17 +1089,22 @@
       payload: {}
     };
 
+    var rawResponsePayload = String(message.payload || '{}');
     try {
-      response.payload = JSON.parse(String(message.payload || '{}'));
+      response.payload = JSON.parse(rawResponsePayload);
     } catch (error) {
       if (pendingRequest.complete) pendingRequest.complete();
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native response contained invalid JSON', {
         id: id,
         command: pendingRequest.command,
         error: errorDetails(error),
-        rawPayloadLength: String(message.payload || '').length
+        rawPayloadLength: rawResponsePayload.length
       });
-      pendingRequest.reject(makeError('native service returned invalid JSON'));
+      var invalidPayloadError = makeError('native service returned invalid JSON');
+      // Keep the exact wire payload: malformed responses are still diagnostics.
+      invalidPayloadError.nativeRawPayload = rawResponsePayload;
+      invalidPayloadError.cause = error;
+      pendingRequest.reject(invalidPayloadError);
       return;
     }
 
@@ -1108,10 +1121,20 @@
     if (response.status === 'ok') {
       pendingRequest.resolve(response);
     } else {
-      var errorMessage = response.payload.error || 'native command failed';
-      if (response.payload.field) errorMessage += ': ' + String(response.payload.field);
+      // The service payload is authoritative. Do not stringify/coerce its code
+      // or fold fields into a replacement message; retain the complete payload.
+      var errorMessage = typeof response.payload.message === 'string'
+        ? response.payload.message
+        : (typeof response.payload.detail === 'string'
+          ? response.payload.detail
+          : (typeof response.payload.error === 'string'
+            ? response.payload.error : 'native command failed'));
       var error = makeError(errorMessage);
-      if (response.payload.code !== undefined) error.code = Number(response.payload.code);
+      if (typeof response.payload.code === 'number' && isFinite(response.payload.code)) {
+        error.code = response.payload.code;
+      } else if (typeof response.payload.code === 'string') {
+        error.symbolicCode = response.payload.code;
+      }
       error.nativePayload = response.payload;
       pendingRequest.reject(error);
     }

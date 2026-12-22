@@ -290,13 +290,12 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
   }
 
   data->bytes_received = 0;
-  if (data->discard_body) {
-    /* Keep the tiny sentinel allocation; the write callback only counts bytes. */
-    data->size = 0;
-  } else if (data->size > 0) {
+  if (data->discard_body || data->size > 0) {
+    /* Discard any previous body before starting a fresh request. */
     free(data->memory);
     data->memory = malloc(1);
     if (data->memory == NULL) {
+      data->size = 0;
       ret = GS_OUT_OF_MEMORY;
       goto cleanup;
     }

@@ -1386,8 +1386,8 @@ namespace MoonlightWmpHost
                             int outputLength = 0;
                             int code;
                             // Reset and publish the active operation atomically with
-                            // respect to cancel_request. JS owns the deadline and holds
-                            // its HTTP queue until this native call actually returns.
+                            // respect to cancel_request. libcurl enforces the shared deadline;
+                            // the JS watchdog mirrors it and holds its queue until native completion.
                             lock (NativeHttpCancellationGate)
                             {
                                 engine.ResetCancelRequest();

@@ -219,7 +219,7 @@ window.MoonlightPlatformProbe = (function() {
     }
 
     var version = String(tizen.systeminfo.getCapability(PLATFORM_VERSION_CAPABILITY) || '');
-    var match = /^(\\d+)\\.(\\d+)(?:\\.(\\d+))?/.exec(version);
+    var match = /^(\d+)\\.(\d+)(?:\\.(\d+))?/.exec(version);
     if (!match) {
       throw new Error('Tizen returned an invalid platform version: ' + version);
     }

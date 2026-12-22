@@ -284,7 +284,11 @@ static int http_request_internal(const char* url, const char* ppkstr, PHTTP_DATA
     curl_easy_setopt(curl, CURLOPT_PINNEDPUBLICKEY, ppkstr);
   }
 
-  if (data->size > 0) {
+  data->bytes_received = 0;
+  if (data->discard_body) {
+    /* Keep the tiny sentinel allocation; the write callback only counts bytes. */
+    data->size = 0;
+  } else if (data->size > 0) {
     free(data->memory);
     data->memory = malloc(1);
     if (data->memory == NULL) {
@@ -362,8 +366,18 @@ int http_request_with_timeouts(const char* url, const char* ppkstr, PHTTP_DATA d
 
 int http_request_with_context(const char* url, const char* ppkstr, PHTTP_DATA data,
                               HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
-  if (context == NULL) return GS_INVALID;
+  if (context == NULL || data == NULL) return GS_INVALID;
+  data->discard_body = 0;
   return http_request_internal(url, ppkstr, data, context, 3000, timeout_ms, 0);
+}
+
+int http_request_with_context_discard(const char* url, const char* ppkstr, PHTTP_DATA data,
+                                      HTTP_REQUEST_CONTEXT* context, int timeout_ms) {
+  if (context == NULL || data == NULL) return GS_INVALID;
+  data->discard_body = 1;
+  int result = http_request_internal(url, ppkstr, data, context, 3000, timeout_ms, 0);
+  data->discard_body = 0;
+  return result;
 }
 
 PHTTP_DATA http_create_data() {

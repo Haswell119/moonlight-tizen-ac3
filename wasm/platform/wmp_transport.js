@@ -193,10 +193,10 @@
 
   function requiresNativeOnlyApplicationBackend() {
     if (!global.MoonlightPlatformProbe ||
-        typeof global.MoonlightPlatformProbe.requiresNativeStreamingEngine !== 'function') {
-      throw makeError('Tizen native-only backend capability cannot be verified');
+        typeof global.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+      throw makeError('The immutable Moonlight application-backend decision is unavailable');
     }
-    return global.MoonlightPlatformProbe.requiresNativeStreamingEngine() === true;
+    return global.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
   }
 
   // Every stream starts from a new ServiceApplication process. MessagePort

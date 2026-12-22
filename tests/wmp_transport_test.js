@@ -127,6 +127,7 @@ function runCommonStartup(nativeOnly, directLaunch) {
       body: {appendChild: function() {}}
     },
     MoonlightPlatformProbe: {
+      getApplicationBackend: function() { return nativeOnly ? 'WMP' : 'WASM'; },
       requiresNativeStreamingEngine: function() { return nativeOnly; }
     },
     attachListeners: function() { state.uiListenersAttached++; },
@@ -1014,6 +1015,7 @@ const window = {
   DEBUG_MODE: true,
   MoonlightPlatformProbe: {
     getEngineVariant() { return "legacy"; },
+    getApplicationBackend() { return "WASM"; },
     requiresNativeStreamingEngine() { return false; }
   },
   getStreamingEngineState() {

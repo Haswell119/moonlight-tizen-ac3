@@ -1345,10 +1345,10 @@ namespace MoonlightWmpHost
                                     "{\"error\":\"invalid_request\"}");
                                 return;
                             }
-                            // Match the WASM HTTP bridge: every open_url operation has a
-                            // five-second total deadline. A per-request native context makes
-                            // CURLOPT_TIMEOUT_MS effective and prevents one timeout from
-                            // cancelling a different request through the process-global flag.
+                            // Match the WASM HTTP bridge's per-operation deadline (five
+                            // seconds by default; callers such as /applist pass ten seconds).
+                            // A per-request native context makes CURLOPT_TIMEOUT_MS effective
+                            // without cancelling a different request through the global flag.
                             if (engine.CreateHttpRequestContext == null ||
                                 engine.OpenUrlWithContext == null ||
                                 engine.FreeHttpRequestContext == null)

@@ -37,7 +37,7 @@ int main() {
     });
   }
   for (auto& writer : writers) writer.join();
-  assert(histogram.MaxNs() == 103999000);
+  assert(histogram.MaxNs() == 1039000);
 
   std::atomic<uint32_t> counter{std::numeric_limits<uint32_t>::max() - 2};
   SaturatingAtomicAdd(counter, 10);

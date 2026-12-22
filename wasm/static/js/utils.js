@@ -202,6 +202,15 @@ function _arrayBufferToBase64(buffer) {
   return window.btoa(binary);
 }
 
+// WMP exposes native GS_* failures through Error.code. Normalize them at
+// the shared JavaScript boundary so both native routing modes match WASM.
+function normalizeNativeHttpError(error) {
+  if (error && typeof error.code === 'number' && isFinite(error.code)) {
+    return Promise.reject(error.code);
+  }
+  return Promise.reject(error);
+}
+
 function _base64ToArrayBuffer(base64) {
   var binary_string = window.atob(base64);
   var len = binary_string.length;
@@ -324,15 +333,7 @@ NvHTTP.prototype = {
           console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
         }
       }
-      return directNativeRequest.then(decodeNativeResponse, function(error) {
-        // libgamestream/WASM rejects HTTP operations with the numeric GS_* code.
-        // WMP transports the same native result as Error.code; normalize it at
-        // this boundary so shared host-state logic sees identical values.
-        if (error && typeof error.code === 'number' && isFinite(error.code)) {
-          return Promise.reject(error.code);
-        }
-        return Promise.reject(error);
-      });
+      return directNativeRequest.then(decodeNativeResponse, normalizeNativeHttpError);
     }
 
     return fetch(preflightUrl, fetchOptions).then(function() {
@@ -347,7 +348,7 @@ NvHTTP.prototype = {
             console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
           }
         }
-        return nativeRequest.then(decodeNativeResponse);
+        return nativeRequest.then(decodeNativeResponse, normalizeNativeHttpError);
       }
 
       // EMSS and ordinary UI requests use the original authenticated WASM

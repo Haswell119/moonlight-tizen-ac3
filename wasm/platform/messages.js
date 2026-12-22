@@ -2950,7 +2950,7 @@ function handleMessage(msg) {
       };
 
       if (typeof showStreamTransitionBackground === 'function') {
-        showStreamTransitionBackground(showDirectClosingTransition, false, true);
+        showStreamTransitionBackground(showDirectClosingTransition, false, true, true);
       } else {
         var directTransitionLayer = document.getElementById('stream-transition-layer');
         if (directTransitionLayer) directTransitionLayer.style.display = 'block';
@@ -3096,7 +3096,7 @@ function handleMessage(msg) {
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', activeStreamAppName));
     $('#loadingSpinnerMessage').text(transitionStatusMessage);
     if (typeof showStreamTransitionBackground === "function") {
-      showStreamTransitionBackground(beginClosingOperations, true, true);
+      showStreamTransitionBackground(beginClosingOperations, true, true, true);
     } else {
       var fallbackTransitionLayer = document.getElementById('stream-transition-layer');
       if (fallbackTransitionLayer) fallbackTransitionLayer.style.display = 'block';

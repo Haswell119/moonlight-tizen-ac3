@@ -41,10 +41,12 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertIn("#define GS_CLIENT_CERT_REJECTED -101", errors)
 
     def test_address_selection_preserves_certificate_mismatch(self):
-        self.assertIn("var rejectedClientCertificateAddress = null;", UTILS)
-        self.assertIn("if (getMoonlightBackendErrorCode(error) === -101) rejectedClientCertificateAddress = addr;", UTILS)
-        self.assertIn("onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED", UTILS)
-        self.assertIn("onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
+        self.assertIn("var rejectedClientCertificate = null;", UTILS)
+        self.assertIn("if (code === -101) rejectedClientCertificate = failure;", UTILS)
+        self.assertIn("if (code === -100) serverCertificateMismatch = failure;", UTILS)
+        self.assertIn("onFailure(selectedFailure.error, selectedFailure.address, candidateFailures);", UTILS)
+        self.assertIn("var candidateFailures = [];", UTILS)
+        self.assertIn("candidateFailures.push(failure);", UTILS)
 
     def test_poll_does_not_duplicate_centralized_pairing_state_update(self):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")

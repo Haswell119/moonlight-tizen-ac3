@@ -57,7 +57,7 @@ var common = (function() {
       var sourceObject = error && typeof error === 'object' ? error : null;
       var payload = sourceObject && sourceObject.nativePayload &&
         typeof sourceObject.nativePayload === 'object'
-          ? sourceObject.nativePayload : {};
+          ? sourceObject.nativePayload : (sourceObject || {});
       var sourceCode = getCode(error);
       var symbolicCode = sourceObject && typeof sourceObject.code === 'string'
         ? sourceObject.code

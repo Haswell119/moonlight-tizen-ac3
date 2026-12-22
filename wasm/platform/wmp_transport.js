@@ -2753,8 +2753,11 @@
       if (authorization) return authorization;
       connectTimeoutMs = Number(connectTimeoutMs);
       requestTimeoutMs = Number(requestTimeoutMs);
-      if (!isFinite(connectTimeoutMs) || connectTimeoutMs <= 0 || connectTimeoutMs > 60000) connectTimeoutMs = 3000;
-      if (!isFinite(requestTimeoutMs) || requestTimeoutMs <= 0 || requestTimeoutMs > 60000) requestTimeoutMs = 5000;
+      if (!isFinite(connectTimeoutMs) || !isFinite(requestTimeoutMs) ||
+          connectTimeoutMs <= 0 || requestTimeoutMs <= 0 ||
+          connectTimeoutMs > requestTimeoutMs || requestTimeoutMs > 60000) {
+        return Promise.reject(makeError('invalid centralized native HTTP timeout profile'));
+      }
       connectTimeoutMs = Math.floor(connectTimeoutMs);
       requestTimeoutMs = Math.floor(requestTimeoutMs);
       return enqueueNativeHttp(function() {

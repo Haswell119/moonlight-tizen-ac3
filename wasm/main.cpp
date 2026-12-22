@@ -228,6 +228,8 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error, uint32_t generation)
 }
 
 void MoonlightInstance::StopConnection() {
+  // Untagged user stops bind to the generation observed now. Zero is a valid
+  // token after unsigned wraparound and is never used as a sentinel.
   StopConnection(m_ConnectionGeneration.load(std::memory_order_acquire));
 }
 

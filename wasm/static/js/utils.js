@@ -322,11 +322,21 @@ NvHTTP.prototype = {
       }
       if (typeof payload.length !== 'number' || !isFinite(payload.length) ||
           Math.floor(payload.length) !== payload.length || payload.length < 0) {
-        return Promise.reject(new Error('Native HTTP response declared an invalid byte length.'));
+        var invalidLengthError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          'Native HTTP response declared an invalid byte length.');
+        invalidLengthError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) invalidLengthError.code = payload.code;
+        return Promise.reject(invalidLengthError);
       }
       var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
       if (responseBuffer.byteLength !== payload.length) {
-        return Promise.reject(new Error('Native HTTP response byte length does not match its declaration.'));
+        var mismatchLengthError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          'Native HTTP response byte length does not match its declaration.');
+        mismatchLengthError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) mismatchLengthError.code = payload.code;
+        return Promise.reject(mismatchLengthError);
       }
       if (binaryResponse === true) return new Uint8Array(responseBuffer);
       var responseBytes = new Uint8Array(responseBuffer);
@@ -1622,7 +1632,13 @@ NvHTTP.prototype = {
           var payload = response && response.payload ? response.payload : {};
           if (!response || response.status !== 'ok' ||
               typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) {
-            throw new Error('Native host pairing failed.');
+            var pairingResponseError = new Error(
+              typeof payload.message === 'string' ? payload.message :
+              (typeof payload.detail === 'string' ? payload.detail :
+              (typeof payload.error === 'string' ? payload.error : 'Native host pairing failed.')));
+            pairingResponseError.nativePayload = payload;
+            if (typeof payload.code === 'number' && isFinite(payload.code)) pairingResponseError.code = payload.code;
+            throw pairingResponseError;
           }
           return payload.serverCertPem;
         });

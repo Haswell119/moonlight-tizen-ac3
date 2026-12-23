@@ -140,12 +140,13 @@ static char *make_url(test_state *s, const char *endpoint, const char *extra_que
 }
 
 static const char *find_tag_content_begin(const char *begin, const char *end,
-                                         const char *tag) {
+                                         const char *tag, int *self_closing) {
     char prefix[48];
     const char *p;
     size_t n = strlen(tag);
     if (n + 2 >= sizeof(prefix)) return NULL;
     snprintf(prefix, sizeof(prefix), "<%s", tag);
+    if (self_closing) *self_closing = 0;
     p = begin;
     while (p && p < end) {
         const char *open = strstr(p, prefix);
@@ -171,6 +172,7 @@ static const char *find_tag_content_begin(const char *begin, const char *end,
             }
         }
         if (!gt) return NULL;
+        if (self_closing && gt > open && gt[-1] == '/') *self_closing = 1;
         return gt + 1;
     }
     return NULL;
@@ -180,11 +182,12 @@ static int parse_uint_tag(const char *begin, const char *end,
                           const char *tag, uint32_t *value) {
     char close[48];
     const char *p, *q;
+    int self_closing = 0;
     size_t tag_len = strlen(tag);
     if (tag_len + 3 >= sizeof(close)) return 0;
     snprintf(close, sizeof(close), "</%s>", tag);
-    p = find_tag_content_begin(begin, end, tag);
-    if (!p) return 0;
+    p = find_tag_content_begin(begin, end, tag, &self_closing);
+    if (!p || self_closing) return 0;
     q = strstr(p, close);
     if (!q || q > end) return 0;
     while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
@@ -293,11 +296,13 @@ done:
 static int has_tag(const char *begin, const char *end, const char *tag) {
     char close[48];
     const char *p, *q;
+    int self_closing = 0;
     size_t n = strlen(tag);
     if (n + 3 >= sizeof(close)) return 0;
     snprintf(close, sizeof(close), "</%s>", tag);
-    p = find_tag_content_begin(begin, end, tag);
+    p = find_tag_content_begin(begin, end, tag, &self_closing);
     if (!p) return 0;
+    if (self_closing) return 1;
     q = strstr(p, close);
     return q && q <= end;
 }

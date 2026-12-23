@@ -2064,6 +2064,8 @@ vm.runInNewContext(source, transportContext);
     commonNetworkTestHeader.includes('internal_error') &&
     wasmHttpSource.includes('response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY') &&
     engineUiSource.includes('response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY') &&
+    wasmHttpSource.includes('if (rc == GS_OUT_OF_MEMORY) response->internal_error') &&
+    engineUiSource.includes('if (rc == GS_OUT_OF_MEMORY) response->internal_error') &&
     hostProtocol.includes('NetworkTestProgressIdle.WaitOne();') &&
     !hostProtocol.includes('NetworkTestProgressIdle.WaitOne(5000)') &&
     networkTestBody.includes('self.getUid()') &&

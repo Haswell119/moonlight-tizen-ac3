@@ -2040,7 +2040,7 @@ vm.runInNewContext(source, transportContext);
     'box-art HTTP routing');
   assert.ok(utilsJs.includes('function requiresNativeWmpApplicationBackend()') &&
     appListRequestBody.includes('self._openUrlWithTimeout(appListUrl, this.ppkstr, null, false)') &&
-    appListRequestBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])'),
+    appListRequestBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])"),
     'Tizen 5.x application-list requests must use native WMP while WASM platforms retain the WASM HTTP bridge');
   assert.ok(
     boxArtRequestBody.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)') &&

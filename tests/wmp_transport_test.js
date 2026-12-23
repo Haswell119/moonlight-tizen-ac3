@@ -2048,7 +2048,7 @@ vm.runInNewContext(source, transportContext);
     'static void* wasm_network_test_worker(void *arg) {', 'void networkTest(int callbackId,',
     'WASM native network-test worker');
   assert.ok(
-    /result\\s*=\\s*ml_network_test_run\\s*\\(\\s*&config\\s*,\\s*&callbacks\\s*\\)\\s*;/.test(wasmNetworkTestWorker),
+    /result\s*=\s*ml_network_test_run\s*\(\s*&config\s*,\s*&callbacks\s*\)\s*;/.test(wasmNetworkTestWorker),
     'the WASM network-test worker must invoke the shared ml_network_test_run() algorithm');
   const appListBody = extractSourceRange(utilsJs,
     'getAppListWithCacheFlush: function(', 'getAppList: function(',

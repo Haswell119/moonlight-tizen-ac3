@@ -53,6 +53,14 @@ const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad
 const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
 const hybridBuildWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/build-hybrid-wgt.yml'), 'utf8');
 
+function extractSourceRange(source, startMarker, endMarker, label, fromIndex) {
+  const start = source.indexOf(startMarker, fromIndex || 0);
+  assert.ok(start >= 0, label + ': start marker not found: ' + startMarker);
+  const end = source.indexOf(endMarker, start + startMarker.length);
+  assert.ok(end > start, label + ': end marker not found after start marker: ' + endMarker);
+  return source.slice(start, end);
+}
+
 function getPlatformProbeInfo(platformVersion) {
   const probeContext = {
     tizen: {
@@ -2029,13 +2037,13 @@ vm.runInNewContext(source, transportContext);
     utilsJs.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)'),
     'Tizen 5.x app assets and box art must also use the native HTTP backend with binary responses');
 
-  const networkTestStart = utilsJs.indexOf('runNetworkTest: function(');
-  const networkTestEnd = utilsJs.indexOf('getAppListWithCacheFlush: function(', networkTestStart);
-  const networkTestBody = utilsJs.slice(networkTestStart, networkTestEnd);
-  const appListStart = utilsJs.indexOf('getAppListWithCacheFlush: function(');
-  const appListEnd = utilsJs.indexOf('getAppList: function(', appListStart);
-  const appListBody = utilsJs.slice(appListStart, appListEnd);
-  assert.ok(networkTestStart >= 0 && networkTestEnd > networkTestStart &&
+  const networkTestBody = extractSourceRange(utilsJs,
+    'runNetworkTest: function(', 'getAppListWithCacheFlush: function(',
+    'network-test JavaScript orchestration');
+  const appListBody = extractSourceRange(utilsJs,
+    'getAppListWithCacheFlush: function(', 'getAppList: function(',
+    'application-list request implementation');
+  assert.ok(
     networkTestBody.includes('window.ESPlusPlayerTransport.networkTest(') &&
     networkTestBody.includes("sendMessage('networkTest', [") &&
     networkTestBody.includes('cancelNetworkTest(token)') &&
@@ -2065,11 +2073,22 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('NetworkTestProgressMsg: '),
     'both application backends must execute the shared C algorithm, discard asset bodies natively, and forward only progress/results');
   const networkTestHarness = childProcess.spawnSync('bash',
-    [path.join(__dirname, 'network_test_harness.sh')], {encoding: 'utf8'});
+    [path.join(__dirname, 'network_test_harness.sh')], {
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true
+    });
+  const networkTestHarnessDiagnostics = [
+    networkTestHarness.error ? networkTestHarness.error.message : '',
+    networkTestHarness.signal ? 'signal=' + networkTestHarness.signal : '',
+    typeof networkTestHarness.status === 'number' ? 'exit=' + networkTestHarness.status : 'no exit status',
+    networkTestHarness.stdout || '',
+    networkTestHarness.stderr || ''
+  ].filter(Boolean).join('\\n');
   assert.strictEqual(networkTestHarness.status, 0,
-    'the shared C network-test algorithm must pass functional tests: ' +
-    (networkTestHarness.stdout || '') + (networkTestHarness.stderr || '') +
-    (networkTestHarness.error ? networkTestHarness.error.message : ''));
+    'the shared C network-test algorithm must pass functional tests (120s timeout):\\n' +
+    networkTestHarnessDiagnostics);
   assert.ok(appListBody.includes('(requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)') &&
     appListBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])") &&
     messagesJs.includes('appListMs: 10000'),

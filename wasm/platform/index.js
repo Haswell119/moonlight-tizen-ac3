@@ -1758,7 +1758,11 @@ function startDirectSmartHubHttpInitialization() {
   Promise.resolve().then(function() {
     return withOperationTimeout(
       nativeOnlyPlatform
-        ? transport.startApplicationBackend()
+        ? transport.startApplicationBackend().then(function() {
+            // The persistent WMP process is already running; prepare() reuses
+            // it and activates the lifecycle required by start_session.
+            return transport.prepare();
+          })
         : transport.prepare(),
       STREAM_OPERATION_TIMEOUTS.streamConnection,
       'Native service preparation'

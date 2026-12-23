@@ -139,37 +139,56 @@ static char *make_url(test_state *s, const char *endpoint, const char *extra_que
     return url;
 }
 
-static int parse_uint_tag(const char *begin, const char *end,
-                          const char *tag, uint32_t *value) {
-    char open[48], close[48];
-    const char *p, *q;
-    size_t tag_len = strlen(tag);
-    if (tag_len + 3 >= sizeof(open)) return 0;
-    snprintf(open, sizeof(open), "<%s>", tag);
-    snprintf(close, sizeof(close), "</%s>", tag);
+static const char *find_tag_content_begin(const char *begin, const char *end,
+                                         const char *tag) {
+    char prefix[48];
+    const char *p;
+    size_t n = strlen(tag);
+    if (n + 2 >= sizeof(prefix)) return NULL;
+    snprintf(prefix, sizeof(prefix), "<%s", tag);
     p = begin;
     while (p && p < end) {
-        p = strstr(p, open);
-        if (!p || p >= end) return 0;
-        p += strlen(open);
-        q = strstr(p, close);
-        if (!q || q > end) return 0;
-        while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
-        if (p == q || *p < '0' || *p > '9') return 0;
-        {
-            uint64_t n = 0;
-            while (p < q && *p >= '0' && *p <= '9') {
-                if (n > (0x7fffffffU - (unsigned)(*p - '0')) / 10U) return 0;
-                n = n * 10 + (unsigned)(*p - '0');
-                ++p;
-            }
-            *value = (uint32_t)n;
+        const char *open = strstr(p, prefix);
+        const char *gt;
+        char delimiter;
+        if (!open || open >= end) return NULL;
+        delimiter = open[n + 1];
+        if (delimiter != '>' && delimiter != '/' && delimiter != ' ' &&
+            delimiter != '\t' && delimiter != '\r' && delimiter != '\n') {
+            p = open + n + 1;
+            continue;
         }
-        return *value > 0;
+        gt = strchr(open + n + 1, '>');
+        if (!gt || gt >= end) return NULL;
+        return gt + 1;
     }
-    return 0;
+    return NULL;
 }
 
+static int parse_uint_tag(const char *begin, const char *end,
+                          const char *tag, uint32_t *value) {
+    char close[48];
+    const char *p, *q;
+    size_t tag_len = strlen(tag);
+    if (tag_len + 3 >= sizeof(close)) return 0;
+    snprintf(close, sizeof(close), "</%s>", tag);
+    p = find_tag_content_begin(begin, end, tag);
+    if (!p) return 0;
+    q = strstr(p, close);
+    if (!q || q > end) return 0;
+    while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+    if (p == q || *p < '0' || *p > '9') return 0;
+    {
+        uint64_t n = 0;
+        while (p < q && *p >= '0' && *p <= '9') {
+            if (n > (0x7fffffffU - (unsigned)(*p - '0')) / 10U) return 0;
+            n = n * 10 + (unsigned)(*p - '0');
+            ++p;
+        }
+        *value = (uint32_t)n;
+    }
+    return *value > 0;
+}
 
 typedef struct xml_open_tag { const char *name; size_t length; } xml_open_tag;
 static int xml_name_start(unsigned char c) {
@@ -261,11 +280,15 @@ done:
     free(stack); return valid;
 }
 static int has_nonempty_text_tag(const char *begin, const char *end, const char *tag) {
-    char open[48], close[48]; const char *p, *q; size_t n = strlen(tag);
-    if (n + 3 >= sizeof(open)) return 0;
-    snprintf(open, sizeof(open), "<%s>", tag); snprintf(close, sizeof(close), "</%s>", tag);
-    p = strstr(begin, open); if (!p || p >= end) return 0;
-    p += strlen(open); q = strstr(p, close); if (!q || q > end) return 0;
+    char close[48];
+    const char *p, *q;
+    size_t n = strlen(tag);
+    if (n + 3 >= sizeof(close)) return 0;
+    snprintf(close, sizeof(close), "</%s>", tag);
+    p = find_tag_content_begin(begin, end, tag);
+    if (!p) return 0;
+    q = strstr(p, close);
+    if (!q || q > end) return 0;
     while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
     return p < q;
 }

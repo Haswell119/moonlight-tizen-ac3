@@ -50,8 +50,10 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
         char *body;
         const char *xml = valid_app_list;
         assert(want_body == 1);
-        if (host->malformed_status) xml =
+        if (host->malformed_status == 1) xml =
             "<root status_code=\"2000\"><App><ID>11</ID></App></root>";
+        else if (host->malformed_status == 2) xml =
+            "<root status_code=200x><App><ID>11</ID></App></root>";
         else if (host->single_quoted_status) xml =
             "<root status_code='200'><App><ID>11</ID></App></root>";
         body = (char *)malloc(strlen(xml) + 1);
@@ -190,6 +192,12 @@ int main(void) {
     assert(result == -2);
     assert(host.asset_requests == 0);
     assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_FAILED);
+
+    reset_host(&host);
+    host.malformed_status = 2;
+    result = run_test(&host, 1000);
+    assert(result == -2);
+    assert(host.asset_requests == 0);
 
     reset_host(&host);
     host.single_quoted_status = 1;

@@ -235,9 +235,7 @@ window.MoonlightPlatformProbe = (function() {
     // preference. Resolve it once and retain it for the lifetime of this WebApp.
     var applicationBackend = major === 5 && (minor === 0 || minor === 5)
       ? 'WMP' : 'WASM';
-    var engineVariant = major >= 5 && major <= 9
-      ? 'legacy'
-      : (major === 10 && minor === 0 ? 'tizen10' : null);
+    var engineVariant = major >= 10 ? 'tizen10' : 'legacy';
 
     return {
       version: version,
@@ -267,11 +265,7 @@ window.MoonlightPlatformProbe = (function() {
       return cachedInfo;
     },
     getEngineVariant: function() {
-      var info = this.getInfo();
-      if (!info.engineVariant) {
-        throw new Error('The native WMP engine ABI is not supported on Tizen ' + info.version + '.');
-      }
-      return info.engineVariant;
+      return this.getInfo().engineVariant;
     },
     requiresNativeStreamingEngine: function() {
       return this.getApplicationBackend() === 'WMP';

@@ -3295,6 +3295,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     wasPairingCanceled = false;
     var currentPairingDialogGeneration = ++pairingDialogGeneration;
     var pairingDialogActive = true;
+    var pairingRequestActive = true;
 
     // Cancel the operation if the Cancel button is pressed
     $('#cancelPairing').off('click');
@@ -3302,19 +3303,22 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
       if (!pairingDialogActive) return;
       pairingDialogActive = false;
-      wasPairingCanceled = true;
       pairingDialogGeneration++;
-      isPairingInProgress = false;
-      if (typeof nvhttpHost.cancelPairing === 'function') {
-        nvhttpHost.cancelPairing().catch(function(error) {
-          console.warn('[pairing] Pairing cancellation failed:', error);
-        });
-      } else {
-        console.error('[pairing] Host pairing cancellation is unavailable.');
+      if (pairingRequestActive) {
+        pairingRequestActive = false;
+        wasPairingCanceled = true;
+        isPairingInProgress = false;
+        if (typeof nvhttpHost.cancelPairing === 'function') {
+          nvhttpHost.cancelPairing().catch(function(error) {
+            console.warn('[pairing] Pairing cancellation failed:', error);
+          });
+        } else {
+          console.error('[pairing] Host pairing cancellation is unavailable.');
+        }
+        // Release the host-selection flow immediately. The invalidated promise
+        // may settle later, but it no longer owns this dialog or its callbacks.
+        onFailure();
       }
-      // Release the host-selection flow immediately. The invalidated promise
-      // may settle later, but it no longer owns this dialog or its callbacks.
-      onFailure();
       fadeOutUiElement(pairingOverlay);
       closeUiDialog(pairingDialog);
       isDialogOpen = false;
@@ -3325,6 +3329,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     nvhttpHost.pair(randomNumber).then(function() {
       if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
       pairingDialogActive = false;
+      pairingRequestActive = false;
       isPairingInProgress = false;
       snackbarLog('Successfully paired with %1$s', nvhttpHost.hostname);
       // Close the dialog if the pairing was successful
@@ -3336,7 +3341,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
       onSuccess();
     }, function(failedPairing) {
       if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
-      pairingDialogActive = false;
+      pairingRequestActive = false;
       isPairingInProgress = false;
       if (wasPairingCanceled) {
         console.log('%c[index.js, pairingDialog]', 'color: green;', 'Ignored pairing failure due to cancellation.');

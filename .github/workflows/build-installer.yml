@@ -34,7 +34,7 @@ jobs:
   build:
     needs: localization
     name: Build installer (${{ matrix.rid }})
-    runs-on: ${{ matrix.rid == 'win-x64' && 'windows-latest' || matrix.rid == 'osx-x64' && 'macos-15-intel' || matrix.rid == 'osx-arm64' && 'macos-15' || 'ubuntu-22.04' }}
+    runs-on: ${{ matrix.rid == 'win-x64' && 'windows-latest' || matrix.rid == 'osx-x64' && 'macos-26-intel' || matrix.rid == 'osx-arm64' && 'macos-26' || 'ubuntu-22.04' }}
     strategy:
       fail-fast: false
       matrix:

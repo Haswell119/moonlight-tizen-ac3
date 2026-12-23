@@ -759,7 +759,7 @@ jobs:
     needs:
       - publish
       - validate-installer
-    runs-on: ${{ matrix.rid == 'win-x64' && 'windows-latest' || matrix.rid == 'osx-x64' && 'macos-15-intel' || matrix.rid == 'osx-arm64' && 'macos-15' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.rid == 'win-x64' && 'windows-latest' || matrix.rid == 'osx-x64' && 'macos-26-intel' || matrix.rid == 'osx-arm64' && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false

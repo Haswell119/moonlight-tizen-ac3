@@ -178,7 +178,7 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
     xml = (char *)malloc(length + 1);
     if (!xml) return ML_NET_ERR_MEMORY;
     memcpy(xml, body, length);
-    xml[length] = '\\0';
+    xml[length] = '\0';
     p = xml;
     end = xml + length;
     status = strstr(p, "status_code");
@@ -186,11 +186,20 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
     status = strchr(status, '=');
     if (!status || status >= end) { result = ML_NET_ERR_APP_LIST; goto done; }
     ++status;
-    while (status < end && (*status == ' ' || *status == '\\t')) ++status;
-    if (status < end && (*status == '"' || *status == '\\'')) ++status;
-    if (status + 3 > end || strncmp(status, "200", 3) != 0) {
-        result = ML_NET_ERR_APP_LIST;
-        goto done;
+    while (status < end && (*status == ' ' || *status == '\t')) ++status;
+    if (status < end && (*status == '"' || *status == '\'')) {
+        char quote = *status++;
+        if ((size_t)(end - status) < 3 || strncmp(status, "200", 3) != 0 ||
+            (status + 3 >= end) || status[3] != quote) {
+            result = ML_NET_ERR_APP_LIST;
+            goto done;
+        }
+    } else {
+        if ((size_t)(end - status) < 3 || strncmp(status, "200", 3) != 0 ||
+            (status + 3 < end && status[3] >= '0' && status[3] <= '9')) {
+            result = ML_NET_ERR_APP_LIST;
+            goto done;
+        }
     }
 
     while (p < end) {

@@ -315,7 +315,7 @@ namespace MoonlightWmpHost
             internal int Completed;
             internal int Cancelled;
             internal int MeasurementStarted;
-            internal ulong ElapsedMs;
+            internal double ElapsedMs;
             internal ulong Bytes;
             internal ulong SuccessfulRequests;
             internal ulong FailedRequests;

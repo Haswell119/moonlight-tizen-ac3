@@ -11,6 +11,8 @@ typedef struct fake_host {
     unsigned int random_calls;
     size_t random_bytes_requested;
     int random_failure;
+    unsigned int random_failure_on_call;
+    unsigned int oversize_on_asset_request;
     unsigned int requests;
     unsigned int asset_requests;
     unsigned int released_bodies;
@@ -21,6 +23,8 @@ typedef struct fake_host {
     int cancelled;
     int malformed_status;
     int single_quoted_status;
+    int malformed_xml;
+    int missing_app_title;
     ml_network_test_progress last_progress;
     ml_network_test_progress first_measurement_progress;
     unsigned int progress_events;
@@ -75,7 +79,11 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
         else if (host->malformed_status == 2) xml =
             "<root status_code=200x><App><ID>11</ID></App></root>";
         else if (host->single_quoted_status) xml =
-            "<root status_code='200'><App><ID>11</ID></App></root>";
+            "<root status_code='200'><App><ID>11</ID><AppTitle>One</AppTitle></App></root>";
+        else if (host->malformed_xml) xml =
+            "<root status_code=\"200\"><App><ID>11</ID><AppTitle>One</AppTitle></App><App><ID>22</ID>";
+        else if (host->missing_app_title) xml =
+            "<root status_code=\"200\"><App><ID>11</ID></App></root>";
         body = (char *)malloc(strlen(xml) + 1);
         assert(body != NULL);
         strcpy(body, xml);
@@ -100,7 +108,8 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
             host->cancelled = 1;
         return -1;
     }
-    response->bytes_received = app_id == 11 ? 100 : 200;
+    response->bytes_received = host->oversize_on_asset_request == host->asset_requests
+        ? (4U * 1024U * 1024U + 1U) : (app_id == 11 ? 100 : 200);
     if (host->cancel_after_asset_request == host->asset_requests)
         host->cancelled = 1;
     return 0;
@@ -117,7 +126,7 @@ static int fake_random_bytes(void *userdata, unsigned char *buffer, size_t lengt
     size_t i;
     ++host->random_calls;
     host->random_bytes_requested += length;
-    if (host->random_failure) return -1;
+    if (host->random_failure || host->random_failure_on_call == host->random_calls) return -1;
     for (i = 0; i < length; ++i)
         buffer[i] = (unsigned char)(host->random_seed + (unsigned int)i);
     ++host->random_seed;
@@ -256,6 +265,47 @@ int main(void) {
 
     reset_host(&host);
     host.malformed_status = 2;
+    result = run_test(&host, 1000);
+    assert(result == -2);
+    assert(host.asset_requests == 0);
+
+
+    reset_host(&host);
+    host.random_failure_on_call = 2; /* first baseline appasset URL */
+    result = run_test(&host, 1000);
+    assert(result == -6);
+    assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_FAILED);
+    assert(host.last_progress.baseline_errors == 0);
+
+    reset_host(&host);
+    host.random_failure_on_call = 4; /* first measured appasset URL */
+    result = run_test(&host, 1000);
+    assert(result == -6);
+    assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_FAILED);
+    assert(host.last_progress.failed_requests == 0);
+
+    reset_host(&host);
+    host.oversize_on_asset_request = 1; /* oversized baseline image */
+    result = run_test(&host, 1000);
+    assert(result == -4);
+    assert(host.last_progress.baseline_errors == 1);
+
+    reset_host(&host);
+    host.oversize_on_asset_request = 3; /* oversized measured image */
+    result = run_test(&host, 1000);
+    assert(result == 0);
+    assert(host.last_progress.failed_requests == 1);
+    assert(host.last_progress.successful_requests == 9);
+    assert(host.last_progress.bytes == 1400);
+
+    reset_host(&host);
+    host.malformed_xml = 1;
+    result = run_test(&host, 1000);
+    assert(result == -2);
+    assert(host.asset_requests == 0);
+
+    reset_host(&host);
+    host.missing_app_title = 1;
     result = run_test(&host, 1000);
     assert(result == -2);
     assert(host.asset_requests == 0);

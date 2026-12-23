@@ -2020,9 +2020,9 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('performance-stats-nudge-catchup-icon'),
     'WMP NUDGE observer diagnostics must flow from the native sampler to the statistics overlay');
 
-  const nativeHttpStart = utilsJs.indexOf('_openUrlWithTimeout: function(');
-  const nativeHttpEnd = utilsJs.indexOf('// Refreshes the server info', nativeHttpStart);
-  const nativeHttpMethod = utilsJs.slice(nativeHttpStart, nativeHttpEnd);
+  const nativeHttpMethod = extractSourceRange(utilsJs,
+    '_openUrlWithTimeout: function(', '// Refreshes the server info',
+    'native HTTP request implementation');
   const nativeSelectionIndex = nativeHttpMethod.indexOf('var nativeApplicationBackend = requiresNativeWmpApplicationBackend();');
   const nativeOnlyBranchIndex = nativeHttpMethod.indexOf('if (nativeApplicationBackend) {');
   const fetchCallbackIndex = nativeHttpMethod.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {');
@@ -2038,14 +2038,15 @@ vm.runInNewContext(source, transportContext);
   const boxArtRequestBody = extractSourceRange(utilsJs,
     'getBoxArt: function(', '// Remove one app\'s original and Smart Hub Preview artwork',
     'box-art HTTP routing');
+  const appListRoutingIsCorrect =
+    /var\\s+appListRequest\\s*=\\s*\\(\\s*requiresNativeWmpApplicationBackend\\(\\)\\s*\\|\\|\\s*this\\._useNativeWmpStreamHttp\\s*===\\s*true\\s*\\)\\s*\\?\\s*this\\._openUrlWithTimeout\\(appListUrl,\\s*this\\.ppkstr,\\s*null,\\s*false\\)\\s*:\\s*sendMessage\\('openUrl',\\s*\\[appListUrl,\\s*this\\.ppkstr,\\s*false\\]\\s*\\)\\s*;/.test(appListRequestBody);
+  const boxArtRoutingIsCorrect =
+    /var\\s+boxArtRequest\\s*=\\s*requiresNativeWmpApplicationBackend\\(\\)\\s*\\?\\s*self\\._openUrlWithTimeout\\(boxArtUrl,\\s*self\\.ppkstr,\\s*null,\\s*true\\)\\s*:\\s*sendMessage\\('openUrl',\\s*\\[boxArtUrl,\\s*self\\.ppkstr,\\s*true\\]\\s*\\)\\s*;/.test(boxArtRequestBody);
   assert.ok(utilsJs.includes('function requiresNativeWmpApplicationBackend()') &&
-    appListRequestBody.includes('self._openUrlWithTimeout(appListUrl, this.ppkstr, null, false)') &&
-    appListRequestBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])"),
-    'Tizen 5.x application-list requests must use native WMP while WASM platforms retain the WASM HTTP bridge');
-  assert.ok(
-    boxArtRequestBody.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)') &&
-    boxArtRequestBody.includes("sendMessage('openUrl', [boxArtUrl, self.ppkstr, true])"),
-    'box-art downloads must use native WMP on Tizen 5.x and the WASM HTTP bridge on WASM platforms, both as binary responses');
+    appListRoutingIsCorrect,
+    'Tizen 5.x application-list requests must select native WMP in the native-backend branch and retain the WASM bridge in the alternative branch');
+  assert.ok(boxArtRoutingIsCorrect,
+    'box-art downloads must select native WMP on Tizen 5.x and the WASM HTTP bridge otherwise, both as binary responses');
 
   const networkTestBody = extractSourceRange(utilsJs,
     'runNetworkTest: function(', 'getAppListWithCacheFlush: function(',

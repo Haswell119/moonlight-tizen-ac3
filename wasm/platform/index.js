@@ -3287,6 +3287,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
 
     // Show the dialog and push the view
     var pairingCountdown = document.querySelector('#pairingCountdown');
+    if (pairingCountdown) pairingCountdown.style.display = 'block';
     var pairingCountdownInterval = null;
     var pairingCountdownDeadline = Date.now() + 5 * 60 * 1000;
 
@@ -3370,6 +3371,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     }, function(failedPairing) {
       if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
       stopPairingCountdown();
+      if (pairingCountdown) pairingCountdown.style.display = 'none';
       pairingRequestActive = false;
       isPairingInProgress = false;
       if (wasPairingCanceled) {

@@ -433,7 +433,7 @@ static int ml_network_test_http_request(void *userdata, const char *url,
   int rc;
   if (!ctx || !ctx->http || !response) return GS_INVALID;
   data = http_create_data();
-  if (!data) return GS_OUT_OF_MEMORY;
+  if (!data) { response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY; return GS_OUT_OF_MEMORY; }
   started = ml_network_test_now_ms(NULL);
   rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http,
       strstr(url, "/applist") ? 10000 : 5000);
@@ -443,7 +443,11 @@ static int ml_network_test_http_request(void *userdata, const char *url,
   response->bytes_received = data->size;
   if (rc == 0 && want_body) {
     response->body = (unsigned char*)malloc(data->size + 1);
-    if (!response->body) { http_free_data(data); return GS_OUT_OF_MEMORY; }
+    if (!response->body) {
+      response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY;
+      http_free_data(data);
+      return GS_OUT_OF_MEMORY;
+    }
     if (data->size) memcpy(response->body, data->memory, data->size);
     response->body[data->size] = 0;
     response->body_length = data->size;

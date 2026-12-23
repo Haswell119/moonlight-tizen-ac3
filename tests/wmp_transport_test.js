@@ -2056,6 +2056,16 @@ vm.runInNewContext(source, transportContext);
     buildEngineScript.includes('libnetworktest.a') &&
     commonNetworkTestHeader.includes('random_bytes') &&
     commonNetworkTestSource.includes('make_uid_query') &&
+    commonNetworkTestSource.includes('validate_xml_structure') &&
+    commonNetworkTestSource.includes('root_has_status_200') &&
+    commonNetworkTestSource.includes('has_nonempty_text_tag(app, app_end, "AppTitle")') &&
+    commonNetworkTestSource.includes('ML_NET_MAX_BINARY_RESPONSE_BYTES') &&
+    commonNetworkTestSource.includes('response->internal_error') &&
+    commonNetworkTestHeader.includes('internal_error') &&
+    wasmHttpSource.includes('response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY') &&
+    engineUiSource.includes('response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY') &&
+    hostProtocol.includes('NetworkTestProgressIdle.WaitOne();') &&
+    !hostProtocol.includes('NetworkTestProgressIdle.WaitOne(5000)') &&
     networkTestBody.includes('self.getUid()') &&
     !networkTestBody.includes('self._buildUidStr()') &&
     wasmHttpSource.includes('RAND_bytes') &&

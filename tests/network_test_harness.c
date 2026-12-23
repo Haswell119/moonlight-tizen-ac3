@@ -13,6 +13,7 @@ typedef struct fake_host {
     int random_failure;
     unsigned int random_failure_on_call;
     unsigned int oversize_on_asset_request;
+    unsigned int internal_error_on_asset_request;
     unsigned int requests;
     unsigned int asset_requests;
     unsigned int released_bodies;
@@ -25,6 +26,8 @@ typedef struct fake_host {
     int single_quoted_status;
     int malformed_xml;
     int missing_app_title;
+    int comment_fake_app;
+    int status_only_in_text;
     ml_network_test_progress last_progress;
     ml_network_test_progress first_measurement_progress;
     unsigned int progress_events;
@@ -84,6 +87,11 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
             "<root status_code=\"200\"><App><ID>11</ID><AppTitle>One</AppTitle></App><App><ID>22</ID>";
         else if (host->missing_app_title) xml =
             "<root status_code=\"200\"><App><ID>11</ID></App></root>";
+        else if (host->comment_fake_app) xml =
+            "<root status_code=\"200\"><!-- <App><ID>99</ID><AppTitle>Fake</AppTitle></App> -->"
+            "<App><ID>11</ID><AppTitle>One</AppTitle></App></root>";
+        else if (host->status_only_in_text) xml =
+            "<root><App><ID>11</ID><AppTitle>status_code=\"200\"</AppTitle></App></root>";
         body = (char *)malloc(strlen(xml) + 1);
         assert(body != NULL);
         strcpy(body, xml);
@@ -100,6 +108,10 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
     asset = strstr(url, "appid=");
     assert(asset != NULL);
     app_id = (uint32_t)strtoul(asset + 6, NULL, 10);
+    if (host->internal_error_on_asset_request == host->asset_requests) {
+        response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY;
+        return -1;
+    }
     if (host->fail_asset_id == app_id ||
         host->fail_on_asset_request == host->asset_requests) {
         response->http_status = 0;
@@ -306,6 +318,33 @@ int main(void) {
 
     reset_host(&host);
     host.missing_app_title = 1;
+    result = run_test(&host, 1000);
+    assert(result == -2);
+    assert(host.asset_requests == 0);
+
+
+    reset_host(&host);
+    host.internal_error_on_asset_request = 1;
+    result = run_test(&host, 1000);
+    assert(result == ML_NETWORK_TEST_ERROR_MEMORY);
+    assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_FAILED);
+    assert(host.last_progress.baseline_errors == 0);
+
+    reset_host(&host);
+    host.internal_error_on_asset_request = 3;
+    result = run_test(&host, 1000);
+    assert(result == ML_NETWORK_TEST_ERROR_MEMORY);
+    assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_FAILED);
+    assert(host.last_progress.failed_requests == 0);
+
+    reset_host(&host);
+    host.comment_fake_app = 1;
+    result = run_test(&host, 1000);
+    assert(result == 0);
+    assert(host.last_progress.baseline_asset_count == 1);
+
+    reset_host(&host);
+    host.status_only_in_text = 1;
     result = run_test(&host, 1000);
     assert(result == -2);
     assert(host.asset_requests == 0);

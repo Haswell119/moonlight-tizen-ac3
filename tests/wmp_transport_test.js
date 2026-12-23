@@ -53,12 +53,28 @@ const gamepadJs = fs.readFileSync(path.join(__dirname, '../wasm/platform/gamepad
 const gamepadCpp = fs.readFileSync(path.join(__dirname, '../wasm/gamepad.cpp'), 'utf8');
 const hybridBuildWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/build-hybrid-wgt.yml'), 'utf8');
 
-function extractSourceRange(source, startMarker, endMarker, label, fromIndex) {
-  const start = source.indexOf(startMarker, fromIndex || 0);
-  assert.ok(start >= 0, label + ': start marker not found: ' + startMarker);
-  const end = source.indexOf(endMarker, start + startMarker.length);
-  assert.ok(end > start, label + ': end marker not found after start marker: ' + endMarker);
+function sliceRequired(source, start, end, label) {
+  assert.ok(Number.isInteger(start) && start >= 0 && start < source.length,
+    label + ': required start delimiter was not found');
+  assert.ok(Number.isInteger(end) && end > start && end <= source.length,
+    label + ': required end delimiter was not found after the start delimiter');
   return source.slice(start, end);
+}
+
+function requiredSourceIndex(source, marker, label, fromIndex) {
+  const startAt = fromIndex === undefined ? 0 : fromIndex;
+  assert.ok(Number.isInteger(startAt) && startAt >= 0 && startAt <= source.length,
+    label + ': invalid search offset for marker: ' + marker);
+  const index = source.indexOf(marker, startAt);
+  assert.ok(index >= 0, label + ': required marker not found: ' + marker);
+  return index;
+}
+
+function extractSourceRange(source, startMarker, endMarker, label, fromIndex) {
+  const start = requiredSourceIndex(source, startMarker, label + ' (start)', fromIndex);
+  const end = requiredSourceIndex(source, endMarker, label + ' (end)', start + startMarker.length);
+  assert.ok(end > start, label + ': end marker must follow start marker: ' + endMarker);
+  return sliceRequired(source, start, end, label);
 }
 
 function getPlatformProbeInfo(platformVersion) {
@@ -255,14 +271,8 @@ assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") 
 
 
 // EMSS terminal notification is a teardown-complete signal, not a stop request.
-const emssStopHandler = emssMain.slice(
-  emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'),
-  emssMain.indexOf('void MoonlightInstance::StopConnection')
-);
-const emssStopWorker = emssMain.slice(
-  emssMain.indexOf('void* MoonlightInstance::StopThreadFunc'),
-  emssMain.indexOf('void MoonlightInstance::CloseMediaSource')
-);
+const emssStopHandler = sliceRequired(emssMain, emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'), emssMain.indexOf('void MoonlightInstance::StopConnection'), "emssMain source range at line 274");
+const emssStopWorker = sliceRequired(emssMain, emssMain.indexOf('void* MoonlightInstance::StopThreadFunc'), emssMain.indexOf('void MoonlightInstance::CloseMediaSource'), "emssMain source range at line 275");
 
 const emssStopWorkerThreadJoin = emssStopWorker.slice(
   emssStopWorker.indexOf('// We must join the connection thread first'),
@@ -272,10 +282,7 @@ assert.ok(emssStopWorkerThreadJoin.includes('if (g_Instance->m_ConnectionThread 
   emssStopWorkerThreadJoin.includes('pthread_join(g_Instance->m_ConnectionThread, NULL)') &&
   emssStopWorkerThreadJoin.includes('g_Instance->m_ConnectionThread = 0'),
   'EMSS startup teardown must skip pthread_join when no connection worker was created');
-const emssCloseSource = emssMain.slice(
-  emssMain.indexOf('void MoonlightInstance::CloseMediaSource'),
-  emssMain.indexOf('void* MoonlightInstance::InputThreadFunc')
-);
+const emssCloseSource = sliceRequired(emssMain, emssMain.indexOf('void MoonlightInstance::CloseMediaSource'), emssMain.indexOf('void* MoonlightInstance::InputThreadFunc'), "emssMain source range at line 285");
 assert.ok(!emssStopHandler.includes('MSG_STREAM_TERMINATED') &&
   emssStopHandler.includes('m_TerminationError'),
   'EMSS must not notify the UI from the stop-request callback');
@@ -293,21 +300,12 @@ assert.ok(emssCloseSource.includes('m_SourceClosedCV.wait(') &&
   emssCloseSource.includes('m_EmssReadyState == EmssReadyState::kClosed') &&
   !emssCloseSource.includes('m_SourceClosed = true'),
   'EMSS teardown must wait for close completion, detach the source, and destroy it without timeout success');
-const emssSourceClosed = emssPlayer.slice(
-  emssPlayer.indexOf('void MoonlightInstance::SourceListener::OnSourceClosed'),
-  emssPlayer.indexOf('MoonlightInstance::AudioTrackListener::AudioTrackListener')
-);
+const emssSourceClosed = sliceRequired(emssPlayer, emssPlayer.indexOf('void MoonlightInstance::SourceListener::OnSourceClosed'), emssPlayer.indexOf('MoonlightInstance::AudioTrackListener::AudioTrackListener'), "emssPlayer source range at line 303");
 assert.ok(emssSourceClosed.includes('m_SourceClosed.store(true') &&
   emssSourceClosed.includes('m_SourceClosedCV.notify_all()'),
   'only the actual EMSS OnSourceClosed state callback may release the teardown barrier');
-const emssConnectionThread = emssMain.slice(
-  emssMain.indexOf('void* MoonlightInstance::ConnectionThreadFunc'),
-  emssMain.indexOf('static void HexStringToBytes')
-);
-const emssStartupFailure = emssConnectionThread.slice(
-  emssConnectionThread.indexOf('if (err != 0) {'),
-  emssConnectionThread.indexOf('// Set running state before starting connection-specific threads')
-);
+const emssConnectionThread = sliceRequired(emssMain, emssMain.indexOf('void* MoonlightInstance::ConnectionThreadFunc'), emssMain.indexOf('static void HexStringToBytes'), "emssMain source range at line 310");
+const emssStartupFailure = sliceRequired(emssConnectionThread, emssConnectionThread.indexOf('if (err != 0) {'), emssConnectionThread.indexOf('// Set running state before starting connection-specific threads'), "emssConnectionThread source range at line 308");
 assert.ok(emssStartupFailure.includes('if (!me->m_ConnectionCancelled)') &&
   emssStartupFailure.indexOf('me->CloseMediaSource()') <
     emssStartupFailure.indexOf('MSG_STREAM_TERMINATED') &&
@@ -411,19 +409,19 @@ assert.ok(hostProtocol.includes('bool startupSyncApplicable = legacyModeActive;'
 
 const transportConsumerStart = videoEsplus.indexOf('static void *video_transport_consumer');
 const transportConsumerEnd = videoEsplus.indexOf('static int video_transport_start', transportConsumerStart);
-const transportConsumer = videoEsplus.slice(transportConsumerStart, transportConsumerEnd);
+const transportConsumer = sliceRequired(videoEsplus, transportConsumerStart, transportConsumerEnd, "videoEsplus source range at line 412");
 const pauseBranchStart = transportConsumer.indexOf('if (s_video_transport_paused ||');
 const pauseBranchEnd = transportConsumer.indexOf('if (s_video_transport_transitioning || !video_transport_peek', pauseBranchStart);
-const pauseBranch = transportConsumer.slice(pauseBranchStart, pauseBranchEnd);
+const pauseBranch = sliceRequired(transportConsumer, pauseBranchStart, pauseBranchEnd, "transportConsumer source range at line 415");
 const interruptedSubmitStart = transportConsumer.indexOf('if (transition_aborted) {');
 const interruptedSubmitEnd = transportConsumer.indexOf('if (backpressure_timeout) {', interruptedSubmitStart);
-const interruptedSubmit = transportConsumer.slice(interruptedSubmitStart, interruptedSubmitEnd);
+const interruptedSubmit = sliceRequired(transportConsumer, interruptedSubmitStart, interruptedSubmitEnd, "transportConsumer source range at line 418");
 const seekEndStart = videoEsplus.indexOf('void VidEsplus_EndSeek(int accepted)');
 const seekEndEnd = videoEsplus.indexOf('void VidEsplus_NotifyVideoReady', seekEndStart);
-const seekEnd = videoEsplus.slice(seekEndStart, seekEndEnd);
+const seekEnd = sliceRequired(videoEsplus, seekEndStart, seekEndEnd, "videoEsplus source range at line 421");
 const pauseFunctionStart = videoEsplus.indexOf('static void video_transport_pause(void)');
 const pauseFunctionEnd = videoEsplus.indexOf('static void video_transport_resume(void)', pauseFunctionStart);
-const pauseFunction = videoEsplus.slice(pauseFunctionStart, pauseFunctionEnd);
+const pauseFunction = sliceRequired(videoEsplus, pauseFunctionStart, pauseFunctionEnd, "videoEsplus source range at line 424");
 assert.ok(pauseFunction.includes('retained queue head retagged') &&
   pauseFunction.includes('++s_video_transport_generation') &&
   pauseFunction.includes('s_video_ring[tail % VIDEO_TRANSPORT_CAPACITY].generation') &&
@@ -532,7 +530,7 @@ assert.ok(esplusPlayer.includes('!__atomic_load_n(&s_video_ready, __ATOMIC_ACQUI
 
 const transportAbortHelperStart = videoEsplus.indexOf('static int video_transport_should_abort_submit(');
 const transportAbortHelperEnd = videoEsplus.indexOf('\n}', transportAbortHelperStart);
-const transportAbortHelper = videoEsplus.slice(transportAbortHelperStart, transportAbortHelperEnd);
+const transportAbortHelper = sliceRequired(videoEsplus, transportAbortHelperStart, transportAbortHelperEnd, "videoEsplus source range at line 533");
 const transportSubmitCall = transportConsumer.indexOf(
   'result = esplus_submit_video(&entry.packet, &submit_diagnostic);'
 );
@@ -596,7 +594,7 @@ assert.ok(
 );
 const idrSuccessStart = videoEsplus.indexOf('if (entry.is_idr) {', transportConsumerStart + transportSubmitCall);
 const idrSuccessEnd = videoEsplus.indexOf('if (entry.hdr_active', idrSuccessStart);
-const idrSuccessBlock = videoEsplus.slice(idrSuccessStart, idrSuccessEnd);
+const idrSuccessBlock = sliceRequired(videoEsplus, idrSuccessStart, idrSuccessEnd, "videoEsplus source range at line 597");
 assert.ok(idrSuccessBlock.includes('entry.generation == observed_generation') &&
   idrSuccessBlock.includes('!observed_transitioning') &&
   idrSuccessBlock.includes('pthread_mutex_lock(&s_video_transport_mutex)') &&
@@ -644,33 +642,21 @@ assert.ok(messagesJs.includes("function requestPerformanceStatsOverlay()") &&
   emssPlayer.includes('slowOpusActive') &&
   messagesJs.includes("setPerformanceStatsPill('game', window._confirmedGameMode);"),
   'JavaScript must reveal only after the session layout contract, reserve all rows, and keep Game Mode on the common indicator path');
-const statsTransitionHandler = messagesJs.slice(
-  messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()'),
-  messagesJs.indexOf('function preparePerformanceStatsFirstReveal()')
-);
+const statsTransitionHandler = sliceRequired(messagesJs, messagesJs.indexOf('function onPerformanceStatsStreamTransitionHidden()'), messagesJs.indexOf('function preparePerformanceStatsFirstReveal()'), "messagesJs source range at line 645");
 assert.ok(statsTransitionHandler.includes('window.setTimeout(function()') &&
   statsTransitionHandler.includes('}, 1000);') &&
   statsTransitionHandler.includes('requestPerformanceStatsOverlay();') &&
   !statsTransitionHandler.includes('performanceStatsRequestTimer') &&
   !statsTransitionHandler.includes('performanceStatsRevealNotBefore'),
   'automatic statistics collection must be requested one second after the transition is hidden');
-const statsLayoutInitializer = messagesJs.slice(
-  messagesJs.indexOf('function initializePerformanceStatsLayout()'),
-  messagesJs.indexOf('function renderPerformanceStatsText(')
-);
-const statsLayoutHandler = messagesJs.slice(
-  messagesJs.indexOf("msg.indexOf('StatsLayoutMsg: ') === 0"),
-  messagesJs.indexOf("msg.indexOf('StatsSessionInfoMsg: ') === 0")
-);
+const statsLayoutInitializer = sliceRequired(messagesJs, messagesJs.indexOf('function initializePerformanceStatsLayout()'), messagesJs.indexOf('function renderPerformanceStatsText('), "messagesJs source range at line 652");
+const statsLayoutHandler = sliceRequired(messagesJs, messagesJs.indexOf("msg.indexOf('StatsLayoutMsg: ') === 0"), messagesJs.indexOf("msg.indexOf('StatsSessionInfoMsg: ') === 0"), "messagesJs source range at line 653");
 assert.ok(statsLayoutInitializer.includes('ensurePerformanceStatsOverlayElements()') &&
   !statsLayoutInitializer.includes('renderPerformanceStatsText(') &&
   !statsLayoutInitializer.includes('performanceStatsPresentationInitialized = true') &&
   statsLayoutHandler.includes('initializePerformanceStatsLayout();'),
   'the immutable layout contract must construct the DOM immediately without consuming the first real render');
-const statsRenderer = messagesJs.slice(
-  messagesJs.indexOf('function renderPerformanceStatsText('),
-  messagesJs.indexOf('function beginPerformanceStatsStream()')
-);
+const statsRenderer = sliceRequired(messagesJs, messagesJs.indexOf('function renderPerformanceStatsText('), messagesJs.indexOf('function beginPerformanceStatsStream()'), "messagesJs source range at line 659");
 assert.ok(!statsRenderer.includes('buildPerformanceStatsFixedRows') &&
   statsRenderer.includes('var lines = String(text || \'\').split(\'\\n\');') &&
   statsRenderer.includes('if (initializeLayout) {') &&
@@ -687,10 +673,7 @@ assert.ok(!statsRenderer.includes('buildPerformanceStatsFixedRows') &&
 const inputCpp = fs.readFileSync(path.join(__dirname, '../wasm/input.cpp'), 'utf8');
 const wasmMain = fs.readFileSync(path.join(__dirname, '../wasm/main.cpp'), 'utf8');
 const streamUi = fs.readFileSync(path.join(__dirname, '../wasm/platform/index.js'), 'utf8');
-const statMessageHandler = messagesJs.slice(
-  messagesJs.indexOf("} else if (msg.indexOf('StatMsg: ') === 0) {"),
-  messagesJs.indexOf("} else if (msg.indexOf('HostLatencyMsg: ') === 0) {")
-);
+const statMessageHandler = sliceRequired(messagesJs, messagesJs.indexOf("} else if (msg.indexOf('StatMsg: ') === 0) {"), messagesJs.indexOf("} else if (msg.indexOf('HostLatencyMsg: ') === 0) {"), "messagesJs source range at line 676");
 assert.ok(!hostProtocol.includes('if (stream.VideoFpsReceived > 0)') &&
   !hostProtocol.includes('if (stream.VideoFpsRendered > 0)') &&
   hostProtocol.includes('Video FPS: ') &&
@@ -703,7 +686,7 @@ assert.ok(!emssPlayer.includes('if (stats.receivedFps > 0 && std::isfinite(stats
 
 const captureTimingApiStart = engineApi.indexOf('int ml_engine_get_capture_timing_info(');
 const captureTimingApiEnd = engineApi.indexOf('\nint ml_engine_last_error', captureTimingApiStart);
-const captureTimingApi = engineApi.slice(captureTimingApiStart, captureTimingApiEnd);
+const captureTimingApi = sliceRequired(engineApi, captureTimingApiStart, captureTimingApiEnd, "engineApi source range at line 704");
 assert.ok(captureTimingApi.includes('LiGetCaptureTimingInfo(&timing)') &&
   captureTimingApi.indexOf('LiGetCaptureTimingInfo(&timing)') <
     captureTimingApi.indexOf('if (!__atomic_load_n(&esplus_performance_stats_enabled') &&
@@ -726,10 +709,7 @@ assert.ok(engineApiHeader.includes('uint32_t average_frame_queue_delay_us;') &&
   hostProtocol.includes('Average frame queue delay:') &&
   hostProtocol.includes('stream.FrameQueueDelaySampleCount > 0'),
   'WMP must expose the measured queue-delay average consistently through the native and managed ABI and stats text');
-const statsMenuAction = streamUi.slice(
-  streamUi.indexOf("id: 'streamMenuToggleStats'"),
-  streamUi.indexOf("id: 'streamMenuDisconnect'")
-);
+const statsMenuAction = sliceRequired(streamUi, streamUi.indexOf("id: 'streamMenuToggleStats'"), streamUi.indexOf("id: 'streamMenuDisconnect'"), "streamUi source range at line 712");
 assert.ok(messagesJs.includes("msg === 'toggleStatsRequest'") &&
   inputCpp.includes('PostToJs("toggleStatsRequest")') &&
   statsMenuAction.includes('togglePerformanceStatsOverlay();') &&
@@ -805,7 +785,7 @@ assert.ok(hostProtocol.includes('_engine.GetGameModeActive() != 0') &&
 
 const earlyNativePreparationStart = settingsJs.indexOf('startupPreparation = startupPreparation.catch(async function(nativePreparationError)');
 const earlyNativePreparationEnd = settingsJs.indexOf('// App-card launches use the host state already maintained by background polling.', earlyNativePreparationStart);
-const earlyNativePreparationCatch = settingsJs.slice(earlyNativePreparationStart, earlyNativePreparationEnd);
+const earlyNativePreparationCatch = sliceRequired(settingsJs, earlyNativePreparationStart, earlyNativePreparationEnd, "settingsJs source range at line 791");
 assert.ok(earlyNativePreparationCatch.includes('nativeServicePreparationStarted') &&
   earlyNativePreparationCatch.includes('streamStartupApiFailure(') &&
   earlyNativePreparationCatch.includes("t('Could not initialize the native playback service.')") &&
@@ -814,7 +794,7 @@ assert.ok(earlyNativePreparationCatch.includes('nativeServicePreparationStarted'
 
 const nativePreparationCatchStart = settingsJs.indexOf('} catch (nativePreparationError) {');
 const nativePreparationCatchEnd = settingsJs.indexOf('\n        }\n      }', nativePreparationCatchStart);
-const nativePreparationCatch = settingsJs.slice(nativePreparationCatchStart, nativePreparationCatchEnd);
+const nativePreparationCatch = sliceRequired(settingsJs, nativePreparationCatchStart, nativePreparationCatchEnd, "settingsJs source range at line 800");
 assert.ok(nativePreparationCatch.includes("t('Could not initialize the native playback service.')") &&
   nativePreparationCatch.includes('streamStartupApiFailure(') &&
   nativePreparationCatch.includes("t('Startup Error')") &&
@@ -1857,12 +1837,12 @@ vm.runInNewContext(source, transportContext);
   assert.ok(startRequestCalls.every(function(call) {
     var argumentsEnd = call.indexOf(']);');
     return argumentsEnd >= 0 &&
-      call.slice(0, argumentsEnd).includes('streamSettings.streamingEngine,');
+      sliceRequired(call, 0, argumentsEnd, "call source range at line 1840").includes('streamSettings.streamingEngine,');
   }), 'both resume and launch requests must pass the selected engine so WMP can be selected');
 
   const startRequestStart = messagesSource.indexOf("'startRequest': (...args) => {");
   const stopRequestStart = messagesSource.indexOf("'stopRequest':", startRequestStart);
-  const startRequestHandler = messagesSource.slice(startRequestStart, stopRequestStart);
+  const startRequestHandler = sliceRequired(messagesSource, startRequestStart, stopRequestStart, "messagesSource source range at line 1845");
   assert.ok(startRequestStart >= 0 && stopRequestStart > startRequestStart &&
     startRequestHandler.includes('var activeStatsSessionId = beginPerformanceStatsStream();') &&
     startRequestHandler.includes('const activeStreamingEngine = getSelectedStreamingEngine(args);') &&
@@ -1887,7 +1867,7 @@ vm.runInNewContext(source, transportContext);
     'the document canvas must stay transparent and cold Smart Hub launches must start with a transparent body');
   const transitionEntryStartForBackground = indexSource.indexOf('function showStreamTransitionBackground(');
   const transitionHideStart = indexSource.indexOf('function hideStreamTransitionBackground(');
-  const transitionEntryForBackground = indexSource.slice(transitionEntryStartForBackground, transitionHideStart);
+  const transitionEntryForBackground = sliceRequired(indexSource, transitionEntryStartForBackground, transitionHideStart, "indexSource source range at line 1870");
   assert.ok(transitionEntryForBackground.includes('if (!showStatusImmediately && !window._directSmartHubLaunch)') &&
     transitionEntryForBackground.indexOf("$('body').css({ background: 'transparent', backgroundColor: 'transparent' })") <
       transitionEntryForBackground.indexOf("showUiLayer('stream-transition-layer'"),
@@ -1900,7 +1880,7 @@ vm.runInNewContext(source, transportContext);
     'connection and video-ready callbacks must not independently change the body background');
   const transitionHideStartForBackground = indexSource.indexOf('function hideStreamTransitionBackground(');
   const transitionHideEndForBackground = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStartForBackground);
-  const transitionHideForBackground = indexSource.slice(transitionHideStartForBackground, transitionHideEndForBackground);
+  const transitionHideForBackground = sliceRequired(indexSource, transitionHideStartForBackground, transitionHideEndForBackground, "indexSource source range at line 1883");
   assert.ok(indexSource.includes('if (!streamTransitionVisible && !streamTransitionHiding)') &&
     indexSource.includes('hideStreamTransitionBackground() owns that hand-off at the start of its fadeout'),
     'the Apps view must not restore the themed body before the closing transition fades out');
@@ -1942,8 +1922,8 @@ vm.runInNewContext(source, transportContext);
   const transitionEntryStartForWebgl = indexSource.indexOf('function showStreamTransitionBackground(');
   const transitionHideStartForWebgl = indexSource.indexOf('function hideStreamTransitionBackground(');
   const transitionHideEndForWebgl = indexSource.indexOf('// Restore focus only for a confirmed EMSS', transitionHideStartForWebgl);
-  const transitionEntryForWebgl = indexSource.slice(transitionEntryStartForWebgl, transitionHideStartForWebgl);
-  const transitionHideForWebgl = indexSource.slice(transitionHideStartForWebgl, transitionHideEndForWebgl);
+  const transitionEntryForWebgl = sliceRequired(indexSource, transitionEntryStartForWebgl, transitionHideStartForWebgl, "indexSource source range at line 1925");
+  const transitionHideForWebgl = sliceRequired(indexSource, transitionHideStartForWebgl, transitionHideEndForWebgl, "indexSource source range at line 1926");
   assert.ok(transitionEntryForWebgl.includes('window.ThemeBackgroundWebGL.destroy()') &&
     transitionEntryForWebgl.indexOf('showUiLayer(\'stream-transition-layer\'') < transitionEntryForWebgl.indexOf('window.ThemeBackgroundWebGL.destroy()'),
     'the theme gradient must be destroyed only after the startup transition entrance');
@@ -1958,8 +1938,8 @@ vm.runInNewContext(source, transportContext);
   const closeContextStart = navigationSource.indexOf('function closeNavigationAudioContext(context)');
   const closeEngineStart = navigationSource.indexOf('function closeNavigationAudioEngine()');
   const closeEngineEnd = navigationSource.indexOf('\nfunction ', closeEngineStart + 10);
-  const closeContextFunction = navigationSource.slice(closeContextStart, closeEngineStart);
-  const closeEngineFunction = navigationSource.slice(closeEngineStart, closeEngineEnd);
+  const closeContextFunction = sliceRequired(navigationSource, closeContextStart, closeEngineStart, "navigationSource source range at line 1941");
+  const closeEngineFunction = sliceRequired(navigationSource, closeEngineStart, closeEngineEnd, "navigationSource source range at line 1942");
   assert.ok(closeContextStart >= 0 && closeEngineStart > closeContextStart &&
     closeContextFunction.includes('if (existing) return existing.promise;') &&
     closeContextFunction.includes('navigationAudioCloseOperations.push(operation)') &&
@@ -1973,10 +1953,10 @@ vm.runInNewContext(source, transportContext);
 
   const selectedEngineStart = messagesSource.indexOf('function getSelectedStreamingEngine(args) {');
   const selectedEngineEnd = messagesSource.indexOf('function startESPlusPlayerSession(args, sessionId)', selectedEngineStart);
-  const selectedEngineFunction = messagesSource.slice(selectedEngineStart, selectedEngineEnd);
+  const selectedEngineFunction = sliceRequired(messagesSource, selectedEngineStart, selectedEngineEnd, "messagesSource source range at line 1956");
   const nativeStartStart = messagesSource.indexOf('function startESPlusPlayerSession(args, sessionId) {');
   const nativeStartEnd = messagesSource.indexOf('const SyncFunctions', nativeStartStart);
-  const nativeStartFunction = messagesSource.slice(nativeStartStart, nativeStartEnd);
+  const nativeStartFunction = sliceRequired(messagesSource, nativeStartStart, nativeStartEnd, "messagesSource source range at line 1959");
   const audioBarrierIndex = nativeStartFunction.indexOf('window.closeNavigationAudioEngine()');
   const nativeStartIndex = nativeStartFunction.indexOf('window.ESPlusPlayerTransport.startStream(parameters)');
   assert.ok(selectedEngineFunction.includes('window._directSmartHubStreamSettings') &&
@@ -2028,9 +2008,9 @@ vm.runInNewContext(source, transportContext);
   const fetchCallbackIndex = nativeHttpMethod.indexOf('return fetch(preflightUrl, fetchOptions).then(function() {');
   assert.ok(nativeSelectionIndex >= 0 && nativeOnlyBranchIndex > nativeSelectionIndex &&
     fetchCallbackIndex > nativeOnlyBranchIndex &&
-    nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs)') &&
-    nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('return Promise.reject(new Error(') &&
-    nativeHttpMethod.slice(fetchCallbackIndex).includes('if (useNativeWmpHttp) {'),
+    sliceRequired(nativeHttpMethod, nativeOnlyBranchIndex, fetchCallbackIndex, "nativeHttpMethod source range at line 2011").includes('window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs)') &&
+    sliceRequired(nativeHttpMethod, nativeOnlyBranchIndex, fetchCallbackIndex, "nativeHttpMethod source range at line 2012").includes('return Promise.reject(new Error(') &&
+    sliceRequired(nativeHttpMethod, fetchCallbackIndex, nativeHttpMethod.length, "nativeHttpMethod source range at line 2013").includes('if (useNativeWmpHttp) {'),
     'Tizen 5.x HTTP requests must use native WMP directly, fail closed when unavailable, and never run browser/WASM preflight');
   const appListRequestBody = extractSourceRange(utilsJs,
     'getAppListWithCacheFlush: function(', 'getAppList: function(',
@@ -2162,7 +2142,7 @@ vm.runInNewContext(source, transportContext);
   const resumeStart = utilsJs.indexOf('resumeApp: function(');
   const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);
   const quitEnd = utilsJs.indexOf('updateExternalAddressIP4: function(', resumeEnd);
-  const resumeAndQuit = utilsJs.slice(resumeStart, quitEnd);
+  const resumeAndQuit = sliceRequired(utilsJs, resumeStart, quitEnd, "utilsJs source range at line 2145");
   assert.ok(resumeAndQuit.includes('this._useNativeWmpStreamHttp === true') &&
     resumeAndQuit.includes('return useNativeWmpHttp') &&
     resumeAndQuit.includes('this._openUrlWithTimeout(resumeUrl, this.ppkstr)') &&
@@ -2180,7 +2160,7 @@ vm.runInNewContext(source, transportContext);
     'every ESPlusPlayer session must defer WMP exit, while failed pre-acceptance startup must not relaunch WMP during release');
   const closingStart = messagesJs.indexOf('var runClosingSequence = function()');
   const closingEnd = messagesJs.indexOf("      sequence.then(function() {\n        $('#loadingSpinnerMessage').text(t('Loading Apps...'));", closingStart);
-  const closingSequence = messagesJs.slice(closingStart, closingEnd);
+  const closingSequence = sliceRequired(messagesJs, closingStart, closingEnd, "messagesJs source range at line 2166");
   const cancelPosition = closingSequence.indexOf('api.quitApp(null, true)');
   const releasePosition = closingSequence.indexOf('window.ESPlusPlayerTransport.releaseSession()');
   const terminationPosition = closingSequence.indexOf('window.ESPlusPlayerTransport.waitForTermination(5000)');
@@ -2321,7 +2301,7 @@ vm.runInNewContext(source, transportContext);
   assert.ok(backendErrorStart >= 0 && backendErrorEnd > backendErrorStart,
     'the shared backend error contract must be present in common.js');
   const backendErrorContext = {window: {console: {error: function() {}}}};
-  vm.runInNewContext(commonJs.slice(backendErrorStart, backendErrorEnd), backendErrorContext);
+  vm.runInNewContext(sliceRequired(commonJs, backendErrorStart, backendErrorEnd, "commonJs source range at line 2304"), backendErrorContext);
   const backendErrors = backendErrorContext.window.MoonlightBackendErrors;
 
   const originalPayload = {
@@ -2478,7 +2458,7 @@ vm.runInNewContext(source, transportContext);
     'native-only Tizen startup must own WMP until Moonlight exits');
   const normalStartupStart = settingsJs.indexOf('function startDeferredNormalStartup()');
   const normalStartupEnd = settingsJs.indexOf('function maybeRestoreUiAfterStartup()', normalStartupStart);
-  const normalStartup = settingsJs.slice(normalStartupStart, normalStartupEnd);
+  const normalStartup = sliceRequired(settingsJs, normalStartupStart, normalStartupEnd, "settingsJs source range at line 2464");
   assert.ok(normalStartupStart >= 0 && normalStartupEnd > normalStartupStart &&
     /if\s*\(!isNativeApplicationBackendRequired\(\)\)\s*return;/.test(normalStartup) &&
     normalStartup.includes("typeof transport.startApplicationBackend !== 'function'") &&

@@ -290,7 +290,7 @@ static int validate_xml_structure(const char *xml, size_t length) {
 done:
     free(stack); return valid;
 }
-static int has_nonempty_text_tag(const char *begin, const char *end, const char *tag) {
+static int has_tag(const char *begin, const char *end, const char *tag) {
     char close[48];
     const char *p, *q;
     size_t n = strlen(tag);
@@ -299,11 +299,8 @@ static int has_nonempty_text_tag(const char *begin, const char *end, const char 
     p = find_tag_content_begin(begin, end, tag);
     if (!p) return 0;
     q = strstr(p, close);
-    if (!q || q > end) return 0;
-    while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
-    return p < q;
+    return q && q <= end;
 }
-
 
 static void sanitize_non_element_markup(char *xml, size_t length) {
     size_t i = 0;
@@ -442,7 +439,7 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
         }
         app_end = strstr(app, "</App>");
         if (!app_end || app_end > end) { result = ML_NET_ERR_APP_LIST; goto done; }
-        if (!has_nonempty_text_tag(app, app_end, "AppTitle") ||
+        if (!has_tag(app, app_end, "AppTitle") ||
             !parse_uint_tag(app, app_end, "ID", &id)) {
             result = ML_NET_ERR_APP_LIST;
             goto done;

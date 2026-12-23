@@ -218,9 +218,12 @@ static int validate_xml_structure(const char *xml, size_t length) {
     size_t depth = 0, roots = 0, i = 0;
     int valid = 0;
     if (!stack) return -1;
+    if (length >= 3 && (unsigned char)xml[0] == 0xef &&
+        (unsigned char)xml[1] == 0xbb && (unsigned char)xml[2] == 0xbf) i = 3;
     while (i < length) {
         size_t name_start, name_length;
         char quote;
+        if (xml[i] == '\0') goto done;
         if (xml[i] != '<') {
             if (depth == 0 && xml[i] != ' ' && xml[i] != '\t' && xml[i] != '\r' && xml[i] != '\n') goto done;
             ++i; continue;
@@ -271,13 +274,14 @@ static int validate_xml_structure(const char *xml, size_t length) {
         name_length = i - name_start;
         if (depth == 0) ++roots;
         for (;;) {
+            size_t before_space = i;
             while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
             if (i >= length) goto done;
             if (xml[i] == '>') {
                 ++i; stack[depth].name = xml + name_start; stack[depth++].length = name_length; break;
             }
             if (xml[i] == '/' && i + 1 < length && xml[i + 1] == '>') { i += 2; break; }
-            if (!xml_name_start((unsigned char)xml[i])) goto done;
+            if (i == before_space || !xml_name_start((unsigned char)xml[i])) goto done;
             while (i < length && xml_name_char((unsigned char)xml[i])) ++i;
             while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
             if (i >= length || xml[i++] != '=') goto done;
@@ -356,6 +360,8 @@ static void sanitize_non_element_markup(char *xml, size_t length) {
 static int root_has_status_200(const char *xml, size_t length) {
     size_t i = 0, name_start, name_length;
     char quote;
+    if (length >= 3 && (unsigned char)xml[0] == 0xef &&
+        (unsigned char)xml[1] == 0xbb && (unsigned char)xml[2] == 0xbf) i = 3;
     while (i < length) {
         if (xml[i] != '<') { ++i; continue; }
         if (i + 4 <= length && memcmp(xml + i, "<!--", 4) == 0) {

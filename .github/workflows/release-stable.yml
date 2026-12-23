@@ -62,7 +62,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker pull "$image"
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
@@ -267,13 +267,13 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v5-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
-      - name: Build WMP engine and .NET ServiceApp inside optimized v5 image
+      - name: Build WMP engine and .NET ServiceApp inside optimized v6 image
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker run --rm --user root \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
@@ -329,7 +329,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v5-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
       - name: Restore compiler cache ownership after WMP build
         if: always()
@@ -348,22 +348,22 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ffmpeg-install
-          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v5-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
+          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v6-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
       - name: Restore Emscripten compiler cache
         id: restore-emscripten-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/moonlight-home/.emscripten_cache
-          key: emscripten-${{ runner.os }}-emsdk-6.1-v5-release-${{ github.run_id }}-${{ github.run_attempt }}
+          key: emscripten-${{ runner.os }}-emsdk-6.1-v6-release-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            emscripten-${{ runner.os }}-emsdk-6.1-v5-release-
-            emscripten-${{ runner.os }}-emsdk-6.1-v5-
-      - name: Build release Web payload once inside optimized v5 image
+            emscripten-${{ runner.os }}-emsdk-6.1-v6-release-
+            emscripten-${{ runner.os }}-emsdk-6.1-v6-
+      - name: Build release Web payload once inside optimized v6 image
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/moonlight-home"
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
@@ -386,13 +386,13 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/moonlight-home/.emscripten_cache
-          key: emscripten-${{ runner.os }}-emsdk-6.1-v5-release-${{ github.run_id }}-${{ github.run_attempt }}
+          key: emscripten-${{ runner.os }}-emsdk-6.1-v6-release-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save FFmpeg WebAssembly build cache
         if: success() && steps.restore-ffmpeg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ffmpeg-install
-          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v5-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
+          key: ffmpeg-wasm-9.0.2-${{ runner.os }}-emsdk-6.1-v6-${{ hashFiles('ffmpeg/**', '!ffmpeg-build/**', '!ffmpeg-install/**', 'scripts/build-ffmpeg.sh', 'scripts/build-moonlight-web.sh') }}
       - name: Prepare compiler cache ownership for saving
         if: always()
         shell: bash
@@ -464,16 +464,16 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v6-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
           restore-keys: |
-            tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-
-            tizen-nuget-${{ runner.os }}-tizen-6.1-v5-
+            tizen-nuget-${{ runner.os }}-tizen-6.1-v6-Release-
+            tizen-nuget-${{ runner.os }}-tizen-6.1-v6-
 
       - name: Package standard and ForceGM hybrid WGTs
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           for variant in standard forcegm; do
             temp_dir="$RUNNER_TEMP/release-$variant"
             mkdir -p "$temp_dir"
@@ -503,7 +503,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/nuget/packages
-          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v5-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
+          key: tizen-nuget-${{ runner.os }}-tizen-6.1-v6-Release-${{ hashFiles('wmp/dotnet-host/*.csproj', 'ambilight-service/*.csproj') }}
 
       - name: Show packaging diagnostics on failure
         if: failure()

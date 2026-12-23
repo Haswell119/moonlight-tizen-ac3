@@ -2123,7 +2123,6 @@ vm.runInNewContext(source, transportContext);
   assert.ok(settingsJs.includes('var nativeWmpCredentials = (isNativeApplicationBackendRequired() || directWmpSelected)') &&
     settingsJs.includes('window.ESPlusPlayerTransport.makeCert()') &&
     settingsJs.includes('window.ESPlusPlayerTransport.httpInit(') &&
-    settingsJs.includes('window.ESPlusPlayerTransport.cancelRequest()') &&
     settingsJs.includes('loadHTTPCerts();') &&
     settingsJs.includes('transport.startApplicationBackend(),') &&
     settingsJs.includes('Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.') &&

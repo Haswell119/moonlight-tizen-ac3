@@ -289,10 +289,12 @@ static int wasm_network_test_request(void *userdata, const char *url,
                                      const char *ppk, int want_body,
                                      ml_network_test_response *response) {
   wasm_network_test_context *ctx = (wasm_network_test_context*)userdata;
-  PHTTP_DATA data = http_create_data();
+  PHTTP_DATA data;
   uint64_t started;
   int rc;
-  if (!ctx || !ctx->http || !data) return -1;
+  if (!ctx || !ctx->http) return -1;
+  data = http_create_data();
+  if (!data) { response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY; return -1; }
   started = wasm_network_test_now_ms(NULL);
   rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http,
       strstr(url, "/applist") ? 10000 : 5000);
@@ -302,7 +304,11 @@ static int wasm_network_test_request(void *userdata, const char *url,
   response->bytes_received = data->size;
   if (rc == 0 && want_body) {
     response->body = (unsigned char*)malloc(data->size + 1);
-    if (!response->body) { http_free_data(data); return -1; }
+    if (!response->body) {
+      response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY;
+      http_free_data(data);
+      return -1;
+    }
     if (data->size) memcpy(response->body, data->memory, data->size);
     response->body[data->size] = 0;
     response->body_length = data->size;

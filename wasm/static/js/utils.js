@@ -266,7 +266,7 @@ NvHTTP.prototype = {
     return this.isNvidiaServerSoftware ? '0123456789ABCDEF' : this.clientUid;
   },
 
-  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse) {
+  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse, isCancelled) {
     // Pre-flight check using native JS fetch to reject unreachable hosts before spending
     // the full shared HTTP request budget in the native transport.
     var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(url);
@@ -303,6 +303,16 @@ NvHTTP.prototype = {
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
+
+    function requestWasCancelled() {
+      return typeof isCancelled === 'function' && isCancelled() === true;
+    }
+
+    function cancelledRequestError() {
+      var error = new Error('HTTP request was cancelled.');
+      error.cancelled = true;
+      return error;
+    }
 
     function decodeNativeResponse(response) {
       var payload = response && response.payload ? response.payload : {};
@@ -355,6 +365,7 @@ NvHTTP.prototype = {
     // browser fetch requests alongside the native application's HTTP backend.
     if (nativeApplicationBackend) {
       clearTimeout(timeoutId);
+      if (requestWasCancelled()) return Promise.reject(cancelledRequestError());
       if (!window.ESPlusPlayerTransport ||
           typeof window.ESPlusPlayerTransport.openUrl !== 'function') {
         return Promise.reject(new Error('The required native WMP HTTP backend is unavailable.'));
@@ -370,6 +381,12 @@ NvHTTP.prototype = {
 
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
+      // A pairing cancellation may happen while the browser reachability probe is pending.
+      // Do not dispatch the authenticated/native request after its owner was invalidated.
+      if (requestWasCancelled()) {
+        if (abortCtrl) abortCtrl.abort();
+        throw cancelledRequestError();
+      }
       // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
         var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs);
@@ -1553,6 +1570,20 @@ NvHTTP.prototype = {
     // cannot silently restore the old pin after an application restart.
     this._pairingInProgress = true;
     this._pairingGeneration++;
+    var pairingOperation = {generation: this._pairingGeneration, cancelled: false};
+    this._pairingOperation = pairingOperation;
+    var ensurePairingActive = function() {
+      if (pairingOperation.cancelled || this._pairingOperation !== pairingOperation ||
+          this._pairingGeneration !== pairingOperation.generation) {
+        var cancelledError = new Error('Host pairing operation was cancelled or superseded.');
+        cancelledError.cancelled = true;
+        throw cancelledError;
+      }
+    };
+    var isPairingOperationCancelled = function() {
+      return pairingOperation.cancelled || this._pairingOperation !== pairingOperation ||
+        this._pairingGeneration !== pairingOperation.generation;
+    }.bind(this);
     this.ppkstr = null;
     this.paired = false;
     this._memCachedApplist = null;
@@ -1561,12 +1592,16 @@ NvHTTP.prototype = {
     var urlAddr = formatAddressForUrl(this.address);
     var publicServerInfoUrl = 'http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr();
     return Promise.resolve(hostTrustInvalidation).then(function() {
-      return this._openUrlWithTimeout(publicServerInfoUrl, null);
+      ensurePairingActive.call(this);
+      return this._openUrlWithTimeout(publicServerInfoUrl, null, null, false,
+        isPairingOperationCancelled);
     }.bind(this)).then(function(ret) {
+      ensurePairingActive.call(this);
       var parsed = this._parseServerInfo(ret);
       if (!parsed) {
         return Promise.reject("Failed to parse server info from HTTP before pairing");
       }
+      ensurePairingActive.call(this);
       if (requiresNativeWmpApplicationBackend()) {
         if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.pair !== 'function') {
           return Promise.reject(new Error('The native WMP pairing backend is unavailable.'));
@@ -1596,18 +1631,21 @@ NvHTTP.prototype = {
             : error;
         });
       }
+      ensurePairingActive.call(this);
       return sendMessage('pair', [
         this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
       ]);
     }.bind(this)).then(function(newPpkstr) {
+      ensurePairingActive.call(this);
       // Keep the new pin local to this transaction until the host confirms
       // the pairing challenge. A failed challenge must leave the host unpaired.
       this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
       var pairingUrl = this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge';
       var pairingRequest = requiresNativeWmpApplicationBackend()
-        ? this._openUrlWithTimeout(pairingUrl, newPpkstr)
+        ? this._openUrlWithTimeout(pairingUrl, newPpkstr, null, false, isPairingOperationCancelled)
         : sendMessage('openUrl', [pairingUrl, newPpkstr, false]);
       return pairingRequest.then(function(ret) {
+        ensurePairingActive.call(this);
         $xml = this._parseXML(ret);
         var pairingSucceeded = $xml.find('paired').html() == '1';
         if (!pairingSucceeded) {
@@ -1620,8 +1658,27 @@ NvHTTP.prototype = {
         return true;
       }.bind(this));
     }.bind(this)).finally(function() {
-      this._pairingInProgress = false;
+      if (this._pairingOperation === pairingOperation) {
+        this._pairingOperation = null;
+        this._pairingInProgress = false;
+      }
     }.bind(this));
+  },
+
+  cancelPairing: function() {
+    var operation = this._pairingOperation;
+    if (!operation) return Promise.resolve(false);
+    operation.cancelled = true;
+    this._pairingOperation = null;
+    this._pairingGeneration++;
+    this._pairingInProgress = false;
+    if (requiresNativeWmpApplicationBackend()) {
+      if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.cancelRequest !== 'function') {
+        return Promise.reject(new Error('The native WMP pairing cancellation backend is unavailable.'));
+      }
+      return window.ESPlusPlayerTransport.cancelRequest().then(function() { return true; });
+    }
+    return sendMessage('cancelRequest', []).then(function() { return true; });
   },
 
   sendWOL: function() {

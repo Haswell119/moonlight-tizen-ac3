@@ -3308,16 +3308,17 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
         pairingRequestActive = false;
         wasPairingCanceled = true;
         isPairingInProgress = false;
-        if (typeof nvhttpHost.cancelPairing === 'function') {
-          nvhttpHost.cancelPairing().catch(function(error) {
-            console.warn('[pairing] Pairing cancellation failed:', error);
-          });
-        } else {
-          console.error('[pairing] Host pairing cancellation is unavailable.');
-        }
-        // Release the host-selection flow immediately. The invalidated promise
-        // may settle later, but it no longer owns this dialog or its callbacks.
-        onFailure();
+        var cancellation = typeof nvhttpHost.cancelPairing === 'function'
+          ? nvhttpHost.cancelPairing()
+          : Promise.reject(new Error('Host pairing cancellation is unavailable.'));
+        // Do not allow a retry to enter the native HTTP queue until the WMP
+        // cancellation command has been acknowledged. The old promise is already
+        // invalidated, so its eventual completion cannot own this dialog.
+        Promise.resolve(cancellation).catch(function(error) {
+          console.warn('[pairing] Pairing cancellation failed:', error);
+        }).then(function() {
+          onFailure();
+        });
       }
       fadeOutUiElement(pairingOverlay);
       closeUiDialog(pairingDialog);

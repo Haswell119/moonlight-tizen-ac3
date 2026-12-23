@@ -2293,7 +2293,11 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes('transport.openUrl(params[0], params[1], params[3], params[4])') &&
     messagesJs.includes('connectMs: 3000') && messagesJs.includes('requestMs: 5000') &&
     messagesJs.includes('appListMs: 10000') && messagesJs.includes('launchResumeMs: 15000') &&
-    !messagesJs.includes("new Error('open_url response timed out')") &&
+    messagesJs.includes("new Error('open_url response timed out')") &&
+    messagesJs.includes('var timeoutId = timeoutMs > 0 ? window.setTimeout') &&
+    messagesJs.includes("SyncFunctions['cancelRequest']()") &&
+    messagesJs.includes('if (timeoutId !== null) window.clearTimeout(timeoutId)') &&
+    messagesJs.includes('innerResolve();') &&
     !messagesJs.includes("Warning: HTTPS request timed out, canceling C++ HTTP request") &&
     !messagesJs.includes('var timeout_ms = params[4] || window.MoonlightHttpTimeouts.requestMs') &&
     messagesJs.includes("callbacks[id] = {") &&

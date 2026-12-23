@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload test executable
         if: always() && hashFiles('surround-upmix-test.*/surround_upmix_test') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surround-upmix-test-${{ github.sha }}
           path: surround-upmix-test.*/surround_upmix_test

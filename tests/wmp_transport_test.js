@@ -1844,6 +1844,16 @@ vm.runInNewContext(source, transportContext);
   const messagesSource = require('fs').readFileSync('wasm/platform/messages.js', 'utf8');
   const styleSource = require('fs').readFileSync('wasm/static/css/style.css', 'utf8');
   const backgroundWebglSource = require('fs').readFileSync('wasm/platform/background_webgl.js', 'utf8');
+  const directNativeInitStart = indexSource.indexOf('function startDirectSmartHubHttpInitialization()');
+  const directNativeInitEnd = indexSource.indexOf('function moduleDidLoad()', directNativeInitStart);
+  const directNativeInit = sliceRequired(indexSource, directNativeInitStart, directNativeInitEnd,
+    'direct Smart Hub native initialization');
+  const persistentBackendStart = directNativeInit.indexOf('transport.startApplicationBackend().then(function()');
+  const sessionPreparation = directNativeInit.indexOf('return transport.prepare();', persistentBackendStart);
+  assert.ok(persistentBackendStart >= 0 && sessionPreparation > persistentBackendStart &&
+    directNativeInit.indexOf('loadHTTPCerts();', sessionPreparation) > sessionPreparation,
+    'Tizen 5.x direct Smart Hub startup must prepare the stream lifecycle on the already-running persistent WMP backend before loading the native HTTP identity');
+
   const startRequestCalls = indexSource.split("sendMessage('startRequest', [").slice(1);
   assert.strictEqual(startRequestCalls.length, 2,
     'both resume and launch paths must issue exactly one startRequest');

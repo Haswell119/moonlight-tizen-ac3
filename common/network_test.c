@@ -11,6 +11,7 @@
 #define ML_NET_ERR_BASELINE       -4
 #define ML_NET_ERR_MEMORY         -5
 #define ML_NET_ERR_URL            -6
+#define ML_NET_MAX_BINARY_RESPONSE_BYTES (4U * 1024U * 1024U)
 
 typedef struct test_state {
     const ml_network_test_config *config;
@@ -169,6 +170,101 @@ static int parse_uint_tag(const char *begin, const char *end,
     return 0;
 }
 
+
+typedef struct xml_open_tag { const char *name; size_t length; } xml_open_tag;
+static int xml_name_start(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == ':' || c >= 0x80;
+}
+static int xml_name_char(unsigned char c) {
+    return xml_name_start(c) || (c >= '0' && c <= '9') || c == '-' || c == '.';
+}
+static int validate_xml_structure(const char *xml, size_t length) {
+    xml_open_tag *stack = (xml_open_tag *)malloc((length + 1) * sizeof(*stack));
+    size_t depth = 0, roots = 0, i = 0;
+    int valid = 0;
+    if (!stack) return -1;
+    while (i < length) {
+        size_t name_start, name_length;
+        char quote;
+        if (xml[i] != '<') { ++i; continue; }
+        if (i + 4 <= length && memcmp(xml + i, "<!--", 4) == 0) {
+            const char *e = strstr(xml + i + 4, "-->");
+            if (!e || (size_t)(e - xml) >= length) goto done;
+            i = (size_t)(e - xml) + 3; continue;
+        }
+        if (i + 9 <= length && memcmp(xml + i, "<![CDATA[", 9) == 0) {
+            const char *e = strstr(xml + i + 9, "]]>");
+            if (!e || (size_t)(e - xml) >= length) goto done;
+            i = (size_t)(e - xml) + 3; continue;
+        }
+        if (i + 2 <= length && xml[i + 1] == '?') {
+            const char *e = strstr(xml + i + 2, "?>");
+            if (!e || (size_t)(e - xml) >= length) goto done;
+            i = (size_t)(e - xml) + 2; continue;
+        }
+        if (i + 2 <= length && xml[i + 1] == '!') {
+            size_t brackets = 0; quote = 0; i += 2;
+            while (i < length) {
+                char ch = xml[i++];
+                if (quote) { if (ch == quote) quote = 0; continue; }
+                if (ch == '"' || ch == '\'') quote = ch;
+                else if (ch == '[') ++brackets;
+                else if (ch == ']' && brackets) --brackets;
+                else if (ch == '>' && brackets == 0) break;
+            }
+            if (i == length && xml[length - 1] != '>') goto done;
+            continue;
+        }
+        ++i;
+        if (i < length && xml[i] == '/') {
+            ++i; name_start = i;
+            if (i >= length || !xml_name_start((unsigned char)xml[i])) goto done;
+            while (i < length && xml_name_char((unsigned char)xml[i])) ++i;
+            name_length = i - name_start;
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length || xml[i++] != '>' || depth == 0 ||
+                stack[depth - 1].length != name_length ||
+                memcmp(stack[depth - 1].name, xml + name_start, name_length) != 0) goto done;
+            --depth; continue;
+        }
+        name_start = i;
+        if (i >= length || !xml_name_start((unsigned char)xml[i])) goto done;
+        while (i < length && xml_name_char((unsigned char)xml[i])) ++i;
+        name_length = i - name_start;
+        if (depth == 0) ++roots;
+        for (;;) {
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length) goto done;
+            if (xml[i] == '>') {
+                ++i; stack[depth].name = xml + name_start; stack[depth++].length = name_length; break;
+            }
+            if (xml[i] == '/' && i + 1 < length && xml[i + 1] == '>') { i += 2; break; }
+            if (!xml_name_start((unsigned char)xml[i])) goto done;
+            while (i < length && xml_name_char((unsigned char)xml[i])) ++i;
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length || xml[i++] != '=') goto done;
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length || (xml[i] != '"' && xml[i] != '\'')) goto done;
+            quote = xml[i++];
+            while (i < length && xml[i] != quote) { if (xml[i] == '<') goto done; ++i; }
+            if (i >= length) goto done;
+            ++i;
+        }
+    }
+    valid = depth == 0 && roots == 1;
+done:
+    free(stack); return valid;
+}
+static int has_nonempty_text_tag(const char *begin, const char *end, const char *tag) {
+    char open[48], close[48]; const char *p, *q; size_t n = strlen(tag);
+    if (n + 3 >= sizeof(open)) return 0;
+    snprintf(open, sizeof(open), "<%s>", tag); snprintf(close, sizeof(close), "</%s>", tag);
+    p = strstr(begin, open); if (!p || p >= end) return 0;
+    p += strlen(open); q = strstr(p, close); if (!q || q > end) return 0;
+    while (p < q && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+    return p < q;
+}
+
 static int parse_app_list(test_state *s, const unsigned char *body, size_t length) {
     char *xml;
     const char *p, *end, *status;
@@ -181,6 +277,11 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
     xml[length] = '\0';
     p = xml;
     end = xml + length;
+    {
+        int xml_valid = validate_xml_structure(xml, length);
+        if (xml_valid < 0) { result = ML_NET_ERR_MEMORY; goto done; }
+        if (!xml_valid) { result = ML_NET_ERR_APP_LIST; goto done; }
+    }
     status = strstr(p, "status_code");
     if (!status || status >= end) { result = ML_NET_ERR_APP_LIST; goto done; }
     status = strchr(status, '=');
@@ -210,8 +311,18 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
         size_t i;
         int duplicate = 0;
         if (!app || app >= end) break;
+        if (app + 4 < end && app[4] != '>' && app[4] != ' ' && app[4] != '\t' &&
+            app[4] != '\r' && app[4] != '\n' && app[4] != '/') {
+            p = app + 4;
+            continue;
+        }
         app_end = strstr(app, "</App>");
-        if (!app_end || app_end > end) break;
+        if (!app_end || app_end > end) { result = ML_NET_ERR_APP_LIST; goto done; }
+        if (!has_nonempty_text_tag(app, app_end, "AppTitle") ||
+            !parse_uint_tag(app, app_end, "ID", &id)) {
+            result = ML_NET_ERR_APP_LIST;
+            goto done;
+        }
         if (parse_uint_tag(app, app_end, "ID", &id)) {
             for (i = 0; i < s->app_count; ++i)
                 if (s->app_ids[i] == id) { duplicate = 1; break; }
@@ -276,6 +387,7 @@ static int download_asset(test_state *s, uint32_t app_id,
     *elapsed_ms = response.elapsed_ms;
     if (response.body && s->cb->release_body)
         s->cb->release_body(s->cb->userdata, response.body);
+    if (*bytes > ML_NET_MAX_BINARY_RESPONSE_BYTES) return -1;
     return *bytes ? 0 : -1;
 }
 
@@ -348,6 +460,8 @@ int ml_network_test_run(const ml_network_test_config *config,
         } else if (rc == 1 && cancelled(&s)) {
             rc = 1;
             break;
+        } else if (rc < 0 && rc != -1) {
+            goto done;
         } else {
             ++s.baseline_errors;
             rc = 0;
@@ -374,12 +488,14 @@ int ml_network_test_run(const ml_network_test_config *config,
             ++s.successful_requests;
             s.latency_total_ms += elapsed;
             ++s.latency_samples;
-        } else if (rc < 0) {
+        } else if (rc == -1) {
             ++s.failed_requests;
             if (elapsed >= 0) {
                 s.latency_total_ms += elapsed;
                 ++s.latency_samples;
             }
+        } else if (rc < 0) {
+            goto done;
         }
         rc = 0;
         ++i;

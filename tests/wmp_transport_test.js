@@ -2292,7 +2292,9 @@ vm.runInNewContext(source, transportContext);
     wmpTransport.includes('entry.timedOut = true') &&
     messagesJs.includes('transport.openUrl(params[0], params[1], params[3], params[4])') &&
     messagesJs.includes('connectMs: 3000') && messagesJs.includes('requestMs: 5000') &&
-    messagesJs.includes('appListMs: 10000') && messagesJs.includes('profileForUrl') &&
+    messagesJs.includes('appListMs: 10000') && messagesJs.includes('launchResumeMs: 15000') &&
+    messagesJs.includes('/\\/(?:launch|resume)$/i.test(path)') &&
+    messagesJs.includes('profileForUrl') &&
     messagesJs.includes('Module.openUrl(id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs)') &&
     wasmHttpSource.includes('http_request_with_timeouts') &&
     wasmHttpSource.includes('connectTimeoutMs, requestTimeoutMs') &&

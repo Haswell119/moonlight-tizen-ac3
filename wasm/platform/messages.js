@@ -2634,7 +2634,7 @@ var sendMessage = function(method, params) {
                 isFinished = true;
                 console.warn('%c[messages.js, sendMessage]', 'color: gray;', 'Warning: HTTPS request timed out, canceling C++ HTTP request for URL:', url);
                 SyncFunctions['cancelRequest']();
-                reject(normalizeMoonlightBackendError(-1, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
+                reject(normalizeMoonlightBackendError(new Error('open_url response timed out'), 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
                 innerResolve();
               }
             }, timeout_ms);

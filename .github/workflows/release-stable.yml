@@ -278,13 +278,18 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/runner-temp" \
             -w /workspace \
-            -e WMP_DEPS=/opt/wmp-tizen-deps \
+            -e WMP_DEPS=/opt/wmp-tizen50-deps \
             -e WMP_BACKPORT_DEPS=/opt/wmp-backport-deps \
             -e CCACHE_DIR=/runner-temp/moonlight-home/.cache/ccache \
+            -e WMP_CRYPTO_CACHE_ROOT=/runner-temp/wmp-crypto-cache \
+            -e WMP_CRYPTO_SOURCE_ID=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v6@sha256:e428a1154e139ac0e57aec6d5c2aa6cd62102ea984a607cf2f62b47d2d6d0671 \
             "$image" bash -lc '
               set -euo pipefail
               for tool in autoconf automake autoreconf libtoolize pkg-config; do command -v "$tool" >/dev/null; done
-              test -x "$WMP_DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin/arm-linux-gnueabi-gcc"
+              LEGACY_TOOL_BIN=/opt/wmp-tizen-deps/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin
+              ARM_GCC="$LEGACY_TOOL_BIN/arm-linux-gnueabi-gcc"
+              test -x "$ARM_GCC"
+              test -s "$WMP_DEPS/sysroot/usr/include/stdio.h"
               test -s /opt/wmp-backport-deps/arm-static/lib/libcrypto.a
               test -s /opt/wmp-backport-deps/arm-static/lib/libssl.a
               test -s /opt/wmp-backport-deps/arm-static/lib/libcurl.a
@@ -292,16 +297,25 @@ jobs:
               node tests/wmp_transport_test.js
               cc -std=c99 -Wall -Wextra -Werror -pthread -Imoonlight-common-c/src -Iwmp/engine/mlclient -Iwmp/service/src -Iopus/include wmp/tests/wmp_audio_passthrough_test.c -o /runner-temp/wmp-audio-passthrough-test
               /runner-temp/wmp-audio-passthrough-test
+              bash wmp/tests/audio_lifecycle_barrier_test.sh
+              cc -std=c99 -Wall -Wextra -Werror wmp/tests/wmp_video_pts_test.c -o /runner-temp/wmp-video-pts-test
+              /runner-temp/wmp-video-pts-test
               bash wmp/tests/wmp_esplus_abi_test.sh
               echo "::endgroup::"
-              ARM_GCC="$WMP_DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin/arm-linux-gnueabi-gcc"
               ARM_GCC_DIR="$(dirname "$ARM_GCC")"
-              for tool in g++ nm ranlib; do
-                found="$(find "$WMP_DEPS/toolchain" -type f -name "arm-linux-gnueabi-$tool" -perm -u+x -print -quit)"
+              for tool in g++ nm ranlib objdump ar; do
+                found="$(find /opt/wmp-tizen-deps/toolchain -type f -name "arm-linux-gnueabi-$tool" -perm -u+x -print -quit)"
                 test -n "$found"
                 target="$ARM_GCC_DIR/arm-linux-gnueabi-$tool"
                 if [[ ! -x "$target" ]]; then ln -sfn "$found" "$target"; fi
               done
+              export WMP_ARM_TOOLCHAIN_DIR="$ARM_GCC_DIR"
+              export WMP_ARM_SYSROOT="$WMP_DEPS/sysroot"
+              export WMP_ARM_CXX="$ARM_GCC_DIR/arm-linux-gnueabi-g++"
+              export WMP_ARM_AR="$ARM_GCC_DIR/arm-linux-gnueabi-ar"
+              export WMP_ARM_NM="$ARM_GCC_DIR/arm-linux-gnueabi-nm"
+              export WMP_ARM_RANLIB="$ARM_GCC_DIR/arm-linux-gnueabi-ranlib"
+              export WMP_ARM_OBJDUMP="$ARM_GCC_DIR/arm-linux-gnueabi-objdump"
               CCACHE_BIN=/runner-temp/wmp-ccache-bin
               mkdir -p "$CCACHE_BIN" "$CCACHE_DIR"
               ln -sf "$(command -v ccache)" "$CCACHE_BIN/arm-linux-gnueabi-gcc"
@@ -310,19 +324,44 @@ jobs:
               export CCACHE_BASEDIR=/workspace
               export PATH="$CCACHE_BIN:$ARM_GCC_DIR:$PATH"
               ccache --version
-              WMP_ARM_CC="$CCACHE_BIN/arm-linux-gnueabi-gcc" MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" OUT=/runner-temp/wmp-deps-build JOBS=2 bash wmp/engine/build/build-deps-lib.sh
+              export WMP_ARM_CC="$CCACHE_BIN/arm-linux-gnueabi-gcc"
+              MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" OUT=/runner-temp/wmp-deps-build JOBS=2 bash wmp/engine/build/build-deps-lib.sh
               export FFMPEG_ARM_PREFIX=/runner-temp/ffmpeg-arm-install
               export FFMPEG_ARM_WORK_DIR=/runner-temp/ffmpeg-arm-build
+              export FFMPEG_ARM_BUILD_TAG=tizen50-gcc6.2
               bash scripts/build-ffmpeg-arm.sh
-              WMP_ARM_CC="$CCACHE_BIN/arm-linux-gnueabi-gcc" MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" FFMPEG_ARM_PREFIX="$FFMPEG_ARM_PREFIX" DEPSBUILD=/runner-temp/wmp-deps-build OUT=/runner-temp/wmp-engine-build BUILD_VARIANT=release WMP_MLT_TRACE=false bash wmp/engine/mlclient/build-engine-so.sh
+              MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" FFMPEG_ARM_PREFIX="$FFMPEG_ARM_PREFIX" DEPSBUILD=/runner-temp/wmp-deps-build OUT=/runner-temp/wmp-engine-legacy WMP_ENGINE_BASENAME=libmlengine_legacy.so WMP_ENGINE_SONAME=libmlengine_legacy.so WMP_MAX_GLIBC_VERSION=2.24 BUILD_VARIANT=release WMP_MLT_TRACE=false bash wmp/engine/mlclient/build-engine-so.sh
               echo "::group::WMP ARM ccache statistics"
               ccache --show-stats
               echo "::endgroup::"
-              test -s /runner-temp/wmp-engine-build/libmlengine.so
-              readelf -h /runner-temp/wmp-engine-build/libmlengine.so | grep -F "Machine:" | grep -F "ARM"
+              source "$WMP_TIZEN10_ENV"
+              test -x "$WMP_TIZEN10_CC"
+              T10_BIN="$(dirname "$WMP_TIZEN10_CC")"
+              T10_PREFIX="$(basename "$WMP_TIZEN10_CC")"
+              T10_PREFIX="${T10_PREFIX%gcc}"
+              for tool in g++ ar nm objdump; do test -x "$T10_BIN/${T10_PREFIX}$tool"; done
+              export WMP_ARM_TOOLCHAIN_DIR="$T10_BIN"
+              export WMP_ARM_CC="$WMP_TIZEN10_CC"
+              export WMP_ARM_CXX="$T10_BIN/${T10_PREFIX}g++"
+              export WMP_ARM_AR="$T10_BIN/${T10_PREFIX}ar"
+              export WMP_ARM_NM="$T10_BIN/${T10_PREFIX}nm"
+              export WMP_ARM_RANLIB="$T10_BIN/${T10_PREFIX}ranlib"
+              export WMP_ARM_CROSS_PREFIX="$T10_BIN/${T10_PREFIX}"
+              export WMP_ARM_SYSROOT="$WMP_TIZEN10_SYSROOT"
+              export FFMPEG_ARM_PREFIX=/runner-temp/ffmpeg-arm-tizen10-install
+              export FFMPEG_ARM_WORK_DIR=/runner-temp/ffmpeg-arm-tizen10-build
+              export FFMPEG_ARM_BUILD_TAG=tizen10-gcc14.2
+              bash scripts/build-ffmpeg-arm.sh
+              MLT=/workspace DEPS="$WMP_DEPS" BPD="$WMP_BACKPORT_DEPS" WMP_ARM_CC="$WMP_TIZEN10_CC" WMP_ARM_CXX="$T10_BIN/${T10_PREFIX}g++" WMP_ARM_AR="$T10_BIN/${T10_PREFIX}ar" WMP_ARM_NM="$T10_BIN/${T10_PREFIX}nm" WMP_ARM_OBJDUMP="$T10_BIN/${T10_PREFIX}objdump" WMP_ARM_TOOLCHAIN_DIR="$T10_BIN" WMP_ARM_SYSROOT="$WMP_TIZEN10_SYSROOT" WMP_ENGINE_BASENAME=libmlengine_tizen10.so WMP_ENGINE_SONAME=libmlengine_tizen10.so WMP_MAX_GLIBC_VERSION=2.40 FFMPEG_ARM_PREFIX="$FFMPEG_ARM_PREFIX" DEPSBUILD=/runner-temp/wmp-deps-build OUT=/runner-temp/wmp-engine-tizen10 BUILD_VARIANT=release WMP_MLT_TRACE=false bash wmp/engine/mlclient/build-engine-so.sh
+              for engine in /runner-temp/wmp-engine-legacy/libmlengine_legacy.so /runner-temp/wmp-engine-tizen10/libmlengine_tizen10.so; do
+                test -s "$engine"
+                readelf -h "$engine" | grep -F "Class:" | grep -F "ELF32"
+                readelf -h "$engine" | grep -F "Machine:" | grep -F "ARM"
+              done
               mkdir -p wmp/dotnet-host/lib
-              cp /runner-temp/wmp-engine-build/libmlengine.so wmp/dotnet-host/lib/libmlengine.so
-              echo "WMP native engine built. The managed host will be compiled and packaged by its Tizen Core dependency project."
+              cp /runner-temp/wmp-engine-legacy/libmlengine_legacy.so wmp/dotnet-host/lib/
+              cp /runner-temp/wmp-engine-tizen10/libmlengine_tizen10.so wmp/dotnet-host/lib/
+              echo "Both legacy Tizen 5-9 and Tizen 10 native WMP engines built."
             '
       - name: Save native ARM32 FFmpeg build cache
         if: success() && steps.restore-ffmpeg-arm-cache.outputs.cache-hit != 'true'

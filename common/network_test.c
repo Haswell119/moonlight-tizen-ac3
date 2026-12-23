@@ -158,8 +158,19 @@ static const char *find_tag_content_begin(const char *begin, const char *end,
             p = open + n + 1;
             continue;
         }
-        gt = strchr(open + n + 1, '>');
-        if (!gt || gt >= end) return NULL;
+        {
+            const char *q = open + n + 1;
+            char quote = 0;
+            gt = NULL;
+            while (q < end) {
+                if (quote) { if (*q == quote) quote = 0; }
+                else if (*q == '"' || *q == '\'') quote = *q;
+                else if (*q == '>') { gt = q; break; }
+                else if (*q == '<') return NULL;
+                ++q;
+            }
+        }
+        if (!gt) return NULL;
         return gt + 1;
     }
     return NULL;
@@ -218,7 +229,7 @@ static int validate_xml_structure(const char *xml, size_t length) {
         }
         if (i + 9 <= length && memcmp(xml + i, "<![CDATA[", 9) == 0) {
             const char *e = strstr(xml + i + 9, "]]>");
-            if (!e || (size_t)(e - xml) >= length) goto done;
+            if (depth == 0 || !e || (size_t)(e - xml) >= length) goto done;
             i = (size_t)(e - xml) + 3; continue;
         }
         if (i + 2 <= length && xml[i + 1] == '?') {

@@ -2059,7 +2059,7 @@ vm.runInNewContext(source, transportContext);
     commonNetworkTestSource.includes('validate_xml_structure') &&
     commonNetworkTestSource.includes('root_has_status_200') &&
     commonNetworkTestSource.includes('has_tag(app, app_end, "AppTitle")') &&
-    commonNetworkTestSource.includes('ML_NET_MAX_BINARY_RESPONSE_BYTES') &&
+    !commonNetworkTestSource.includes('ML_NET_MAX_BINARY_RESPONSE_BYTES') &&
     commonNetworkTestSource.includes('response->internal_error') &&
     commonNetworkTestHeader.includes('internal_error') &&
     wasmHttpSource.includes('response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY') &&

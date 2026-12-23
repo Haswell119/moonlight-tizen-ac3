@@ -12,7 +12,7 @@ typedef struct fake_host {
     size_t random_bytes_requested;
     int random_failure;
     unsigned int random_failure_on_call;
-    unsigned int oversize_on_asset_request;
+    unsigned int large_asset_on_asset_request;
     unsigned int internal_error_on_asset_request;
     unsigned int requests;
     unsigned int asset_requests;
@@ -127,8 +127,8 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
             host->cancelled = 1;
         return -1;
     }
-    response->bytes_received = host->oversize_on_asset_request == host->asset_requests
-        ? (4U * 1024U * 1024U + 1U) : (app_id == 11 ? 100 : 200);
+    response->bytes_received = host->large_asset_on_asset_request == host->asset_requests
+        ? (5U * 1024U * 1024U + 1U) : (app_id == 11 ? 100 : 200);
     if (host->cancel_after_asset_request == host->asset_requests)
         host->cancelled = 1;
     return 0;
@@ -304,18 +304,19 @@ int main(void) {
     assert(host.last_progress.failed_requests == 0);
 
     reset_host(&host);
-    host.oversize_on_asset_request = 1; /* oversized baseline image */
-    result = run_test(&host, 1000);
-    assert(result == -4);
-    assert(host.last_progress.baseline_errors == 1);
-
-    reset_host(&host);
-    host.oversize_on_asset_request = 3; /* oversized measured image */
+    host.large_asset_on_asset_request = 1; /* large baseline image is valid test traffic */
     result = run_test(&host, 1000);
     assert(result == 0);
-    assert(host.last_progress.failed_requests == 1);
-    assert(host.last_progress.successful_requests == 9);
-    assert(host.last_progress.bytes == 1400);
+    assert(host.last_progress.baseline_errors == 0);
+    assert(host.last_progress.baseline_bytes == (5U * 1024U * 1024U + 1U + 200U));
+
+    reset_host(&host);
+    host.large_asset_on_asset_request = 3; /* large measured image remains successful */
+    result = run_test(&host, 1000);
+    assert(result == 0);
+    assert(host.last_progress.failed_requests == 0);
+    assert(host.last_progress.successful_requests == 10);
+    assert(host.last_progress.bytes == (5U * 1024U * 1024U + 1U + 1400U));
 
     reset_host(&host);
     host.malformed_xml = 1;

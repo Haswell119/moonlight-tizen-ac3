@@ -3286,6 +3286,31 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     );
 
     // Show the dialog and push the view
+    var pairingCountdown = document.querySelector('#pairingCountdown');
+    var pairingCountdownInterval = null;
+    var pairingCountdownDeadline = Date.now() + 5 * 60 * 1000;
+
+    function updatePairingCountdown() {
+      var remainingSeconds = Math.max(0, Math.ceil((pairingCountdownDeadline - Date.now()) / 1000));
+      var minutes = Math.floor(remainingSeconds / 60);
+      var seconds = remainingSeconds % 60;
+      var formattedTime = minutes > 0 ? minutes + ':' + String(seconds).padStart(2, '0') : String(seconds);
+      if (pairingCountdown) {
+        pairingCountdown.textContent = t('Remaining time: %1$s', formattedTime);
+      }
+      if (remainingSeconds === 0) stopPairingCountdown();
+    }
+
+    function stopPairingCountdown() {
+      if (pairingCountdownInterval !== null) {
+        window.clearInterval(pairingCountdownInterval);
+        pairingCountdownInterval = null;
+      }
+    }
+
+    updatePairingCountdown();
+    pairingCountdownInterval = window.setInterval(updatePairingCountdown, 1000);
+
     fadeInUiElement(pairingOverlay, 'flex');
     showUiDialog(pairingDialog);
     isDialogOpen = true;
@@ -3303,6 +3328,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
       if (!pairingDialogActive) return;
       pairingDialogActive = false;
+      stopPairingCountdown();
       pairingDialogGeneration++;
       if (pairingRequestActive) {
         pairingRequestActive = false;
@@ -3330,6 +3356,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     nvhttpHost.pair(randomNumber).then(function() {
       if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
       pairingDialogActive = false;
+      stopPairingCountdown();
       pairingRequestActive = false;
       isPairingInProgress = false;
       snackbarLog('Successfully paired with %1$s', nvhttpHost.hostname);
@@ -3342,6 +3369,7 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
       onSuccess();
     }, function(failedPairing) {
       if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
+      stopPairingCountdown();
       pairingRequestActive = false;
       isPairingInProgress = false;
       if (wasPairingCanceled) {

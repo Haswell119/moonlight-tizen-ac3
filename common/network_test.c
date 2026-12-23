@@ -196,7 +196,8 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
         }
     } else {
         if ((size_t)(end - status) < 3 || strncmp(status, "200", 3) != 0 ||
-            (status + 3 < end && status[3] >= '0' && status[3] <= '9')) {
+            (status + 3 < end && status[3] != '>' && status[3] != '/' &&
+             status[3] != ' ' && status[3] != '\t' && status[3] != '\r' && status[3] != '\n')) {
             result = ML_NET_ERR_APP_LIST;
             goto done;
         }

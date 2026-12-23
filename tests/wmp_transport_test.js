@@ -2640,6 +2640,119 @@ vm.runInNewContext(source, transportContext);
     armFfmpegBuild.includes('SYSROOT_LIBC_SHA256') &&
     armFfmpegBuild.includes('OPUS_TREE_SHA'),
     'native FFmpeg caches must be invalidated when compiler, sysroot or vendored Opus sources change');
+
+  async function testPairingCancelAndRetry(applicationBackend) {
+    const pairStart = utilsJs.indexOf('  pair: function(randomNumber) {');
+    const pairEnd = utilsJs.indexOf('  sendWOL: function()', pairStart);
+    const pairMethods = sliceRequired(utilsJs, pairStart, pairEnd, 'pair/cancelPairing methods');
+    const preflightRequests = [];
+    const backendPairRequests = [];
+    function deferred() {
+      let resolve, reject;
+      const promise = new Promise(function(res, rej) { resolve = res; reject = rej; });
+      return {promise: promise, resolve: resolve, reject: reject};
+    }
+    const testWindow = {
+      MoonlightPlatformProbe: {getApplicationBackend: function() { return applicationBackend; }},
+      ESPlusPlayerTransport: applicationBackend === 'WMP' ? {
+        pair: function() {
+          const pending = deferred();
+          backendPairRequests.push(pending);
+          return pending.promise;
+        },
+        cancelRequest: function() { return Promise.resolve({status: 'ok'}); }
+      } : null
+    };
+    const context = {
+      window: testWindow,
+      Promise: Promise,
+      Error: Error,
+      console: {warn: function() {}, error: function() {}, log: function() {}},
+      saveHosts: function() { return Promise.resolve(); },
+      formatAddressForUrl: function(value) { return value; },
+      requiresNativeWmpApplicationBackend: function() { return applicationBackend === 'WMP'; },
+      sendMessage: function(method) {
+        if (method === 'cancelRequest') return Promise.resolve();
+        if (method === 'pair') {
+          const pending = deferred();
+          backendPairRequests.push(pending);
+          return pending.promise;
+        }
+        if (method === 'openUrl') return Promise.resolve('<root><paired>1</paired></root>');
+        return Promise.resolve();
+      }
+    };
+    vm.runInNewContext('var NvHTTP = {}; NvHTTP.prototype = {' + pairMethods + '};', context);
+    const host = Object.create(context.NvHTTP.prototype);
+    Object.assign(host, {
+      address: '192.0.2.10', httpPort: 47989, httpsPort: 47984,
+      serverMajorVersion: 1, clientUid: 'test-client', paired: false,
+      ppkstr: null, _pairingInProgress: false, _pairingGeneration: 0,
+      _buildUidStr: function() { return 'uniqueid=test-client'; },
+      getUid: function() { return 'test-client'; },
+      _parseServerInfo: function() { this.serverMajorVersion = 1; return true; },
+      _parseXML: function() { return {find: function() { return {html: function() { return '1'; }}; }}; },
+      _openUrlWithTimeout: function(url, ppk, dispatched, binary, isCancelled) {
+        if (url.indexOf('/serverinfo?') !== -1) {
+          const pending = deferred();
+          preflightRequests.push({pending: pending, isCancelled: isCancelled});
+          return pending.promise.then(function(value) {
+            if (isCancelled && isCancelled()) {
+              const error = new Error('cancelled preflight');
+              error.cancelled = true;
+              throw error;
+            }
+            return value;
+          });
+        }
+        return Promise.resolve('<root><paired>1</paired></root>');
+      }
+    });
+    const first = host.pair('1111').then(function() {
+      throw new Error(applicationBackend + ': cancelled first pairing unexpectedly succeeded');
+    }, function() { return 'cancelled'; });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(preflightRequests.length, 1,
+      applicationBackend + ': first attempt must reach its server-info phase');
+    preflightRequests[0].pending.resolve('server info');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(backendPairRequests.length, 1,
+      applicationBackend + ': first attempt must reach the backend pairing phase');
+    await host.cancelPairing();
+    const second = host.pair('2222');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(host._pairingInProgress, true,
+      applicationBackend + ': retry must acquire a fresh pairing lock');
+    backendPairRequests[0].resolve(applicationBackend === 'WMP'
+      ? {status: 'ok', payload: {serverCertPem: 'stale-cert'}}
+      : 'stale-cert');
+    assert.strictEqual(await first, 'cancelled',
+      applicationBackend + ': late completion from the cancelled attempt must be rejected');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(preflightRequests.length, 2,
+      applicationBackend + ': retry must dispatch its own server-info request');
+    preflightRequests[1].pending.resolve('server info');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(backendPairRequests.length, 2,
+      applicationBackend + ': retry must reach a distinct backend pairing operation');
+    backendPairRequests[1].resolve(applicationBackend === 'WMP'
+      ? {status: 'ok', payload: {serverCertPem: 'fresh-cert'}}
+      : 'fresh-cert');
+    await second;
+    assert.strictEqual(host.ppkstr, 'fresh-cert',
+      applicationBackend + ': only the fresh attempt may commit the new certificate');
+    assert.strictEqual(host.paired, true,
+      applicationBackend + ': fresh retry must complete pairing');
+    assert.strictEqual(host._pairingInProgress, false,
+      applicationBackend + ': completed retry must release its lock');
+  }
+  await testPairingCancelAndRetry('WASM');
+  await testPairingCancelAndRetry('WMP');
   console.log('ESPlusPlayer trusted MessagePort bridge tests passed.');
 })().catch(error => {
   console.error(error);

@@ -274,10 +274,10 @@ assert.ok(commonJs.includes("const canvas = document.getElementById('canvas')") 
 const emssStopHandler = sliceRequired(emssMain, emssMain.indexOf('void MoonlightInstance::OnConnectionStopped'), emssMain.indexOf('void MoonlightInstance::StopConnection'), "emssMain source range at line 274");
 const emssStopWorker = sliceRequired(emssMain, emssMain.indexOf('void* MoonlightInstance::StopThreadFunc'), emssMain.indexOf('void MoonlightInstance::CloseMediaSource'), "emssMain source range at line 275");
 
-const emssStopWorkerThreadJoin = emssStopWorker.slice(
+const emssStopWorkerThreadJoin = sliceRequired(emssStopWorker,
   emssStopWorker.indexOf('// We must join the connection thread first'),
-  emssStopWorker.indexOf('// Force raise all modifier keys')
-);
+  emssStopWorker.indexOf('// Force raise all modifier keys'),
+  'EMSS stop-worker thread-join block');
 assert.ok(emssStopWorkerThreadJoin.includes('if (g_Instance->m_ConnectionThread != 0)') &&
   emssStopWorkerThreadJoin.includes('pthread_join(g_Instance->m_ConnectionThread, NULL)') &&
   emssStopWorkerThreadJoin.includes('g_Instance->m_ConnectionThread = 0'),
@@ -2152,7 +2152,8 @@ vm.runInNewContext(source, transportContext);
 
   const releaseSessionStart = wmpTransport.indexOf('releaseSession: function()');
   const releaseSessionEnd = wmpTransport.indexOf('waitForTermination: function(', releaseSessionStart);
-  const releaseSessionBody = wmpTransport.slice(releaseSessionStart, releaseSessionEnd);
+  const releaseSessionBody = sliceRequired(wmpTransport, releaseSessionStart, releaseSessionEnd,
+    'WMP release-session method');
   assert.ok(wmpTransport.includes('requestParameters.deferExitUntilReleased = true;') &&
     /if\s*\(\s*!sessionAcceptedForRelease\s*\)\s*\{\s*sessionLifecycleActive\s*=\s*false\s*;\s*return\s+Promise\.resolve\s*\(\s*\{/.test(releaseSessionBody) &&
     releaseSessionBody.indexOf('if (!sessionAcceptedForRelease)') <

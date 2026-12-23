@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('assert');
+const childProcess = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -2063,6 +2064,12 @@ vm.runInNewContext(source, transportContext);
     messagesJs.includes("'networkTest':") &&
     messagesJs.includes('NetworkTestProgressMsg: '),
     'both application backends must execute the shared C algorithm, discard asset bodies natively, and forward only progress/results');
+  const networkTestHarness = childProcess.spawnSync('bash',
+    [path.join(__dirname, 'network_test_harness.sh')], {encoding: 'utf8'});
+  assert.strictEqual(networkTestHarness.status, 0,
+    'the shared C network-test algorithm must pass functional tests: ' +
+    (networkTestHarness.stdout || '') + (networkTestHarness.stderr || '') +
+    (networkTestHarness.error ? networkTestHarness.error.message : ''));
   assert.ok(appListBody.includes('(requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)') &&
     appListBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])") &&
     messagesJs.includes('appListMs: 10000'),

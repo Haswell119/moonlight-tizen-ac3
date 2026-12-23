@@ -58,7 +58,7 @@ This repository is an **independently maintained project derived from** [Brightc
 ## ⚙️ Prerequisites
 
 Before proceeding with the installation, please take a moment to ensure that your current hardware, network, and input setup fully meet the necessary requirements described below:
-- **Client:** Smart TV running Tizen OS version 5.0 or newer (model year 2020 onwards).
+- **Client:** Smart TV running Tizen OS version 5.0 or newer (model year 2019 onwards).
 - **Host software:** Install and configure a streaming host compatible with the GameStream protocol. Options include [NVIDIA GameStream (legacy, for SHIELD)](https://www.nvidia.com/en-us/support/gamestream/gamestream-pc-setup/), [Sunshine](https://app.lizardbyte.dev/Sunshine/), [Apollo](https://github.com/ClassicOldSong/Apollo), [Vibeshine](https://github.com/Nonary/vibeshine), and [Punktfunk](https://punktfunk.unom.io/) with its GameStream/Moonlight compatibility enabled.
 - **Host hardware:** Gaming PC with a GPU capable of hardware encoding that meets the [system requirements](https://docs.lizardbyte.dev/projects/sunshine/latest/index.html#%EF%B8%8F-system-requirements) for optimal streaming performance.
 - **Audio equipment (optional):** For optical or HDMI surround sound, the TV must support Dolby Digital output over its optical (TOSLINK) or HDMI output connection, and the connected receiver or speaker system must support the selected Dolby format. Configure the TV's digital audio output settings accordingly. Actual format support depends on the TV model, firmware, and connected equipment.

@@ -8,6 +8,9 @@
 typedef struct fake_host {
     double now;
     unsigned int random_seed;
+    unsigned int random_calls;
+    size_t random_bytes_requested;
+    int random_failure;
     unsigned int requests;
     unsigned int asset_requests;
     unsigned int released_bodies;
@@ -40,6 +43,21 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
     uint32_t app_id = 0;
     (void)ppk;
     memset(response, 0, sizeof(*response));
+    {
+        const char *uuid = strstr(url, "uuid=");
+        size_t i;
+        assert(uuid != NULL);
+        uuid += 5;
+        assert(strlen(uuid) >= 36);
+        assert(uuid[8] == '-' && uuid[13] == '-' && uuid[18] == '-' && uuid[23] == '-');
+        assert(uuid[14] == '4');
+        assert(uuid[19] == '8' || uuid[19] == '9' || uuid[19] == 'a' || uuid[19] == 'b');
+        for (i = 0; i < 36; ++i) {
+            if (i == 8 || i == 13 || i == 18 || i == 23) continue;
+            assert((uuid[i] >= '0' && uuid[i] <= '9') ||
+                   (uuid[i] >= 'a' && uuid[i] <= 'f'));
+        }
+    }
     ++host->requests;
     host->now += 100.0;
     response->elapsed_ms = 12.5;
@@ -97,6 +115,9 @@ static void fake_release_body(void *userdata, unsigned char *body) {
 static int fake_random_bytes(void *userdata, unsigned char *buffer, size_t length) {
     fake_host *host = (fake_host *)userdata;
     size_t i;
+    ++host->random_calls;
+    host->random_bytes_requested += length;
+    if (host->random_failure) return -1;
     for (i = 0; i < length; ++i)
         buffer[i] = (unsigned char)(host->random_seed + (unsigned int)i);
     ++host->random_seed;
@@ -157,6 +178,8 @@ int main(void) {
     result = run_test(&host, 1000);
     assert(result == 0);
     assert(host.asset_requests == 12); /* two baseline plus ten measured */
+    assert(host.random_calls == host.requests);
+    assert(host.random_bytes_requested == (size_t)host.random_calls * 31);
     assert(host.released_bodies == 1);
     assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_COMPLETED);
     assert(host.last_progress.completed == 1);
@@ -172,6 +195,15 @@ int main(void) {
     assert(host.measurement_progress_events == 10);
     assert(host.first_measurement_progress.current_asset == 1);
     assert(host.last_progress.current_asset == 0);
+
+    reset_host(&host);
+    host.random_failure = 1;
+    result = run_test(&host, 1000);
+    assert(result == -6);
+    assert(host.requests == 0);
+    assert(host.random_calls == 1);
+    assert(host.random_bytes_requested == 31);
+    assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_FAILED);
 
     reset_host(&host);
     host.fail_asset_id = 22;

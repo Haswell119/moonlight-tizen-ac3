@@ -6,11 +6,15 @@ window.MoonlightHttpTimeouts = window.MoonlightHttpTimeouts || {
   connectMs: 3000,
   requestMs: 5000,
   appListMs: 10000,
+  launchResumeMs: 15000,
   profileForUrl: function(url) {
     var path = String(url || '').split(/[?#]/)[0];
+    var requestTimeoutMs = /\/(?:launch|resume)$/i.test(path)
+      ? this.launchResumeMs
+      : (/\/applist$/i.test(path) ? this.appListMs : this.requestMs);
     return {
       connectTimeoutMs: this.connectMs,
-      requestTimeoutMs: /\/applist$/i.test(path) ? this.appListMs : this.requestMs
+      requestTimeoutMs: requestTimeoutMs
     };
   }
 };

@@ -2683,6 +2683,12 @@ vm.runInNewContext(source, transportContext);
       }
     };
     vm.runInNewContext('var NvHTTP = {}; NvHTTP.prototype = {' + pairMethods + '};', context);
+    async function waitForCount(items, count, label) {
+      for (let attempt = 0; attempt < 30 && items.length < count; attempt++) {
+        await Promise.resolve();
+      }
+      assert.strictEqual(items.length, count, applicationBackend + ': ' + label);
+    }
     const host = Object.create(context.NvHTTP.prototype);
     Object.assign(host, {
       address: '192.0.2.10', httpPort: 47989, httpsPort: 47984,
@@ -2711,19 +2717,12 @@ vm.runInNewContext(source, transportContext);
     const first = host.pair('1111').then(function() {
       throw new Error(applicationBackend + ': cancelled first pairing unexpectedly succeeded');
     }, function() { return 'cancelled'; });
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.strictEqual(preflightRequests.length, 1,
-      applicationBackend + ': first attempt must reach its server-info phase');
+    await waitForCount(preflightRequests, 1, 'first attempt must reach its server-info phase');
     preflightRequests[0].pending.resolve('server info');
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.strictEqual(backendPairRequests.length, 1,
-      applicationBackend + ': first attempt must reach the backend pairing phase');
+    await waitForCount(backendPairRequests, 1, 'first attempt must reach the backend pairing phase');
     await host.cancelPairing();
     const second = host.pair('2222');
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitForCount(preflightRequests, 2, 'retry must dispatch a fresh server-info request');
     assert.strictEqual(host._pairingInProgress, true,
       applicationBackend + ': retry must acquire a fresh pairing lock');
     backendPairRequests[0].resolve(applicationBackend === 'WMP'
@@ -2731,15 +2730,8 @@ vm.runInNewContext(source, transportContext);
       : 'stale-cert');
     assert.strictEqual(await first, 'cancelled',
       applicationBackend + ': late completion from the cancelled attempt must be rejected');
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.strictEqual(preflightRequests.length, 2,
-      applicationBackend + ': retry must dispatch its own server-info request');
     preflightRequests[1].pending.resolve('server info');
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.strictEqual(backendPairRequests.length, 2,
-      applicationBackend + ': retry must reach a distinct backend pairing operation');
+    await waitForCount(backendPairRequests, 2, 'retry must reach a distinct backend pairing operation');
     backendPairRequests[1].resolve(applicationBackend === 'WMP'
       ? {status: 'ok', payload: {serverCertPem: 'fresh-cert'}}
       : 'fresh-cert');

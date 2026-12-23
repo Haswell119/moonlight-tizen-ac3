@@ -270,11 +270,11 @@ static HTTP_REQUEST_CONTEXT *g_network_test_http = NULL;
 static volatile int g_network_test_cancelled = 0;
 static int g_network_test_active = 0;
 
-static uint64_t wasm_network_test_now_ms(void *userdata) {
+static double wasm_network_test_now_ms(void *userdata) {
   struct timespec ts;
   (void)userdata;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
 }
 static int wasm_network_test_random_bytes(void *userdata, unsigned char *buffer, size_t length) {
   (void)userdata;
@@ -329,7 +329,7 @@ static void wasm_network_test_progress(void *userdata,
       "\"passCount\":%llu,\"baselineBytes\":%llu,\"baselineAssetCount\":%u,\"baselineErrors\":%u,"
       "\"currentAsset\":%u,\"totalAssets\":%u,\"errorCode\":%d}",
       (int)p->event, p->completed ? "true" : "false", p->cancelled ? "true" : "false",
-      p->measurement_started ? "true" : "false", (unsigned long long)p->elapsed_ms,
+      p->measurement_started ? "true" : "false", p->elapsed_ms,
       (unsigned long long)p->bytes, (unsigned long long)p->successful_requests,
       (unsigned long long)p->failed_requests, p->average_mbps, p->min_pass_mbps, p->max_pass_mbps,
       (unsigned long long)p->pass_count, (unsigned long long)p->baseline_bytes,

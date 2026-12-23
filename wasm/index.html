@@ -798,8 +798,8 @@
               <label><span data-i18n="Streaming engine">Streaming engine</span>
                 <span class="badge badge-experimental" data-i18n="Experimental">Experimental</span>
               </label>
-              <span class="mdl-list__item-text-body" data-i18n="The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.">
-                The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.
+              <span id="streamingEngineDescription" class="mdl-list__item-text-body" data-i18n="The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.">
+                The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.
               </span>
               <div id="streamingEngineMenu">
                 <button type="button" id="selectStreamingEngine" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="EMSS">EMSS</button>
@@ -899,17 +899,17 @@
                     - Adjust the opacity of the background panel behind the performance statistics overlay.
                   </span>
                   <div id="performanceStatsOpacityMenu">
-                    <button type="button" id="selectPerformanceStatsOpacity" class="mdl-button mdl-js-button mdl-js-ripple-effect">70%</button>
+                    <button type="button" id="selectPerformanceStatsOpacity" class="mdl-button mdl-js-button mdl-js-ripple-effect">80%</button>
                   </div>
                   <div class="performanceStatsOpacityMenu mdl-menu mdl-menu--bottom-left mdl-js-menu mdl-js-ripple-effect" for="selectPerformanceStatsOpacity">
                     <span id="performanceStatsOpacityLowestValue">0</span>
-                    <input type="range" id="performanceStatsOpacitySlider" class="mdl-slider mdl-js-slider" min="0" max="100" step="5" value="70">
+                    <input type="range" id="performanceStatsOpacitySlider" class="mdl-slider mdl-js-slider" min="0" max="100" step="5" value="80">
                     <span id="performanceStatsOpacityHighestValue">100</span>
                   </div>
                 </div>
                 <div id="hostUsageStatsSetting" class="setting-option">
                   <label data-i18n="Host usage statistics">Host usage statistics</label>
-                  <span class="mdl-list__item-text-body" data-i18n="When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.">When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.</span>
+                  <span class="mdl-list__item-text-body" data-i18n="When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that all possible metrics will be provided.">When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that all possible metrics will be provided.</span>
                   <div id="hostUsageStatsMenu">
                     <label id="hostUsageStatsBtn" class="mdl-switch mdl-js-switch mdl-js-ripple-effect" for="hostUsageStatsSwitch">
                       <input type="checkbox" id="hostUsageStatsSwitch" class="mdl-switch__input">
@@ -1112,6 +1112,7 @@
           Alternatively, if your host PC has NVIDIA GameStream (NVIDIA-only), navigate to the GeForce Experience to enter the PIN.<br><br>
           This dialog will close once the pairing is complete.
         </p>
+        <div id="pairingCountdown" aria-live="off"></div>
       </div>
       <div class="mdl-dialog__actions">
         <button type="button" id="cancelPairing" class="mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect" data-i18n="Cancel">Cancel</button>

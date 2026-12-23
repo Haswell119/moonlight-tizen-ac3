@@ -58,7 +58,7 @@ This repository is an **independently maintained project derived from** [Brightc
 ## ⚙️ Prerequisites
 
 Before proceeding with the installation, please take a moment to ensure that your current hardware, network, and input setup fully meet the necessary requirements described below:
-- **Client:** Smart TV running Tizen OS version 5.5 or newer (model year 2020 onwards).
+- **Client:** Smart TV running Tizen OS version 5.0 or newer (model year 2020 onwards).
 - **Host software:** Install and configure a streaming host compatible with the GameStream protocol. Options include [NVIDIA GameStream (legacy, for SHIELD)](https://www.nvidia.com/en-us/support/gamestream/gamestream-pc-setup/), [Sunshine](https://app.lizardbyte.dev/Sunshine/), [Apollo](https://github.com/ClassicOldSong/Apollo), [Vibeshine](https://github.com/Nonary/vibeshine), and [Punktfunk](https://punktfunk.unom.io/) with its GameStream/Moonlight compatibility enabled.
 - **Host hardware:** Gaming PC with a GPU capable of hardware encoding that meets the [system requirements](https://docs.lizardbyte.dev/projects/sunshine/latest/index.html#%EF%B8%8F-system-requirements) for optimal streaming performance.
 - **Audio equipment (optional):** For optical or HDMI surround sound, the TV must support Dolby Digital output over its optical (TOSLINK) or HDMI output connection, and the connected receiver or speaker system must support the selected Dolby format. Configure the TV's digital audio output settings accordingly. Actual format support depends on the TV model, firmware, and connected equipment.
@@ -70,7 +70,7 @@ Before proceeding with the installation, please take a moment to ensure that you
 
 ### 📺 Supported TVs
 
-Moonlight for Tizen (AC-3) is designed for Smart TVs running **Tizen OS 5.5 or later**.
+Moonlight for Tizen (AC-3) is designed for Smart TVs running **Tizen OS 5.0 or later**.
 
 Although Tizen is primarily associated with Samsung TVs, Samsung also licenses its Tizen TV platform to other manufacturers. These include brands such as Akai, Bauhn, Linsar, RCA, Vispera, Sunny, Axen, EKO, QBELL, and Axdia.
 
@@ -87,7 +87,7 @@ Although Tizen is primarily associated with Samsung TVs, Samsung also licenses i
 
 The best option—since it’s the simplest—is to install Moonlight using the installation wizard on your desktop computer; you can [download it here](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest). You can also do this very easily from the [Apps2Samsung](https://apps2samsung.com/#download) app catalog by selecting the `[fidoboy · Enhanced · Dolby]` version from the available options. This way, you’ll always have the latest version.
 
-You can also download `Moonlight.wgt` (or `Moonlight-ForceGM.wgt` if your TV model requires it to enable game mode) from the [latest stable release](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest) and install it via [Apps2Samsung](https://apps2samsung.com/#download), using the “Browse” button to select a custom WGT file, or through Tizen Studio. All of these methods require enabling developer mode on your TV. See the [Installation Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Installation-Guide.html) for step-by-step instructions.
+You can also download `Moonlight.wgt` (or `Moonlight-ForceGM.wgt` if your TV model requires it to allow enabling game mode) from the [latest stable release](https://github.com/fidoboy/moonlight-tizen-ac3/releases/latest) and install it via [Apps2Samsung](https://apps2samsung.com/#download), using the “Browse” button to select a custom WGT file, or through Tizen Studio. All of these methods require enabling developer mode on your TV. See the [Installation Guide](https://fidoboy.github.io/moonlight-tizen-ac3/Installation-Guide.html) for step-by-step instructions.
 
 
 ---

@@ -34,6 +34,15 @@ typedef struct _HTTP_REQUEST_CONTEXT HTTP_REQUEST_CONTEXT;
 
 PHTTP_DATA http_create_data();
 int http_request(const char* url, const char* ppkstr, PHTTP_DATA data);
+/* Uses the process-global cancellation flag without resetting it on entry. */
+int http_request_with_global_cancel(const char* url, const char* ppkstr, PHTTP_DATA data);
+int http_request_with_global_cancel_timeouts(const char* url, const char* ppkstr, PHTTP_DATA data,
+                                             int connect_timeout_ms, int request_timeout_ms);
+/* Same deadlines, but reset the process-global cancel flag on request entry. */
+int http_request_with_timeouts(const char* url, const char* ppkstr, PHTTP_DATA data,
+                               int connect_timeout_ms, int request_timeout_ms);
+void http_cancel_request(void);
+void http_reset_cancel(void);
 /* Independent cancellation and timeout for background requests. This does not
  * read or modify the legacy process-wide cancellation flag. */
 HTTP_REQUEST_CONTEXT* http_request_context_create(void);

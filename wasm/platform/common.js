@@ -9,6 +9,175 @@
 var common = (function() {
   var wasmModuleStarted = false;
 
+  // Canonical JavaScript-facing backend error contract.
+  //
+  // IMPORTANT: normalization is metadata enrichment, never error translation.
+  // The original numeric code, descriptive message, payload, cause, stack and
+  // backend-specific fields must remain available. In particular, "code" is
+  // NEVER used for a category string: consumers may rely on it being numeric.
+  // Symbolic native identifiers (for example payload.error) live in
+  // symbolicCode/nativePayload and category is separate diagnostic metadata.
+  window.MoonlightBackendErrors = window.MoonlightBackendErrors || (function() {
+    var categories = {
+      BACKEND_UNAVAILABLE: 'BACKEND_UNAVAILABLE',
+      HTTP_IDENTITY_NOT_INITIALIZED: 'HTTP_IDENTITY_NOT_INITIALIZED',
+      ENGINE_LOAD_FAILED: 'ENGINE_LOAD_FAILED',
+      CERTIFICATE_INITIALIZATION_FAILED: 'CERTIFICATE_INITIALIZATION_FAILED',
+      HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED',
+      CLIENT_CERTIFICATE_REJECTED: 'CLIENT_CERTIFICATE_REJECTED',
+      SERVER_CERTIFICATE_MISMATCH: 'SERVER_CERTIFICATE_MISMATCH'
+    };
+
+    function getCode(error) {
+      if (typeof error === 'number' && isFinite(error)) return error;
+      if (!error || typeof error !== 'object') return undefined;
+      if (typeof error.code === 'number' && isFinite(error.code)) return error.code;
+      if (typeof error.nativeCode === 'number' && isFinite(error.nativeCode)) return error.nativeCode;
+      if (error.nativePayload && typeof error.nativePayload.code === 'number' &&
+          isFinite(error.nativePayload.code)) return error.nativePayload.code;
+      return undefined;
+    }
+
+    function create(category, backend, stage, message, cause, nativeCode, nativePayload) {
+      var error = new Error(message === undefined || message === null ? '' : String(message));
+      error.name = 'MoonlightBackendError';
+      error.category = categories[category] || category || 'BACKEND_UNAVAILABLE';
+      error.backend = backend || 'unknown';
+      error.stage = stage || null;
+      if (typeof nativeCode === 'number' && isFinite(nativeCode)) error.code = nativeCode;
+      if (cause !== undefined) error.cause = cause;
+      if (nativeCode !== undefined && nativeCode !== null) error.nativeCode = nativeCode;
+      if (nativePayload !== undefined && nativePayload !== null) error.nativePayload = nativePayload;
+      error.__moonlightBackendError = true;
+      return error;
+    }
+
+    function normalize(error, fallbackCategory, backend, stage) {
+      // Idempotence matters: several transport layers enrich the same failure.
+      if (error && error.__moonlightBackendError === true) return error;
+
+      var sourceObject = error && typeof error === 'object' ? error : null;
+      var payload = sourceObject && sourceObject.nativePayload &&
+        typeof sourceObject.nativePayload === 'object'
+          ? sourceObject.nativePayload : (sourceObject || {});
+      var sourceCode = getCode(error);
+      var symbolicCode = sourceObject && typeof sourceObject.code === 'string'
+        ? sourceObject.code
+        : (payload && typeof payload.code === 'string' ? payload.code :
+          (payload && typeof payload.error === 'string' ? payload.error :
+          (typeof error === 'string' && /^[A-Z0-9_]+$/.test(error) ? error : undefined)));
+      var nativeError = typeof payload.error === 'string' ? payload.error : '';
+      var message = sourceObject && typeof sourceObject.message === 'string'
+        ? sourceObject.message
+        : (typeof error === 'string' ? error : String(error));
+      var text = (nativeError + ' ' + (symbolicCode || '') + ' ' + message).toLowerCase();
+      var category = fallbackCategory || 'BACKEND_UNAVAILABLE';
+
+      if (/native_engine_unavailable|engine_unavailable|native engine.*unavailable|engine.*unavailable|engine load|library.*load/.test(text)) {
+        category = 'ENGINE_LOAD_FAILED';
+      } else if (/http_not_initialized|http_identity_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
+        category = 'HTTP_IDENTITY_NOT_INITIALIZED';
+      } else if ((stage === 'open_url' || stage === 'pair') && sourceCode === -101) {
+        // GS_CLIENT_CERT_REJECTED: the host rejected Moonlight's client certificate.
+        category = 'CLIENT_CERTIFICATE_REJECTED';
+      } else if ((stage === 'open_url' || stage === 'pair') && sourceCode === -100) {
+        // GS_CERT_MISMATCH: the host's public key no longer matches the saved pin.
+        category = 'SERVER_CERTIFICATE_MISMATCH';
+      } else if (nativeError === 'http_init_failed' && typeof payload.code === 'number' &&
+                 payload.code < 0 && payload.code !== -3) {
+        category = 'BACKEND_UNAVAILABLE';
+      } else if (/make_cert_failed|http_init_failed/.test(text) ||
+                 ((stage === 'make_cert' || stage === 'http_init') &&
+                  /certificate|private key|certificat/.test(text))) {
+        category = 'CERTIFICATE_INITIALIZATION_FAILED';
+      } else if (/open_url_failed|http request|https request/.test(text) ||
+                 sourceCode !== undefined) {
+        category = 'HTTP_REQUEST_FAILED';
+      } else if (/backend.*unavailable|transport.*unavailable|service.*unavailable|service.*not ready|messageport|could not send command|control port|remote port|no authorized .*lifecycle/.test(text) ||
+                 (stage !== 'open_url' && /response timed out/.test(text))) {
+        category = 'BACKEND_UNAVAILABLE';
+      }
+
+      // Copy every own source field before adding metadata. This retains fields
+      // unknown to this layer as well as native diagnostics added in the future.
+      var normalized = new Error(message);
+      if (sourceObject) {
+        var propertyNames = Object.getOwnPropertyNames(sourceObject);
+        for (var i = 0; i < propertyNames.length; i++) {
+          var property = propertyNames[i];
+          if (property === 'message' || property === 'stack' || property === 'name' ||
+              property === 'code') continue;
+          try {
+            Object.defineProperty(normalized, property, {
+              value: sourceObject[property], configurable: true, enumerable: true, writable: true
+            });
+          } catch (copyError) {}
+        }
+        if (sourceObject.stack) normalized.stack = sourceObject.stack;
+      }
+      // Keep the source error name; the marker, not a rewritten name, identifies
+      // an enriched error and makes repeated normalization idempotent.
+      normalized.name = sourceObject && sourceObject.name ? sourceObject.name : 'Error';
+      normalized.__moonlightBackendError = true;
+      if (sourceObject && sourceObject.category !== undefined) {
+        normalized.sourceCategory = sourceObject.category;
+      }
+      if (sourceObject && sourceObject.backend !== undefined &&
+          sourceObject.backend !== backend) normalized.sourceBackend = sourceObject.backend;
+      if (sourceObject && sourceObject.stage !== undefined &&
+          sourceObject.stage !== stage) normalized.sourceStage = sourceObject.stage;
+      normalized.category = categories[category] || category;
+      normalized.backend = backend || (sourceObject && sourceObject.backend) || 'unknown';
+      normalized.stage = stage || (sourceObject && sourceObject.stage) || null;
+      // Preserve numeric identity exactly. Never replace it with category text.
+      if (sourceCode !== undefined) {
+        normalized.code = sourceCode;
+        if (normalized.nativeCode === undefined) normalized.nativeCode = sourceCode;
+      } else {
+        try { delete normalized.code; } catch (deleteError) {}
+      }
+      if (symbolicCode !== undefined && normalized.symbolicCode === undefined) {
+        normalized.symbolicCode = symbolicCode;
+      }
+      if (payload && Object.keys(payload).length) normalized.nativePayload = payload;
+      if (sourceObject && sourceObject.cause !== undefined) normalized.cause = sourceObject.cause;
+      if (sourceObject && sourceObject.originalError !== undefined) {
+        normalized.sourceOriginalError = sourceObject.originalError;
+      }
+      normalized.originalError = error;
+      return normalized;
+    }
+
+    function record(error) {
+      window.MOONLIGHT_LAST_BACKEND_ERROR = error;
+      if (window.console && typeof window.console.error === 'function') {
+        window.console.error('[Moonlight backend]', {
+          code: getCode(error),
+          category: error && error.category,
+          backend: error && error.backend,
+          stage: error && error.stage,
+          symbolicCode: error && error.symbolicCode,
+          message: error && error.message,
+          cause: error && error.cause
+        });
+      }
+      return error;
+    }
+
+    return {categories: categories, codes: categories, create: create, normalize: normalize, getCode: getCode, record: record};
+  })();
+
+  function isNativeOnlyPlatform() {
+    try {
+      return !!(window.MoonlightPlatformProbe &&
+        typeof window.MoonlightPlatformProbe.requiresNativeStreamingEngine === 'function' &&
+        window.MoonlightPlatformProbe.requiresNativeStreamingEngine());
+    } catch (error) {
+      console.warn('[common.js] Could not determine whether the platform requires the native engine:', error);
+      return false;
+    }
+  }
+
   // Global startup flag: true means the WASM path was blocked by the preflight check.
   window.WASM_COMPATIBILITY_FAILED = false;
 
@@ -22,8 +191,16 @@ var common = (function() {
 
   function createWASMModule() {
     if (wasmModuleStarted) return;
+    if (isNativeOnlyPlatform()) {
+      console.info('[common.js] Skipping WebAssembly startup: Tizen 5.0 and 5.5 require the native streaming engine.');
+      return;
+    }
     if (!checkWasmCompatibility()) {
       window.WASM_COMPATIBILITY_FAILED = true;
+      window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+        window.MoonlightBackendErrors.create('BACKEND_UNAVAILABLE', 'WASM', 'runtime-preflight',
+          'WebAssembly is unavailable or incomplete.')
+      );
       console.warn('[common.js, createWASMModule] WASM startup blocked: WebAssembly is unavailable or incomplete.');
       return;
     }
@@ -33,6 +210,10 @@ var common = (function() {
     // generated runtime to discover it implicitly.
     const canvas = document.getElementById('canvas');
     if (!canvas || typeof canvas.getContext !== 'function') {
+      window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+        window.MoonlightBackendErrors.create('ENGINE_LOAD_FAILED', 'WASM', 'canvas-preflight',
+          'The SDL/WebGL canvas is missing.')
+      );
       console.error('[common.js, createWASMModule] Cannot start WASM: the SDL/WebGL canvas is missing.');
       return;
     }
@@ -49,8 +230,12 @@ var common = (function() {
           window.moduleDidLoad();
         }
       },
-      onAbort: () => {
-        console.warn('%c[common.js, createWASMModule]', 'color: gray;', 'Warning: WASM abort called!');
+      onAbort: (reason) => {
+        window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+          window.MoonlightBackendErrors.create('ENGINE_LOAD_FAILED', 'WASM', 'runtime-abort',
+            'The WebAssembly runtime aborted.', reason)
+        );
+        console.warn('%c[common.js, createWASMModule]', 'color: gray;', 'Warning: WASM abort called!', reason);
       },
       onExit: (status) => {
         console.log('%c[common.js, createWASMModule]', 'color: gray;', 'WASM exit called. Status: ' + status + '.');
@@ -59,6 +244,12 @@ var common = (function() {
 
     const script = document.createElement('script');
     document.body.appendChild(script);
+    script.onerror = function(error) {
+      window.MOONLIGHT_LAST_BACKEND_ERROR = window.MoonlightBackendErrors.record(
+        window.MoonlightBackendErrors.create('ENGINE_LOAD_FAILED', 'WASM', 'script-load',
+          'The WebAssembly engine script could not be loaded.', error)
+      );
+    };
     script.src = "moonlight-wasm.js";
   }
 
@@ -86,7 +277,9 @@ var common = (function() {
     // engine is known. Native WMP needs neither the bridge nor WASM callbacks.
     if (window._directSmartHubLaunch) return;
 
-    attachWasmMessageBridge();
+    // The main UI still needs its page listeners, but native-only platforms
+    // must not install the WASM message bridge.
+    if (!isNativeOnlyPlatform()) attachWasmMessageBridge();
     if (typeof window.attachListeners !== 'undefined') {
       window.attachListeners();
     }
@@ -166,12 +359,22 @@ var common = (function() {
       // both the WASM message bridge and runtime until that selection is known.
       // Native WMP must not install WASM callbacks or load the module.
       window.startDirectSmartHubWasm = function() {
+        if (isNativeOnlyPlatform()) {
+          console.info('[common.js] Skipping direct-launch WebAssembly startup on a native-only Tizen platform.');
+          return;
+        }
         attachWasmMessageBridge();
         createWASMModule();
       };
     } else {
       // Normal startup waits until the localized UI has been displayed for 500 ms.
-      window.startNormalStartupWasm = createWASMModule;
+      window.startNormalStartupWasm = function() {
+        if (isNativeOnlyPlatform()) {
+          console.info('[common.js] Skipping normal-startup WebAssembly: Tizen 5.0 and 5.5 require the native streaming engine.');
+          return;
+        }
+        createWASMModule();
+      };
     }
   }
 

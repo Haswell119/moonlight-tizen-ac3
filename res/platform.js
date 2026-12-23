@@ -204,3 +204,71 @@ function platformOnLoad(handler) {
     });
   }
 }
+
+// Runtime platform probe used to fix the application backend at WebApp startup
+// and select the optional native WMP ABI when needed. Do not infer the platform
+// from the TV model or User-Agent: Samsung supports OS upgrades on some models.
+window.MoonlightPlatformProbe = (function() {
+  var cachedInfo = null;
+  var cachedApplicationBackend = null;
+  var PLATFORM_VERSION_CAPABILITY = 'http://tizen.org/feature/platform.version';
+
+  function detectPlatform() {
+    if (typeof tizen === 'undefined' || !tizen.systeminfo ||
+        typeof tizen.systeminfo.getCapability !== 'function') {
+      throw new Error('Tizen SystemInfo platform-version capability is unavailable.');
+    }
+
+    var version = String(tizen.systeminfo.getCapability(PLATFORM_VERSION_CAPABILITY) || '');
+    var match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version);
+    if (!match) {
+      throw new Error('Tizen returned an invalid platform version: ' + version);
+    }
+
+    var major = Number(match[1]);
+    var minor = Number(match[2]);
+    if (major < 5) {
+      throw new Error('Unsupported Tizen platform version: ' + version);
+    }
+
+    // The application backend is a platform decision, not a streaming-engine
+    // preference. Resolve it once and retain it for the lifetime of this WebApp.
+    var applicationBackend = major === 5 && (minor === 0 || minor === 5)
+      ? 'WMP' : 'WASM';
+    var engineVariant = major >= 10 ? 'tizen10' : 'legacy';
+
+    return {
+      version: version,
+      major: major,
+      minor: minor,
+      applicationBackend: applicationBackend,
+      engineVariant: engineVariant
+    };
+  }
+
+  return {
+    initializeApplicationBackend: function() {
+      if (cachedInfo === null) {
+        cachedInfo = Object.freeze(detectPlatform());
+        cachedApplicationBackend = cachedInfo.applicationBackend;
+      }
+      return cachedApplicationBackend;
+    },
+    getApplicationBackend: function() {
+      if (cachedApplicationBackend === null) {
+        return this.initializeApplicationBackend();
+      }
+      return cachedApplicationBackend;
+    },
+    getInfo: function() {
+      if (cachedInfo === null) this.initializeApplicationBackend();
+      return cachedInfo;
+    },
+    getEngineVariant: function() {
+      return this.getInfo().engineVariant;
+    },
+    requiresNativeStreamingEngine: function() {
+      return this.getApplicationBackend() === 'WMP';
+    }
+  };
+})();

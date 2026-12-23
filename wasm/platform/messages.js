@@ -1,5 +1,24 @@
 /* eslint-disable */
 
+// One HTTP timeout policy shared by WASM and WMP. Keep pairing, service startup,
+// and streaming lifecycle deadlines outside this request profile.
+window.MoonlightHttpTimeouts = window.MoonlightHttpTimeouts || {
+  connectMs: 3000,
+  requestMs: 5000,
+  appListMs: 10000,
+  launchResumeMs: 15000,
+  profileForUrl: function(url) {
+    var path = String(url || '').split(/[?#]/)[0];
+    var requestTimeoutMs = /\/(?:launch|resume)$/i.test(path)
+      ? this.launchResumeMs
+      : (/\/applist$/i.test(path) ? this.appListMs : this.requestMs);
+    return {
+      connectTimeoutMs: this.connectMs,
+      requestTimeoutMs: requestTimeoutMs
+    };
+  }
+};
+
 function normalizeStreamingEngine(value) {
   return value === 'ESPLUSPLAYER' || value === 'WMP' ? 'ESPLUSPLAYER' : value === 'EMSS' ? 'EMSS' : null;
 }
@@ -35,6 +54,11 @@ function markStreamingEngineVideoReady() {
 }
 
 function getSelectedStreamingEngine(args) {
+  // Tizen 5.0/5.5 have no WASM backend at all. Enforce the native engine at
+  // this central decision point, including stale or not-yet-loaded preferences.
+  if (isNativeOnlyBackendRequired()) {
+    return 'ESPLUSPLAYER';
+  }
   // Protocol callers pass args[34]. Startup/cleanup helpers without protocol
   // arguments resolve the same effective engine from the current launch snapshot,
   // then the direct-launch snapshot or last confirmed active session.
@@ -228,7 +252,8 @@ const SyncFunctions = {
 
     // Stop the engine captured when this session started, not a preference that
     // may have been changed while the stream was running.
-    if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (isNativeOnlyBackendRequired() ||
+        window._activeStreamingEngine === 'ESPLUSPLAYER') {
       if (window.ESPlusPlayerTransport && typeof window.ESPlusPlayerTransport.stopStream === 'function') {
         window.ESPlusPlayerTransport.stopStream().catch(function(error) {
           console.warn('[messages.js, stopRequest]', 'ESPlusPlayer stop request failed:', error);
@@ -242,6 +267,10 @@ const SyncFunctions = {
   },
   // no parameters
   'cancelRequest': (...args) => Module.cancelRequest(...args),
+  'cancelNetworkTest': (...args) => {
+    Module.cancelNetworkTest(...args);
+    return {type: 'resolve', ret: null};
+  },
   // no parameters
   'toggleStats': (...args) => {
     togglePerformanceStatsOverlay();
@@ -250,8 +279,11 @@ const SyncFunctions = {
 };
 
 const AsyncFunctions = {
-  // url, ppk, binaryResponse
-  'openUrl': (id, url, ppk, binary) => Module.openUrl(id, url, ppk, binary),
+  // url, ppk, binaryResponse, connectTimeoutMs, requestTimeoutMs
+  'openUrl': (id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs) =>
+    Module.openUrl(id, url, ppk, binary, connectTimeoutMs, requestTimeoutMs),
+  'networkTest': (id, token, baseUrl, uniqueId, ppk, durationMs) =>
+    Module.networkTest(id, token, baseUrl, uniqueId, ppk, durationMs),
   // no parameters
   'STUN': (...args) => Module.stun(...args),
   // serverMajorVersion, address, httpPort, randomNumber
@@ -434,26 +466,6 @@ function isESPlusPlayerStartupDiagnostic(message) {
   ].indexOf(stage) !== -1;
 }
 
-function formatESPlusPlayerStartupDiagnostic(message) {
-  if (typeof message !== 'string' || !/^ML-ERROR\b/.test(message)) return message;
-
-  var pulseMatch = message.match(/\bpulse_op=([^\s]+)\s+pulse_rc=(-?\d+)(?:\s+pulse_channels=(\d+)\s+pulse_rate=(\d+))?/);
-  if (pulseMatch) {
-    var pulseDetails = pulseMatch[3]
-      ? ', ' + pulseMatch[3] + ' channels at ' + pulseMatch[4] + ' Hz'
-      : '';
-    return 'PulseAudio::' + pulseMatch[1] + ' (code ' + pulseMatch[2] + pulseDetails + ')';
-  }
-
-  // ML-ERROR is a debug record containing internal state. Expose only its
-  // stage in the dialog, prefixed with its originating engine.
-  var stage = getESPlusPlayerDiagnosticStage(message);
-  if (stage) return 'ESPlusPlayer::' + stage;
-
-  return 'ESPlusPlayer::Stream startup';
-}
-
-
 function stopStreamAfterMediaPipelineError() {
   if (pendingMediaPipelineStopRequested || !isInGame ||
       window._streamStartupFailureHandled || window._manualStreamStopRequested) return;
@@ -506,15 +518,15 @@ var performanceStatsNetworkStatusReady = false;
 var performanceStatsGameModeStatusReady = false;
 var performanceStatsSlowOpusStatusReady = false;
 
-// Keep the existing 70% panel opacity as the default for older installations.
+// Use 80% panel opacity when no saved preference is available.
 if (window._performanceStatsOverlayOpacity == null) {
-  window._performanceStatsOverlayOpacity = 70;
+  window._performanceStatsOverlayOpacity = 80;
 }
 
 function getPerformanceStatsOverlayBackground() {
   if (performanceStatsOverlayBackground !== null) return performanceStatsOverlayBackground;
   var opacity = Number(window._performanceStatsOverlayOpacity);
-  if (!Number.isFinite(opacity)) opacity = 70;
+  if (!Number.isFinite(opacity)) opacity = 80;
   opacity = Math.max(0, Math.min(100, opacity));
   performanceStatsOverlayBackground = 'rgba(0, 0, 0, ' + (opacity / 100) + ')';
   return performanceStatsOverlayBackground;
@@ -666,7 +678,8 @@ function abortPerformanceStatsOverlayRequest() {
 }
 
 function setPerformanceStatsCollectionEnabled(enabled) {
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeOnlyBackendRequired() ||
+      window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (window.ESPlusPlayerTransport && typeof window.ESPlusPlayerTransport.toggleStats === 'function') {
       window.ESPlusPlayerTransport.toggleStats().catch(function(error) {
         console.warn('[messages.js] Could not change WMP statistics collection:', error);
@@ -772,7 +785,7 @@ function preparePerformanceStatsFirstReveal() {
   if (performanceStatsSlowOpusStatusReady) {
     var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
     if (slowOpusIndicator) {
-      slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+      slowOpusIndicator.style.display = window._slowOpusDecoderActive ? 'table' : 'none';
     }
   }
   // Tizen's network lookup is asynchronous. Start it as soon as the overlay is
@@ -1155,12 +1168,16 @@ function renderPerformanceStatsHardwareMetrics(data) {
     }
   });
   var gpuMetrics = selectedGpu && selectedGpu.source.metrics ? selectedGpu.source.metrics : null;
+  var rawEncoder = gpuMetrics ? gpuMetrics.gpu_encoder_percent : null;
+  var encoderValue = rawEncoder != null && Number.isFinite(Number(rawEncoder)) &&
+    Number(rawEncoder) >= 0 ? Number(rawEncoder) : null;
   var rawVram = gpuMetrics ? gpuMetrics.gpu_vram_usage_percent : null;
   var vramValue = rawVram != null && Number.isFinite(Number(rawVram))
     ? Number(rawVram) : null;
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.cpu, cpuValue);
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.gpu,
     selectedGpu ? selectedGpu.usage : null);
+  drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.encoder, encoderValue);
   drawPerformanceStatsHardwareGauge(elements.hardwareMetrics.vram, vramValue);
   if (elements.hardwareMetricsTitle) {
     var title = t('Current host usage status');
@@ -1209,8 +1226,7 @@ function ensurePerformanceStatsOverlayElements() {
   slowOpusIndicator.textContent = 'SLOW OPUS ACTIVE';
   slowOpusIndicator.setAttribute('aria-label',
     'The learned slow Opus decoder preference is active for this session');
-  slowOpusIndicator.style.display = 'table';
-  slowOpusIndicator.style.visibility = window._slowOpusDecoderActive === true ? 'visible' : 'hidden';
+  slowOpusIndicator.style.display = window._slowOpusDecoderActive === true ? 'table' : 'none';
 
   var engineElement = document.createElement('div');
   engineElement.className = 'performance-stats-row performance-stats-engine';
@@ -1306,15 +1322,18 @@ function ensurePerformanceStatsOverlayElements() {
   canvas.style.minWidth = '100%';
   canvas.style.height = PERFORMANCE_STATS_GRAPH_HEIGHT + 'px';
   canvas.style.marginTop = '16px';
-  var hostCanvas = document.createElement('canvas');
-  hostCanvas.id = 'performance-stats-host-graph';
-  hostCanvas.setAttribute('role', 'img');
-  hostCanvas.setAttribute('aria-label', t('Host processing latency (ms)'));
-  hostCanvas.style.display = 'block';
-  hostCanvas.style.width = '0px';
-  hostCanvas.style.minWidth = '100%';
-  hostCanvas.style.height = PERFORMANCE_STATS_GRAPH_HEIGHT + 'px';
-  hostCanvas.style.marginTop = '16px';
+  var hostCanvas = null;
+  if (performanceStatsHostUsageStatsEnabled) {
+    hostCanvas = document.createElement('canvas');
+    hostCanvas.id = 'performance-stats-host-graph';
+    hostCanvas.setAttribute('role', 'img');
+    hostCanvas.setAttribute('aria-label', t('Host processing latency (ms)'));
+    hostCanvas.style.display = 'block';
+    hostCanvas.style.width = '0px';
+    hostCanvas.style.minWidth = '100%';
+    hostCanvas.style.height = PERFORMANCE_STATS_GRAPH_HEIGHT + 'px';
+    hostCanvas.style.marginTop = '16px';
+  }
   var captureCanvas = document.createElement('canvas');
   captureCanvas.id = 'performance-stats-capture-graph';
   captureCanvas.setAttribute('role', 'img');
@@ -1339,10 +1358,12 @@ function ensurePerformanceStatsOverlayElements() {
     hardwareMetricsGauges = {
       cpu:createPerformanceStatsHardwareGauge('cpu', t('CPU Usage')),
       gpu:createPerformanceStatsHardwareGauge('gpu', t('GPU Usage')),
+      encoder:createPerformanceStatsHardwareGauge('encoder', t('Encoder usage')),
       vram:createPerformanceStatsHardwareGauge('vram', t('VRAM Usage'))
     };
     hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.cpu.item);
     hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.gpu.item);
+    hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.encoder.item);
     hardwareMetricsGaugeRow.appendChild(hardwareMetricsGauges.vram.item);
     hardwareMetricsBlock.appendChild(hardwareMetricsTitle);
     hardwareMetricsBlock.appendChild(hardwareMetricsGaugeRow);
@@ -1395,7 +1416,7 @@ function ensurePerformanceStatsOverlayElements() {
   }
   if (hardwareMetricsBlock) container.appendChild(hardwareMetricsBlock);
   container.appendChild(canvas);
-  container.appendChild(hostCanvas);
+  if (hostCanvas) container.appendChild(hostCanvas);
   container.appendChild(encryptionStatusSlot);
   var activeEngine = window._activeStreamingEngine;
   setPerformanceStatsTextNode(engineLabelText, activeEngine ? 'Motor:' : '');
@@ -1405,6 +1426,7 @@ function ensurePerformanceStatsOverlayElements() {
     container:container,text:textElement,textRows:textRows,textRowsById:textRowsById,
     captureTimingRow:captureTimingRow,captureTimingValueText:captureTimingValueText,nudgeRow:nudgeRow,canvas:canvas,hostCanvas:hostCanvas,
     captureCanvas:captureCanvas,captureWaiting:captureWaiting,
+    hostCanvas:hostCanvas,
     hardwareMetrics:hardwareMetricsGauges,hardwareMetricsTitle:hardwareMetricsTitle,
     encryptionStatus:encryptionStatus,
     encryptionStatusSlot:encryptionStatusSlot,
@@ -1686,7 +1708,9 @@ function handlePerformanceStatsGraphMessage(message) {
     updatePerformanceStatsCaptureTimingRow(elements.text);
     var width = getPerformanceStatsOverlayCanvasWidth(elements);
     drawPerformanceStatsGraph(elements, width);
-    drawHostProcessingLatencyGraph(elements, width);
+    if (performanceStatsHostUsageStatsEnabled) {
+      drawHostProcessingLatencyGraph(elements, width);
+    }
     drawCaptureTimingLatencyGraph(elements, width);
   } catch (error) {
     console.warn('[messages.js] Unable to render performance statistics graph:', error);
@@ -1734,7 +1758,9 @@ function handlePerformanceStatsSnapshotComplete() {
     appendPerformanceStatsGraphSample(snapshot.graphSample);
     var width = getPerformanceStatsOverlayCanvasWidth(elements);
     drawPerformanceStatsGraph(elements, width);
-    drawHostProcessingLatencyGraph(elements, width);
+    if (performanceStatsHostUsageStatsEnabled) {
+      drawHostProcessingLatencyGraph(elements, width);
+    }
     drawCaptureTimingLatencyGraph(elements, width);
     if (performanceStatsHardwareMetricsLatest) {
       renderPerformanceStatsHardwareMetrics(performanceStatsHardwareMetricsLatest);
@@ -1755,6 +1781,7 @@ function handlePerformanceStatsSnapshotComplete() {
 }
 
 function handlePerformanceStatsHostLatencyMessage(message) {
+  if (!performanceStatsHostUsageStatsEnabled) return;
   // Host latency is optional, but valid samples may arrive before the snapshot marker.
   var values = message.replace('HostLatencyMsg: ', '').split(',').map(function(value) {
     return value.trim() === '' ? NaN : Number(value);
@@ -1783,6 +1810,7 @@ function drawHostProcessingLatencyGraph(elements, width) {
   elements = elements || ensurePerformanceStatsOverlayElements();
   if (!elements) return;
 
+  if (!performanceStatsHostUsageStatsEnabled || !elements.hostCanvas) return;
   var canvas = elements.hostCanvas;
   // Canvas intrinsic dimensions must never feed back into the overlay's layout width.
   width = Number.isFinite(width) ? width : getPerformanceStatsOverlayCanvasWidth(elements);
@@ -2310,7 +2338,7 @@ function beginPerformanceStatsStream() {
   performanceStatsGameModeStatusReady = false;
   performanceStatsSlowOpusStatusReady = false;
   var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
-  if (slowOpusIndicator) slowOpusIndicator.style.visibility = 'hidden';
+  if (slowOpusIndicator) slowOpusIndicator.style.display = 'none';
   resetPerformanceStatsGraph();
   return performanceStatsSessionId;
 }
@@ -2356,17 +2384,197 @@ function translateBackendMessage(text) {
 }
 
 /**
- * var sendMessage - Sends a message with arguments to the Wasm module
+ * var sendMessage - Dispatches an operation to the platform's selected backend
  *
  * @param  {String} method A named method
  * @param  {(String|Array)} params An array of options or a single string
- * @return {void}        The Wasm module calls back through the handleMessage method
+ * @return {Promise|void} Native-only Tizen requests use WMP; other platforms use WASM
  */
 var _httpLock = Promise.resolve();
 // The pairing request waiting in the JS queue, if any, so that canceling can keep it from starting
 var _queuedPairing = null;
 
+function isNativeOnlyBackendRequired() {
+  if (!window.MoonlightPlatformProbe ||
+      typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+    throw normalizeMoonlightBackendError(
+      new Error('The immutable Moonlight application-backend decision is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'unknown', 'backend-probe');
+  }
+  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
+}
+
+function normalizeMoonlightBackendError(error, fallbackCode, backend, stage) {
+  var classifier = window.MoonlightBackendErrors;
+  if (!classifier || typeof classifier.normalize !== 'function') return error;
+  return classifier.normalize(error, fallbackCode, backend, stage);
+}
+
+function nativeTransportResponsePayload(response, operation) {
+  if (!response || response.status !== 'ok') {
+    var payload = response && response.payload ? response.payload : {};
+    // Prefer a descriptive native message verbatim. Machine-readable error
+    // identifiers and every other payload field remain separately available.
+    var message = typeof payload.message === 'string' ? payload.message :
+      (typeof payload.detail === 'string' ? payload.detail :
+      (typeof payload.error === 'string' ? payload.error : 'Native WMP operation failed.'));
+    var nativeError = new Error(message);
+    nativeError.nativePayload = payload;
+    if (typeof payload.code === 'number' && isFinite(payload.code)) {
+      nativeError.code = payload.code;
+    } else if (typeof payload.code === 'string') {
+      nativeError.symbolicCode = payload.code;
+    }
+    throw normalizeMoonlightBackendError(nativeError,
+      operation === 'HTTP request' ? 'HTTP_REQUEST_FAILED' : 'ENGINE_LOAD_FAILED',
+      'WMP', operation);
+  }
+  return response.payload || {};
+}
+
+function decodeNativeWmpHttpResponse(response, binaryResponse) {
+  var payload = nativeTransportResponsePayload(response, 'HTTP request');
+  if (typeof payload.dataBase64 !== 'string') {
+    var missingBodyError = new Error(
+      typeof payload.message === 'string' ? payload.message :
+      (typeof payload.detail === 'string' ? payload.detail :
+      'Native WMP HTTP response did not contain a body.'));
+    missingBodyError.nativePayload = payload;
+    if (typeof payload.code === 'number' && isFinite(payload.code)) missingBodyError.code = payload.code;
+    throw normalizeMoonlightBackendError(missingBodyError, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url');
+  }
+  var binary = window.atob(payload.dataBase64);
+  var bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (binaryResponse === true) return bytes.buffer;
+  try {
+    return decodeURIComponent(escape(binary));
+  } catch (error) {
+    return binary;
+  }
+}
+
+function dispatchNativeOnlyMessage(method, params) {
+  var transport = window.ESPlusPlayerTransport;
+  if (method === 'startRequest' || method === 'stopRequest' || method === 'toggleStats') {
+    // These SyncFunctions have explicit native-engine/UI branches below.
+    return null;
+  }
+  if (!transport) {
+    return Promise.reject(normalizeMoonlightBackendError(
+      new Error('The required native WMP application backend is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'WMP', 'transport-lookup'));
+  }
+
+  switch (method) {
+    case 'makeCert':
+      if (typeof transport.makeCert !== 'function') break;
+      return transport.makeCert().then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'certificate generation');
+        if (!payload.certPem || !payload.keyPem) {
+          var incompleteCredentialsError = new Error(
+            typeof payload.message === 'string' ? payload.message :
+            (typeof payload.detail === 'string' ? payload.detail :
+            'Native WMP returned incomplete client credentials.'));
+          incompleteCredentialsError.nativePayload = payload;
+          if (typeof payload.code === 'number' && isFinite(payload.code)) {
+            incompleteCredentialsError.code = payload.code;
+          }
+          throw incompleteCredentialsError;
+        }
+        return {cert: payload.certPem, privateKey: payload.keyPem};
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'make_cert');
+      });
+    case 'httpInit':
+      if (typeof transport.httpInit !== 'function') break;
+      return transport.httpInit(params[0], params[1], params[2]).then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'HTTP initialization');
+        if (typeof payload.code !== 'number' || !isFinite(payload.code) || payload.code !== 0) {
+          var initError = new Error('Native WMP HTTP identity initialization was rejected.');
+          initError.nativePayload = payload;
+          throw normalizeMoonlightBackendError(initError, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init');
+        }
+        return payload;
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http_init');
+      });
+    case 'openUrl':
+      if (typeof transport.openUrl !== 'function') break;
+      return transport.openUrl(params[0], params[1], params[3], params[4]).then(function(response) {
+        return decodeNativeWmpHttpResponse(response, params[2] === true);
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url');
+      });
+    case 'pair':
+      if (typeof transport.pair !== 'function') break;
+      return transport.pair(params[0], params[1], params[2], params[3]).then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'host pairing');
+        if (typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) {
+          var missingPairCertificateError = new Error(
+            typeof payload.message === 'string' ? payload.message :
+            (typeof payload.detail === 'string' ? payload.detail :
+            'Native WMP pairing returned no server certificate.'));
+          missingPairCertificateError.nativePayload = payload;
+          if (typeof payload.code === 'number' && isFinite(payload.code)) {
+            missingPairCertificateError.code = payload.code;
+          }
+          throw normalizeMoonlightBackendError(missingPairCertificateError,
+            'HTTP_REQUEST_FAILED', 'WMP', 'pair');
+        }
+        return payload.serverCertPem;
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'HTTP_REQUEST_FAILED', 'WMP', 'pair');
+      });
+    case 'STUN':
+      if (typeof transport.stun !== 'function') break;
+      return transport.stun().then(function(response) {
+        var payload = nativeTransportResponsePayload(response, 'STUN lookup');
+        return payload.address || '';
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'stun');
+      });
+    case 'wakeOnLan':
+      if (typeof transport.wakeOnLan !== 'function') break;
+      return transport.wakeOnLan(params[0]).then(function(response) {
+        nativeTransportResponsePayload(response, 'Wake-on-LAN');
+        return true;
+      }).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'wake_on_lan');
+      });
+    case 'cancelRequest':
+      if (typeof transport.cancelRequest !== 'function') break;
+      return transport.cancelRequest().catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'cancel_request');
+      });
+    case 'setSurroundUpmixEnabled':
+      if (typeof transport.setSurroundUpmixEnabled !== 'function') break;
+      return transport.setSurroundUpmixEnabled(params[0] === true || params[0] === 1).catch(function(error) {
+        throw normalizeMoonlightBackendError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'set_surround_upmix_enabled');
+      });
+    default:
+      return Promise.reject(normalizeMoonlightBackendError(
+        new Error('No native-only handler is registered for operation: ' + method),
+        'BACKEND_UNAVAILABLE', 'WMP', method));
+  }
+
+  return Promise.reject(normalizeMoonlightBackendError(
+    new Error('Native WMP does not implement operation: ' + method),
+    'BACKEND_UNAVAILABLE', 'WMP', method));
+}
+
 var sendMessage = function(method, params) {
+  params = params || [];
+  if (method === 'openUrl') {
+    var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(params[0]);
+    params = [params[0], params[1], params[2] === true,
+      httpProfile.connectTimeoutMs, httpProfile.requestTimeoutMs];
+  }
+  if (isNativeOnlyBackendRequired()) {
+    var nativeResult = dispatchNativeOnlyMessage(method, params);
+    if (nativeResult !== null) return nativeResult;
+  }
+
   if (SyncFunctions[method]) {
     if (method === 'startRequest') {
       // A new session has not crossed the startup success boundary yet.
@@ -2393,59 +2601,63 @@ var sendMessage = function(method, params) {
       _queuedPairing.canceled = true;
     }
     return new Promise(function(resolve, reject) {
-      const ret = SyncFunctions[method](...params);
-      if (ret.type === "resolve") {
-        resolve(ret.ret);
-      } else {
-        reject(ret.ret);
+      try {
+        const ret = SyncFunctions[method](...params);
+        if (ret.type === "resolve") {
+          resolve(ret.ret);
+        } else {
+          var fallbackCode = method === 'makeCert' || method === 'httpInit'
+            ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'ENGINE_LOAD_FAILED';
+          reject(normalizeMoonlightBackendError(ret.ret, fallbackCode, 'WASM', method));
+        }
+      } catch (error) {
+        reject(normalizeMoonlightBackendError(error,
+          method === 'makeCert' || method === 'httpInit'
+            ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'ENGINE_LOAD_FAILED', 'WASM', method));
       }
     });
   } else if (method === 'openUrl') {
-    // We MUST enforce the timeout in JavaScript because Emscripten's libcurl wrapper
-    // completely ignores native timeouts (e.g., CURLOPT_CONNECTTIMEOUT) and relies on
-    // the browser's native XHR timeout, which can take up to 1 minute.
-    var timeout_ms = params[3] || 0;
+    // Match WMP: the JS watchdog uses the same request deadline as libcurl.
+    // Reject the caller on expiry, cancel the native request, but keep the
+    // HTTP queue locked until the native callback confirms the operation ended.
 
     return new Promise(function(resolve, reject) {
       _httpLock = _httpLock.catch(function() {}).then(function() {
-        return new Promise(function(innerResolve, innerReject) {
-          var isFinished = false;
-          var timeoutId = null;
-          var url = params[0];
-
-          if (timeout_ms > 0) {
-            timeoutId = setTimeout(function() {
-              if (!isFinished) {
-                isFinished = true;
-                console.warn('%c[messages.js, sendMessage]', 'color: gray;', 'Warning: HTTPS request timed out, canceling C++ HTTP request for URL:', url);
-                SyncFunctions['cancelRequest']();
-                reject(-1); // GS_FAILED
-                innerResolve();
-              }
-            }, timeout_ms);
-          }
-
+        return new Promise(function(innerResolve) {
           const id = callbacks_ids++;
+          const timeoutMs = Number(params[4]);
+          var timeoutId = timeoutMs > 0 ? window.setTimeout(function() {
+            reject(normalizeMoonlightBackendError(
+              new Error('open_url response timed out'),
+              'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
+            try {
+              SyncFunctions['cancelRequest']();
+            } catch (cancelError) {
+              console.warn('[messages.js, openUrl] HTTP cancellation after timeout failed:', cancelError);
+            }
+          }, timeoutMs) : null;
+
           callbacks[id] = {
             'resolve': function(msg) {
-              if (!isFinished) {
-                isFinished = true;
-                if (timeoutId) clearTimeout(timeoutId);
-                resolve(msg);
-              }
+              if (timeoutId !== null) window.clearTimeout(timeoutId);
+              resolve(msg);
               innerResolve();
             },
             'reject': function(err) {
-              if (!isFinished) {
-                isFinished = true;
-                if (timeoutId) clearTimeout(timeoutId);
-                reject(err);
-              }
+              if (timeoutId !== null) window.clearTimeout(timeoutId);
+              reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
               innerResolve();
             }
           };
 
-          AsyncFunctions['openUrl'](id, ...params);
+          try {
+            AsyncFunctions['openUrl'](id, ...params);
+          } catch (error) {
+            delete callbacks[id];
+            if (timeoutId !== null) window.clearTimeout(timeoutId);
+            reject(normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch'));
+            innerResolve();
+          }
         });
       });
     });
@@ -2475,24 +2687,40 @@ var sendMessage = function(method, params) {
               innerResolve(); // Unlock the JS queue
             },
             'reject': function(err) {
-              reject(err);
+              reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'pair'));
               innerResolve(); // Unlock the JS queue
             }
           };
 
-          AsyncFunctions['pair'](id, ...params);
+          try {
+            AsyncFunctions['pair'](id, ...params);
+          } catch (dispatchError) {
+            delete callbacks[id];
+            reject(normalizeMoonlightBackendError(dispatchError,
+              'HTTP_REQUEST_FAILED', 'WASM', 'pair-dispatch'));
+            innerResolve();
+          }
         });
       });
     });
   } else {
     return new Promise(function(resolve, reject) {
       const id = callbacks_ids++;
+      var fallbackCategory = method === 'makeCert' || method === 'httpInit'
+        ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'BACKEND_UNAVAILABLE';
       callbacks[id] = {
         'resolve': resolve,
-        'reject': reject
+        'reject': function(error) {
+          reject(normalizeMoonlightBackendError(error, fallbackCategory, 'WASM', method));
+        }
       };
 
-      AsyncFunctions[method](id, ...params);
+      try {
+        AsyncFunctions[method](id, ...params);
+      } catch (dispatchError) {
+        delete callbacks[id];
+        reject(normalizeMoonlightBackendError(dispatchError, fallbackCategory, 'WASM', method + '-dispatch'));
+      }
     });
   }
 }
@@ -2509,6 +2737,16 @@ var handlePromiseMessage = function(callbackId, type, msg) {
  * @return {void}
  */
 function handleMessage(msg) {
+  if (msg.indexOf('NetworkTestProgressMsg: ') === 0) {
+    var networkTestMessage = msg.substring('NetworkTestProgressMsg: '.length);
+    var networkTestSeparator = networkTestMessage.indexOf('|');
+    if (networkTestSeparator > 0 && typeof window.handleNetworkTestProgress === 'function') {
+      window.handleNetworkTestProgress(
+        networkTestMessage.substring(0, networkTestSeparator),
+        networkTestMessage.substring(networkTestSeparator + 1));
+    }
+    return;
+  }
   // Avoid console I/O for recurring statistics messages, especially when their overlay is hidden.
   if (msg.indexOf('StatMsg: ') !== 0 &&
       msg.indexOf('StatsSessionInfoMsg: ') !== 0 &&
@@ -2561,10 +2799,12 @@ function handleMessage(msg) {
     window._activeStreamingEngineConfirmed = false;
     // Reset the native gamepad's local mouse mode even if polling has already
     // stopped; it must never leak into the next streaming session.
-    if (window._activeStreamingEngine !== 'ESPLUSPLAYER' &&
-        typeof Module !== 'undefined' &&
-        typeof Module._resetGamepadMouseEmulation === 'function') {
-      Module._resetGamepadMouseEmulation();
+    if (!isNativeOnlyBackendRequired()) {
+      if (window._activeStreamingEngine !== 'ESPLUSPLAYER' &&
+          typeof Module !== 'undefined' &&
+          typeof Module._resetGamepadMouseEmulation === 'function') {
+        Module._resetGamepadMouseEmulation();
+      }
     }
     window._esplusActiveAudioCodec = null;
     window._wmpActiveSessionId = 0;
@@ -2744,17 +2984,20 @@ function handleMessage(msg) {
           return;
         }
 
-        // stop_session acknowledges the request, but the native service and
-        // supervisor must both disappear before Moonlight exits.
+        // A direct Smart Hub launch ends Moonlight itself. If WMP was promoted
+        // to app-lifetime ownership on Tizen 5.x, explicitly tear it down now.
+        var shutdownOperation =
+          typeof window.ESPlusPlayerTransport.isApplicationBackendActive === 'function' &&
+          window.ESPlusPlayerTransport.isApplicationBackendActive() &&
+          typeof window.ESPlusPlayerTransport.shutdownApplicationBackend === 'function'
+            ? window.ESPlusPlayerTransport.shutdownApplicationBackend()
+            : window.ESPlusPlayerTransport.waitForTermination(5000);
         try {
-          withOperationTimeout(
-            window.ESPlusPlayerTransport.waitForTermination(5000),
-            6000,
-            'WMP service shutdown'
-          ).then(finishDirectLaunch, function(failedWmpShutdown) {
-            console.error('%c[messages.js, handleMessage]', 'color: gray;', 'WMP service or supervisor did not terminate before direct Smart Hub exit:', failedWmpShutdown);
-            finishDirectLaunch();
-          });
+          withOperationTimeout(shutdownOperation, 6000, 'WMP service shutdown')
+            .then(finishDirectLaunch, function(failedWmpShutdown) {
+              console.error('%c[messages.js, handleMessage]', 'color: gray;', 'WMP service or supervisor did not terminate before direct Smart Hub exit:', failedWmpShutdown);
+              finishDirectLaunch();
+            });
         } catch (failedWmpShutdown) {
           console.error('%c[messages.js, handleMessage]', 'color: gray;', 'Could not wait for WMP service termination before direct Smart Hub exit:', failedWmpShutdown);
           finishDirectLaunch();
@@ -2812,7 +3055,7 @@ function handleMessage(msg) {
       };
 
       if (typeof showStreamTransitionBackground === 'function') {
-        showStreamTransitionBackground(showDirectClosingTransition, false, true);
+        showStreamTransitionBackground(showDirectClosingTransition, false, true, true);
       } else {
         var directTransitionLayer = document.getElementById('stream-transition-layer');
         if (directTransitionLayer) directTransitionLayer.style.display = 'block';
@@ -2914,9 +3157,7 @@ function handleMessage(msg) {
           ? t('The connection was interrupted because a keyframe was lost during reception. Video packets had arrived, but the client could not assemble a complete keyframe (IDR frame).')          : transitionStatusMessage));
     var streamErrorApiMessage = streamVideoTrackAddApiMessage || streamAudioTrackAddApiMessage ||
       streamMediaPipelineApiMessage || streamApiMessage || streamVideoTrackCloseApiMessage || null;
-    // Keep the ESPlusPlayer engine and failing startup stage identifiable in the dialog,
-    // while leaving the full ML-ERROR record exclusively in DEBUG_MODE logs.
-    streamErrorApiMessage = formatESPlusPlayerStartupDiagnostic(streamErrorApiMessage);
+    // Preserve the backend diagnostic verbatim for the dialog's technical-details field.
     console.info('[stream]', 'Stream ended. Error code: ' + errorCode +
       (hasStreamError ? ' — ' + streamErrorDialogMessage : ''));
     if (typeof logStreamModeClosing === 'function') logStreamModeClosing();
@@ -2958,7 +3199,7 @@ function handleMessage(msg) {
     $('#loadingSpinnerTitle').text(t('Closing %1$s...', activeStreamAppName));
     $('#loadingSpinnerMessage').text(transitionStatusMessage);
     if (typeof showStreamTransitionBackground === "function") {
-      showStreamTransitionBackground(beginClosingOperations, true, true);
+      showStreamTransitionBackground(beginClosingOperations, true, true, true);
     } else {
       var fallbackTransitionLayer = document.getElementById('stream-transition-layer');
       if (fallbackTransitionLayer) fallbackTransitionLayer.style.display = 'block';
@@ -3229,18 +3470,21 @@ function handleMessage(msg) {
       }
 
       if (isWmpStream && typeof window.ESPlusPlayerTransport.releaseSession === 'function') {
+        var wmpBelongsToApplication = typeof window.ESPlusPlayerTransport.isApplicationBackendActive === 'function' &&
+          window.ESPlusPlayerTransport.isApplicationBackendActive();
         sequence = sequence.then(function() {
           return runClosingStep('WMP session release', t('Stopping WMP service...'), function() {
             return window.ESPlusPlayerTransport.releaseSession();
           }, 60000);
         }).then(function() {
+          if (wmpBelongsToApplication) return null;
           return runClosingStep('WMP service shutdown', t('Stopping WMP service...'), function() {
             return window.ESPlusPlayerTransport.waitForTermination(5000);
           }, 6000);
         }).then(function() {
-          // Native WMP is now gone. All subsequent host refresh and Apps-grid
-          // work belongs to the Web UI and must use its existing WASM transport.
-          if (api) api._useNativeWmpStreamHttp = false;
+          // A Tizen 5.x application-lifetime backend remains available for
+          // ordinary Moonlight host operations after the stream has ended.
+          if (!wmpBelongsToApplication && api) api._useNativeWmpStreamHttp = false;
         });
       }
 
@@ -3641,8 +3885,12 @@ function handleMessage(msg) {
         !Array.isArray(layoutContract.indicators) ||
         layoutContract.indicators.join('|') !== 'slowOpus|engine|emss|wmp|h264|hevc|av1|hdr|opus|dd|ddplus|pcm|harddec|softdec|stereo|51|71|wifi|eth|game' ||
         !Array.isArray(layoutContract.graphs) ||
-        layoutContract.graphs.join('|') !== (layoutContract.captureTimingSupported
-          ? 'network|hostLatency|captureTiming' : 'network|hostLatency') ||
+        layoutContract.graphs.join('|') !== (
+          'network' +
+          (performanceStatsHostUsageStatsEnabled ? '|hostLatency' : '') +
+          (performanceStatsHostUsageStatsEnabled && layoutContract.captureTimingSupported
+            ? '|captureTiming' : '')
+        ) ||
         !Array.isArray(layoutContract.auxiliary) ||
         layoutContract.auxiliary.join('|') !== 'separatorBeforeFramesMissing|encryptionStatus') return;
     performanceStatsLayoutContract = layoutContract;
@@ -3664,7 +3912,7 @@ function handleMessage(msg) {
       performanceStatsPendingSessionInfo = null;
       var initialSlowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
       if (initialSlowOpusIndicator) {
-        initialSlowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+        initialSlowOpusIndicator.style.display = window._slowOpusDecoderActive ? 'table' : 'none';
       }
     }
     if (performanceStatsPendingFirstReveal) {
@@ -3699,7 +3947,7 @@ function handleMessage(msg) {
         performanceStatsPendingSessionInfo = null;
         var slowOpusIndicator = document.querySelector('#performance-stats .performance-stats-slow-opus');
         if (slowOpusIndicator) {
-          slowOpusIndicator.style.visibility = window._slowOpusDecoderActive ? 'visible' : 'hidden';
+          slowOpusIndicator.style.display = window._slowOpusDecoderActive ? 'table' : 'none';
         }
       } else {
         return;
@@ -3739,7 +3987,8 @@ function handleMessage(msg) {
       }
     }
   } else if (msg.indexOf('HostLatencyMsg: ') === 0) {
-    if (!performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
+    if (performanceStatsHostUsageStatsEnabled &&
+        !performanceStatsStreamTerminated && performanceStatsCollectionRequested) {
       handlePerformanceStatsHostLatencyMessage(msg);
     }
   } else if (msg.indexOf('HardwareMetricsMsg: ') === 0) {

@@ -12,8 +12,8 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
         end = UTILS.index("// Called every few seconds to poll the server", start)
         refresh = UTILS[start:end]
-        rejection = refresh.index("if (error == -101)")
-        server_pin_mismatch = refresh.index("} else if (error == -100)", rejection)
+        rejection = refresh.index("if (getMoonlightBackendErrorCode(error) === -101)")
+        server_pin_mismatch = refresh.index("} else if (getMoonlightBackendErrorCode(error) === -100)", rejection)
         rejected_branch = refresh[rejection:server_pin_mismatch]
         self.assertIn("this.paired = false;", rejected_branch)
         self.assertIn("this.online = true;", rejected_branch)
@@ -26,7 +26,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
         end = UTILS.index("// Called every few seconds to poll the server", start)
         refresh = UTILS[start:end]
-        mismatch = refresh.index("} else if (error == -100)")
+        mismatch = refresh.index("} else if (getMoonlightBackendErrorCode(error) === -100)")
         rejection = refresh.index("return Promise.reject(error);", mismatch)
         mismatch_branch = refresh[mismatch:rejection]
         self.assertNotIn("this.paired = false;", mismatch_branch)
@@ -41,16 +41,18 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertIn("#define GS_CLIENT_CERT_REJECTED -101", errors)
 
     def test_address_selection_preserves_certificate_mismatch(self):
-        self.assertIn("var rejectedClientCertificateAddress = null;", UTILS)
-        self.assertIn("if (error == -101) rejectedClientCertificateAddress = addr;", UTILS)
-        self.assertIn("onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED", UTILS)
-        self.assertIn("onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH", UTILS)
+        self.assertIn("var rejectedClientCertificate = null;", UTILS)
+        self.assertIn("if (code === -101) rejectedClientCertificate = failure;", UTILS)
+        self.assertIn("if (code === -100) serverCertificateMismatch = failure;", UTILS)
+        self.assertIn("onFailure(selectedFailure.error, selectedFailure.address, candidateFailures);", UTILS)
+        self.assertIn("var candidateFailures = [];", UTILS)
+        self.assertIn("candidateFailures.push(failure);", UTILS)
 
     def test_poll_does_not_duplicate_centralized_pairing_state_update(self):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
-        mismatch = poll.index("if (error == -101 || error == -100)")
+        mismatch = poll.index("if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100)")
         offline = poll.index("} else {", mismatch)
         mismatch_branch = poll[mismatch:offline]
         self.assertNotIn("this.paired =", mismatch_branch)
@@ -61,7 +63,7 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = UTILS.index("this.selectServerAddress(function(successfulAddress)")
         end = UTILS.index("  // Initially pings the server", start)
         poll = UTILS[start:end]
-        failure = poll[poll.index("} else {", poll.index("if (error == -101 || error == -100)")):]
+        failure = poll[poll.index("} else {", poll.index("if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100)")):]
         self.assertIn("this._consecutivePollFailures++;", failure)
         self.assertIn("this.online = false;", failure)
         self.assertNotIn("this._memCachedApplist = null;", failure)
@@ -79,7 +81,8 @@ class HostPairingRevocationTests(unittest.TestCase):
         start = PLATFORM.index("cycle.initializationPromise = initialStatusPromise.then")
         end = PLATFORM.index("}).then(function() {", start)
         initial_refresh = PLATFORM[start:end]
-        self.assertIn("if (failedRefreshInfo == -101 || failedRefreshInfo == -100)", initial_refresh)
+        self.assertIn("var failedRefreshCode = window.MoonlightBackendErrors", initial_refresh)
+        self.assertIn("if (failedRefreshCode === -101 || failedRefreshCode === -100)", initial_refresh)
         self.assertIn("refreshServerInfoSucceeded = true;", initial_refresh)
         self.assertNotIn("host.paired =", initial_refresh)
         self.assertNotIn("host.online =", initial_refresh)
@@ -100,12 +103,68 @@ class HostPairingRevocationTests(unittest.TestCase):
         self.assertNotIn("this.refreshServerInfo()", pair)
         self.assertNotIn("if (this.paired && this.ppkstr)", pair)
         self.assertIn("this._openUrlWithTimeout(publicServerInfoUrl, null)", pair)
-        self.assertIn("this.ppkstr = newPpkstr;", pair)
         self.assertIn("newPpkstr, false, 5000", pair)
-        self.assertLess(pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)"),
-                        pair.index("sendMessage('pair'"))
+        self.assertIn("this.ppkstr = null;", pair)
+        self.assertIn("this.paired = false;", pair)
+        self.assertIn("this.ppkstr = newPpkstr;", pair)
+        self.assertLess(pair.index("this.ppkstr = null;"),
+                        pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)"))
         self.assertLess(pair.index("sendMessage('pair'"),
                         pair.index("this.ppkstr = newPpkstr;"))
+        self.assertLess(pair.index("var pairingSucceeded = $xml.find('paired').html() == '1';"),
+                        pair.index("this.ppkstr = newPpkstr;"))
+
+    def test_pairing_invalidates_and_persists_removal_of_old_server_pin_before_network_io(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        invalidate = pair.index("this.ppkstr = null;")
+        public_info = pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)")
+        self.assertLess(pair.index("this._pairingInProgress = true;"), invalidate)
+        self.assertLess(invalidate, public_info)
+        self.assertLess(pair.index("this.paired = false;"), public_info)
+        self.assertLess(pair.index("saveHosts();"), public_info)
+
+    def test_pairing_waits_for_persisted_pin_invalidation_before_network_io(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        persist = pair.index("var hostTrustInvalidation = typeof saveHosts === 'function'")
+        wait_for_persist = pair.index("Promise.resolve(hostTrustInvalidation)")
+        public_info = pair.index("this._openUrlWithTimeout(publicServerInfoUrl, null)")
+        self.assertLess(persist, wait_for_persist)
+        self.assertLess(wait_for_persist, public_info)
+        index_source = (ROOT / "wasm/platform/index.js").read_text(encoding="utf-8")
+        self.assertIn("function saveHosts() {\n  return storeData('hosts', hosts, null);", index_source)
+
+    def test_new_server_pin_is_committed_only_after_successful_pair_challenge(self):
+        start = UTILS.index("pair: function(randomNumber)")
+        end = UTILS.index("  sendWOL: function()", start)
+        pair = UTILS[start:end]
+        success = pair.index("var pairingSucceeded = $xml.find('paired').html() == '1';")
+        commit_pin = pair.index("this.ppkstr = newPpkstr;")
+        self.assertLess(success, commit_pin)
+        self.assertIn("throw new Error('Host rejected the new pairing challenge.');", pair)
+        self.assertIn("}).finally(function() {", pair)
+        self.assertIn("this._pairingInProgress = false;", pair)
+
+    def test_stale_status_refresh_and_polling_cannot_restore_previous_pairing_state(self):
+        refresh_start = UTILS.index("refreshServerInfoAtAddress: function(givenAddress)")
+        refresh_end = UTILS.index("// Called every few seconds to poll the server", refresh_start)
+        refresh = UTILS[refresh_start:refresh_end]
+        self.assertIn("if (this._pairingInProgress)", refresh)
+        self.assertIn("pairingGeneration !== this._pairingGeneration", refresh)
+        self.assertIn("if (!this._pairingInProgress) {", UTILS)
+        poll_start = UTILS.index("pollServer: function(onComplete)")
+        poll_end = UTILS.index("// Initially pings the server", poll_start)
+        poll = UTILS[poll_start:poll_end]
+        self.assertIn("if (this._pairingInProgress)", poll)
+        self.assertIn("pollPairingGeneration !== this._pairingGeneration", poll)
+
+    def test_pairing_lifecycle_flags_are_not_serialized_with_host_records(self):
+        self.assertIn("Object.defineProperty(this, '_pairingInProgress'", UTILS)
+        self.assertIn("Object.defineProperty(this, '_pairingGeneration'", UTILS)
+        self.assertIn("configurable: true, enumerable: false", UTILS)
 
 if __name__ == "__main__":
     unittest.main()

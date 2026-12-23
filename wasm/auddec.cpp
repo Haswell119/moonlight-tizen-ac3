@@ -44,6 +44,7 @@ static std::vector<std::vector<uint8_t>> s_EncodedDolbyPackets;
 static int s_OpusDolbyTranscodeErrors = 0;
 static std::vector<int16_t> s_DolbyPcm;
 static bool s_OpusPcmDecoderInitialized = false;
+static bool s_WebAudioFfmpegDecoderInitialized = false;
 static int s_DolbyDecodeErrors = 0;
 
 // Audio backend rendering the stream, latched when the audio stream is initialized so that
@@ -81,7 +82,6 @@ static float s_AudioSlots[kAudioSlotCount][kAudioSlotElements];
 static int s_AudioSlotIndex = 0;
 
 // Interleaved samples of the frame that is being decoded, before it is split per channel
-static opus_int16 s_AudioPcm[kAudioSlotElements];
 
 // Index of the next frame handed to the scheduler, which reports the frames that never made
 // it to the main thread as gaps in its statistics
@@ -203,52 +203,38 @@ static void AppendOpusPassthroughPacket(samsung::wasm::ElementaryMediaTrack* tra
   }
 }
 
-static void DecodeAndScheduleFrame(OpusMSDecoder* decoder, const unsigned char* sampleData, int sampleLength) {
-  // Check if the Opus decoder failed to be created for this streaming session
-  if (!decoder) {
-    return;
-  }
+static void DecodeAndScheduleFrame(const unsigned char* sampleData, int sampleLength) {
+  if (!s_WebAudioFfmpegDecoderInitialized || sampleData == nullptr || sampleLength <= 0) return;
 
-  // Decode the incoming audio packet using Opus decoder. The whole slot is offered to the
-  // decoder rather than the negotiated frame size, so a packet that carries more audio than
-  // the RTSP negotiation announced is still decoded instead of being rejected.
-  int decodeLen = opus_multistream_decode(
-    decoder, sampleData, sampleLength,
-    s_AudioPcm, kAudioSlotStride, 0
-  );
-
-  // Check if audio decoding failed
-  if (decodeLen <= 0) {
-    // Report the rejected packets in batches, as logging every one of them from the audio
-    // thread would cost more time than decoding them
+  int decodeLen = 0;
+  if (!s_DolbyDecoder.Decode(sampleData, sampleLength, s_DolbyPcm, decodeLen)) {
     if (++s_AudioDecodeErrors % 100 == 1) {
-      MoonlightInstance::ClLogMessage("The Opus decoder rejected %d audio packets, last with error %d\n",
-        s_AudioDecodeErrors, decodeLen);
+      MoonlightInstance::ClLogMessage("FFmpeg libopus decoder rejected %d Web Audio packets\n",
+        s_AudioDecodeErrors);
     }
     return;
   }
+  if (decodeLen <= 0) return;
+  if (decodeLen > static_cast<int>(kAudioSlotStride) ||
+      s_DolbyPcm.size() != static_cast<size_t>(decodeLen) * s_channelCount) {
+    MoonlightInstance::ClLogMessage(
+      "FFmpeg libopus decoder returned an invalid Web Audio frame (%d samples, %zu PCM values, %zu channels)\n",
+      decodeLen, s_DolbyPcm.size(), s_channelCount);
+    ++s_AudioDecodeErrors;
+    return;
+  }
 
-  // Take the next slot of the pool so the scheduler still has time to read the previous ones
   float* slot = s_AudioSlots[s_AudioSlotIndex];
-
-  // Split the interleaved samples per channel and scale them to the -1.0 to 1.0 range that
-  // the Web Audio API expects, so the main thread only has to copy them out of the heap
   for (size_t channel = 0; channel < s_channelCount; channel++) {
     float* output = slot + channel * kAudioSlotStride;
     for (int sample = 0; sample < decodeLen; sample++) {
-      output[sample] = s_AudioPcm[sample * s_channelCount + channel] / 32768.0f;
+      output[sample] =
+        s_DolbyPcm[static_cast<size_t>(sample) * s_channelCount + channel] / 32768.0f;
     }
   }
 
-  // Advance to the next slot only once a frame was written, so a failed decode does not
-  // consume the protection window that the already scheduled frames rely on
   s_AudioSlotIndex = (s_AudioSlotIndex + 1) % kAudioSlotCount;
-
-  // Number this frame so the scheduler can report the ones that never reached the main thread
   int sequence = s_AudioSequence++;
-
-  // Hand the decoded samples to the audio scheduler running on the main thread. This is
-  // asynchronous, so the audio thread is never blocked waiting on the browser event loop.
   MAIN_THREAD_ASYNC_EM_ASM({
     if (typeof window['_audReceiveFrame'] === 'function') {
       window['_audReceiveFrame']($0, $1, $2, $3, $4, $5);
@@ -369,30 +355,32 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
   // Decode the host's Opus channel count unchanged, then resample/remap to
   // the channel layout registered with EMSS.
   s_OpusPcmDecoderInitialized = false;
-  if (s_AudioBackend == AudioBackend::Emss &&
-      (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
-       (g_Instance->m_AudioPlaybackMode == "WMP_MOONLIGHT_PCM" &&
-        !g_Instance->m_OpticalOutputEnabled))) {
+  if (s_AudioBackend == AudioBackend::WebAudio ||
+      (s_AudioBackend == AudioBackend::Emss &&
+       (g_Instance->m_AudioPlaybackMode == "EMSS_OPUS_SOFTWARE" ||
+        (g_Instance->m_AudioPlaybackMode == "WMP_MOONLIGHT_PCM" &&
+         !g_Instance->m_OpticalOutputEnabled)))) {
     const int inputChannels = opusConfig->channelCount;
     const std::string& selectedLayout = g_Instance->m_DolbyChannelLayout;
+    // Web Audio preserves the negotiated Opus channel layout; EMSS uses the selected layout.
     DolbyOpusOutputLayout outputLayout = DolbyOpusOutputLayout::Discrete;
     int outputChannels = inputChannels;
-    if (selectedLayout == "Stereo") {
+    if (s_AudioBackend == AudioBackend::Emss && selectedLayout == "Stereo") {
       outputLayout = DolbyOpusOutputLayout::Stereo;
       outputChannels = 2;
-    } else if (selectedLayout == "Surround") {
+    } else if (s_AudioBackend == AudioBackend::Emss && selectedLayout == "Surround") {
       outputLayout = DolbyOpusOutputLayout::Surround;
       outputChannels = 3;
-    } else if (selectedLayout == "3_1") {
+    } else if (s_AudioBackend == AudioBackend::Emss && selectedLayout == "3_1") {
       outputLayout = DolbyOpusOutputLayout::ThreeOne;
       outputChannels = 4;
-    } else if (selectedLayout == "Normal") {
+    } else if (s_AudioBackend == AudioBackend::Emss && selectedLayout == "Normal") {
       outputLayout = DolbyOpusOutputLayout::FiveOne;
       outputChannels = 6;
-    } else if (selectedLayout == "Back") {
+    } else if (s_AudioBackend == AudioBackend::Emss && selectedLayout == "Back") {
       outputLayout = DolbyOpusOutputLayout::FiveOneBack;
       outputChannels = 6;
-    } else if (selectedLayout == "7_1") {
+    } else if (s_AudioBackend == AudioBackend::Emss && selectedLayout == "7_1") {
       outputLayout = DolbyOpusOutputLayout::SevenOne;
       outputChannels = 8;
     }
@@ -409,13 +397,17 @@ int MoonlightInstance::AudDecInit(int audioConfiguration, POPUS_MULTISTREAM_CONF
         "(%d input, %d output channels)\n", inputChannels, outputChannels);
       return -1;
     }
-    s_OpusPcmDecoderInitialized = true;
-    g_Instance->m_OpusSoftwareDecode.store(true, std::memory_order_release);
+    s_OpusPcmDecoderInitialized = s_AudioBackend == AudioBackend::Emss;
+    s_WebAudioFfmpegDecoderInitialized = s_AudioBackend == AudioBackend::WebAudio;
+    if (s_OpusPcmDecoderInitialized) {
+      g_Instance->m_OpusSoftwareDecode.store(true, std::memory_order_release);
+    }
     s_DolbyPcm.clear();
     s_DolbyDecodeErrors = 0;
-    ClLogMessage("Initialized FFmpeg Opus software decoder "
-      "(%d input -> %d output channels, 48 kHz PCM)\n",
-      inputChannels, outputChannels);
+    ClLogMessage("Initialized FFmpeg libopus decoder "
+      "(%d input -> %d output channels, 48 kHz PCM; backend=%s)\n",
+      inputChannels, outputChannels,
+      s_AudioBackend == AudioBackend::WebAudio ? "WebAudio" : "EMSS");
   } else {
     g_Instance->m_OpusDecoder = opus_multistream_decoder_create(
       opusConfig->sampleRate, opusConfig->channelCount,
@@ -483,6 +475,7 @@ void MoonlightInstance::AudDecCleanup(void) {
   s_DolbyDecoder.Cleanup();
   s_DolbyPcm.clear();
   s_OpusPcmDecoderInitialized = false;
+  s_WebAudioFfmpegDecoderInitialized = false;
   if (g_Instance != nullptr)
     g_Instance->m_OpusSoftwareDecode.store(false, std::memory_order_release);
   if (g_Instance != nullptr) {
@@ -513,7 +506,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-    g_Instance->m_AudioBytesReceived.fetch_add(static_cast<uint64_t>(sampleLength), std::memory_order_relaxed);
+    SaturatingAtomicAdd(g_Instance->m_AudioBytesReceived, static_cast<uint32_t>(sampleLength));
   }
 
   // Discard the audio packet without decoding it when the audio output is disabled
@@ -645,8 +638,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       deliveredEncodedPacket = true;
       if (collectPerformanceStats &&
           g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-        g_Instance->m_AudioBytesOutput.fetch_add(
-          static_cast<uint64_t>(encodedPacket.size()), std::memory_order_relaxed);
+        SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput, static_cast<uint32_t>(encodedPacket.size()));
       }
       s_pktPts += encodedFrameDuration;
       s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + encodedFrameDuration;
@@ -655,6 +647,13 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     if (deliveredEncodedPacket) {
       AudDecCompleteSurroundUpmixRequestForPacket(upmixCallbackId, true);
     }
+    return;
+  }
+
+  // Web Audio uses FFmpeg libopus too, preserving the negotiated channel layout.
+  // Its decoded PCM goes to the browser scheduler, not the EMSS elementary track.
+  if (s_AudioBackend == AudioBackend::WebAudio) {
+    DecodeAndScheduleFrame(reinterpret_cast<unsigned char*>(sampleData), sampleLength);
     return;
   }
 
@@ -699,15 +698,6 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
     s_DolbyDecodeErrors = 0;
     s_pktPts = packetPts + decodedDuration;
     s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + decodedDuration;
-    return;
-  }
-
-  // Check if the Web Audio backend is rendering this streaming session
-  if (s_AudioBackend == AudioBackend::WebAudio) {
-    // Decode the audio packet and schedule it for playback on the main thread
-    DecodeAndScheduleFrame(g_Instance->m_OpusDecoder,
-      reinterpret_cast<unsigned char*>(sampleData), sampleLength
-    );
     return;
   }
 

@@ -42,6 +42,20 @@ namespace MoonlightWmpHost
         [DllImport("libc", SetLastError = true)]  private static extern int    mprotect(IntPtr addr, UIntPtr length, int prot);
         [DllImport("libc", SetLastError = true)]  private static extern int    munmap(IntPtr addr, UIntPtr length);
         [DllImport("libc", SetLastError = true)]  private static extern int    syscall(int number, IntPtr start, IntPtr end, int flags);
+        [DllImport("libc", SetLastError = true)]  private static extern int    getrlimit(int resource, out RLimit limits);
+        [DllImport("libc", SetLastError = true)]  private static extern int    mlock(IntPtr addr, UIntPtr length);
+        [DllImport("libc", SetLastError = true)]  private static extern int    munlock(IntPtr addr, UIntPtr length);
+
+        private const int RLIMIT_MEMLOCK = 8;                       // Linux ARM
+        private const uint RLIM_INFINITY = 0xFFFFFFFF;
+
+        // On the 32-bit ARM ABI, rlim_t is unsigned long (32 bits).
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RLimit
+        {
+            public uint Current;
+            public uint Maximum;
+        }
         [DllImport("libc")]                       private static extern int    sysconf(int name);
         [DllImport("libdl.so.2", SetLastError = true)]  private static extern IntPtr dlopen(string filename, int flags);
         [DllImport("libdl.so.2")]                       private static extern IntPtr dlsym(IntPtr handle, string symbol);
@@ -66,6 +80,65 @@ namespace MoonlightWmpHost
 
         // Address of a defined symbol: SHN_ABS values are absolute, all others move with the image.
         private static IntPtr SymAddr(long bias, ushort shndx, uint value) => shndx == SHN_ABS ? Ptr(value) : Ptr(bias + value);
+
+        // Best-effort mlock: never raise the process limit and never make loading
+        // depend on a memory-locking privilege that may be unavailable on Tizen.
+        private static bool TryLockExecutablePages(IntPtr start, UIntPtr length)
+        {
+            RLimit limits;
+            if (getrlimit(RLIMIT_MEMLOCK, out limits) != 0) return false;
+
+            ulong bytes = length.ToUInt64();
+            if (limits.Current != RLIM_INFINITY && bytes > limits.Current) return false;
+            return mlock(start, length) == 0;
+        }
+
+        // Touch one byte in every readable executable page before cache maintenance.
+        // ARM's cache-maintenance fault path can return EFAULT for a page-aging fault
+        // even when the target VMA is read-only; mlock, when available, mitigates that
+        // case by keeping the range resident.
+        private static void TouchExecutablePages(long start, long end)
+        {
+            long pageEnd = PageUp(end);
+            for (long page = PageDown(start); page < pageEnd; page += Page)
+                Marshal.ReadByte(Ptr(page));
+        }
+
+        private static void FlushExecutableRange(long start, long end, bool readable)
+        {
+            int lastError = 0;
+            Func<int> flush = delegate
+            {
+                int result = syscall(ARM_NR_CACHEFLUSH, Ptr(start), Ptr(end), 0);
+                lastError = result == 0 ? 0 : Marshal.GetLastWin32Error();
+                return result;
+            };
+
+            Action prepare = delegate
+            {
+                if (readable) TouchExecutablePages(start, end);
+            };
+
+            FlushWithRecovery(flush, delegate { return lastError; }, prepare);
+        }
+
+        // Kept independent of libc so the retry policy can be exercised by the
+        // host-side harness without executing ARM cache-maintenance syscalls.
+        internal static void FlushWithRecovery(Func<int> flush, Func<int> getError, Action prepare)
+        {
+            const int EFAULT = 14;
+            const int maxAttempts = 3;
+
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                prepare();
+                if (flush() == 0) return;
+
+                int error = getError();
+                if (error != EFAULT || attempt == maxAttempts - 1)
+                    throw new InvalidOperationException("cacheflush failed: errno " + error);
+            }
+        }
 
         private static string CStr(byte[] b, int off)
         {
@@ -348,13 +421,29 @@ namespace MoonlightWmpHost
                         if (lo < hi) protect(lo, hi, (int)(segs[a][2] | segs[b][2]));
                     }
 
-                // The CPU does not keep the I-cache coherent with the copied code: flush executable segments.
+                // The CPU does not keep the I-cache coherent with the copied code.
+                // Lock each executable range when the process limit permits it. mlock()
+                // also makes the pages resident; the explicit page touch below is the
+                // fallback when Tizen denies or limits memory locking.
                 foreach (var l in loads)
                 {
-                    if ((l[4] & 1) == 0) continue;
+                    if ((l[4] & 1) == 0 || l[3] == 0) continue;
+
                     long start = bias + l[1];
-                    if (syscall(ARM_NR_CACHEFLUSH, Ptr(start), Ptr(start + l[3]), 0) != 0)
-                        throw new InvalidOperationException("cacheflush failed: errno " + Marshal.GetLastWin32Error());
+                    long end = start + l[3];
+                    long lockStart = bias + PageDown(l[1]);
+                    long lockEnd = bias + PageUp((long)l[1] + l[3]);
+                    UIntPtr lockLength = (UIntPtr)(ulong)(lockEnd - lockStart);
+                    bool locked = TryLockExecutablePages(Ptr(lockStart), lockLength);
+
+                    try
+                    {
+                        FlushExecutableRange(start, end, (l[4] & 4) != 0);
+                    }
+                    finally
+                    {
+                        if (locked) munlock(Ptr(lockStart), lockLength);
+                    }
                 }
 
                 // PT_GNU_RELRO becomes read-only; glibc rounds the end down.

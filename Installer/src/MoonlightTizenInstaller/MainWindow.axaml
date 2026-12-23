@@ -277,15 +277,15 @@
                       </StackPanel>
                     </StackPanel>
                     <Border Grid.Column="1" IsVisible="{Binding ShowRelayBadgeGreen}"
-                            BorderBrush="#35C978" BorderThickness="1" CornerRadius="10" Padding="8,2"
+                            BorderBrush="#808080" BorderThickness="1" CornerRadius="10" Padding="8,2"
                             HorizontalAlignment="Right" VerticalAlignment="Top">
-                      <TextBlock Text="{Binding RelayLabel}" FontSize="11" Foreground="#35C978"
+                      <TextBlock Text="{Binding RelayLabel}" FontSize="11" Foreground="#808080"
                                  VerticalAlignment="Center" />
                     </Border>
                     <Border Grid.Column="1" IsVisible="{Binding ShowRelayBadgeRed}"
-                            BorderBrush="#EF5350" BorderThickness="1" CornerRadius="10" Padding="8,2"
+                            BorderBrush="#808080" BorderThickness="1" CornerRadius="10" Padding="8,2"
                             HorizontalAlignment="Right" VerticalAlignment="Top">
-                      <TextBlock Text="{Binding RelayLabel}" FontSize="11" Foreground="#EF5350"
+                      <TextBlock Text="{Binding RelayLabel}" FontSize="11" Foreground="#808080"
                                  VerticalAlignment="Center" />
                     </Border>
                   </Grid>

@@ -179,7 +179,7 @@ std::string MoonlightInstance::GetNegotiatedAudioInfo() const {
     std::to_string(LiGetNegotiatedAudioQuality());
 }
 
-void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation) {
+void MoonlightInstance::OnConnectionStopped(uint32_t error, uint32_t generation) {
   if (m_ConnectionGeneration.load(std::memory_order_acquire) != generation) {
     return;
   }
@@ -227,9 +227,15 @@ void MoonlightInstance::OnConnectionStopped(uint32_t error, uint64_t generation)
   }
 }
 
-void MoonlightInstance::StopConnection(uint64_t generation) {
-  const uint64_t currentGeneration = m_ConnectionGeneration.load(std::memory_order_acquire);
-  if (generation != 0 && generation != currentGeneration) {
+void MoonlightInstance::StopConnection() {
+  // Untagged user stops bind to the generation observed now. Zero is a valid
+  // token after unsigned wraparound and is never used as a sentinel.
+  StopConnection(m_ConnectionGeneration.load(std::memory_order_acquire));
+}
+
+void MoonlightInstance::StopConnection(uint32_t generation) {
+  const uint32_t currentGeneration = m_ConnectionGeneration.load(std::memory_order_acquire);
+  if (generation != currentGeneration) {
     return;
   }
 
@@ -851,7 +857,7 @@ void MoonlightInstance::Pair_private(int callbackId, std::string serverMajorVers
     PostPromiseMessage(callbackId, "resolve", ppkstr);
     free(ppkstr);
   } else {
-    PostPromiseMessage(callbackId, "reject", std::to_string(err));
+    PostPromiseMessage(callbackId, "reject", err);
   }
 }
 
@@ -1182,6 +1188,17 @@ void PostPromiseMessage(int callbackId, const std::string& type, const std::stri
     const response = UTF8ToString($2);
     window['handlePromiseMessage']($0, type, response);
   }, callbackId, type.c_str(), response.c_str());
+}
+
+// Numeric backend failures must cross the WASM bridge as JavaScript numbers.
+// Converting them to decimal strings breaks strict code comparisons and can
+// cause authorization failures to be mistaken for transport failures.
+void PostPromiseMessage(int callbackId, const std::string& type, int response) {
+  MAIN_THREAD_EM_ASM({
+    const type = UTF8ToString($1);
+    const response = $2;
+    window['handlePromiseMessage']($0, type, response);
+  }, callbackId, type.c_str(), response);
 }
 
 void PostPromiseMessage(int callbackId, const std::string& type, const std::vector<uint8_t>& response) {

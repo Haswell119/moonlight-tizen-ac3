@@ -154,6 +154,7 @@
   "CHANNEL DOWN": "CHANNEL DOWN",
   "CHANNEL UP": "CHANNEL UP",
   "CPU Usage": "CPU Usage",
+  "Encoder usage": "Encoder usage",
   "CTRL + ALT + SHIFT + Q": "CTRL + ALT + SHIFT + Q",
   "CTRL + ALT + SHIFT + S": "CTRL + ALT + SHIFT + S",
   "Calculates the recommended baseline bitrate at the beginning of each streaming session, after negotiation with the host. The calculated value is saved and used in subsequent sessions. Keep this enabled for several sessions, or until the bitrate stabilizes. You can then disable it and fine-tune the resulting value manually in Basic Settings.": "Calculates the recommended baseline bitrate at the beginning of each streaming session, after negotiation with the host. The calculated value is saved and used in subsequent sessions. Keep this enabled for several sessions, or until the bitrate stabilizes. You can then disable it and fine-tune the resulting value manually in Basic Settings.",
@@ -455,7 +456,7 @@
   "OK": "OK",
   "ONLINE": "ONLINE",
   "Obtaining preliminary data...": "Obtaining preliminary data...",
-  "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>",
+  "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "On your desktop computer, open your host’s web interface and enter the PIN.<br><br>",
   "Open the stream menu by holding Select": "Open the stream menu by holding Select",
   "Optimal": "Optimal",
   "Persistent": "Persistent",
@@ -624,7 +625,7 @@
   "Test stopped.": "Test stopped.",
   "Testing network connection...": "Testing network connection...",
   "Testing the download connection from %1$s to this TV for about 30 seconds.": "Testing the download connection from %1$s to this TV for about 30 seconds.",
-  "The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.": "The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.",
+  "The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.": "The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.",
   "The MAC address of %1$s (%2$s) appears to be randomly generated.": "The MAC address of %1$s (%2$s) appears to be randomly generated.",
   "The Operating System may be using a random MAC address instead of the physical network card address.": "The Operating System may be using a random MAC address instead of the physical network card address.",
   "The TV could not start the video stream.": "The TV could not start the video stream.",
@@ -743,7 +744,7 @@
   "WebGL 2.0 rendering quality": "WebGL 2.0 rendering quality",
   "WebGL 2.0 rendering quality description": "Controls the internal rendering resolution of WebGL 2.0 effects: ambient backgrounds, the launch splash screen, and stream transitions. Higher settings use more GPU resources. This does not change the interface or game-stream resolution.",
   "When disabled, no on-screen warning overlay will be shown if the connection quality with the host deteriorates.": "When disabled, no on-screen warning overlay will be shown if the connection quality with the host deteriorates.",
-  "When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.": "When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that metrics will be provided.",
+  "When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that all possible metrics will be provided.": "When enabled, Moonlight uses hardware metrics provided by some hosts, such as Vibeshine, when available. Availability depends on the host and its configuration; enabling this option does not guarantee that all possible metrics will be provided.",
   "When enabled, Moonlight will force software decoding of the audio stream before passing it to the TV.": "When enabled, Moonlight will force software decoding of the audio stream before passing it to the TV.",
   "When enabled, an overlay will be displayed during streaming with connection information and network latency and connection quality graphs. You can also enable it manually during any streaming session from the menu opened by pressing the Play/Pause button on the TV remote.": "When enabled, an overlay will be displayed during streaming with connection information and network latency and connection quality graphs. You can also enable it manually during any streaming session from the menu opened by pressing the Play/Pause button on the TV remote.",
   "When enabled, Moonlight uses a Dolby Digital audio stream from the host when available. If the host does not provide one, Moonlight attempts to convert the received audio to Dolby Digital before playback, provided the selected audio mode and TV support it.": "When enabled, Moonlight uses a Dolby Digital audio stream from the host when available. If the host does not provide one, Moonlight attempts to convert the received audio to Dolby Digital before playback, provided the selected audio mode and TV support it.",
@@ -801,5 +802,6 @@
   "Left gamepad stick deadzone": "Left gamepad stick deadzone",
   "Right gamepad stick deadzone": "Right gamepad stick deadzone",
   "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignores small movements of the gamepad stick within the selected radius.",
-  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine."
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.",
+  "Remaining time: %1$s": "Remaining time: %1$s"
 }

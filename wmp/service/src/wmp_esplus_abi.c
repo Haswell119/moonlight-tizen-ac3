@@ -141,12 +141,10 @@ wmp_esplus_probe_result_e wmp_esplus_probe(
     RESOLVE(start, "esplusplayer_start");
     RESOLVE(stop, "esplusplayer_stop");
     RESOLVE(submit_packet, "esplusplayer_submit_packet");
-    RESOLVE(submit_eos_packet, "esplusplayer_submit_eos_packet");
     RESOLVE(get_size_of_es_packet, "get_size_of_esplusplayer_es_packet");
     RESOLVE(get_size_of_es_tz_packet, "get_size_of_esplusplayer_es_tz_packet");
 
     /* Display capabilities are independent of the stream-registration ABI. */
-    RESOLVE(set_display_ecore_subsurface, "esplusplayer_set_display_ecore_subsurface");
     RESOLVE(set_ecore_display, "esplusplayer_set_ecore_display");
     RESOLVE(set_display_mode, "esplusplayer_set_display_mode");
     RESOLVE(get_playing_time, "esplusplayer_get_playing_time");

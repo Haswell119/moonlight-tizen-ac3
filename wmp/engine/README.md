@@ -2,12 +2,12 @@
 
 This directory contains the native streaming engine used by the experimental WMP/ESPlusPlayer playback path in Moonlight Tizen.
 
-The engine is built as `libmlengine.so`. It links the native ARM build of Moonlight Common C with the project’s native client and renderer code. Moonlight Common C and ESPlusPlayer therefore run in the same native process: compressed video and audio data is delivered through the native renderer callbacks directly to ESPlusPlayer. The auxiliary .NET service hosts the engine and handles control/status messages; MessagePort is not used to transport media payloads.
+The engine is built as two ARM32 shared libraries: `libmlengine_legacy.so` for Tizen 5.0–9.x and `libmlengine_tizen10.so` for Tizen 10.0. Both link the native ARM build of Moonlight Common C with the project’s native client and renderer code. The managed host selects exactly one at runtime from the main WebApp platform probe. Moonlight Common C and ESPlusPlayer therefore run in the same native process: compressed video and audio data is delivered through the native renderer callbacks directly to ESPlusPlayer. The auxiliary .NET service hosts the engine and handles control/status messages; MessagePort is not used to transport media payloads.
 
 ## Layout
 
 - `mlclient/`: native engine entry points, Moonlight Common C integration, ESPlusPlayer lifecycle and packet submission, audio/video renderer callbacks, discovery/pairing, and native input handling.
-- `build/`: Tizen toolchain and dependency setup, native Moonlight Common C build, and `libmlengine.so` build scripts.
+- `build/`: Tizen toolchain and dependency setup, native Moonlight Common C build, and dual-variant `libmlengine_legacy.so` / `libmlengine_tizen10.so` build scripts.
 
 The native engine is a separate build target from the WASM client. Both targets are built from the repository’s Moonlight Common C source submodule; they are separate binaries/configurations, not separate Common C source trees.
 

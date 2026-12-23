@@ -1838,7 +1838,8 @@ void MoonlightInstance::TryPublishPerformanceStatsLayout() {
     (m_HardwareMetricsSupported ? "true" : "false") +
     ",\"rows\":" + rowsJson +
     ",\"indicators\":[\"slowOpus\",\"engine\",\"emss\",\"wmp\",\"h264\",\"hevc\",\"av1\",\"hdr\",\"opus\",\"dd\",\"ddplus\",\"pcm\",\"harddec\",\"softdec\",\"stereo\",\"51\",\"71\",\"wifi\",\"eth\",\"game\"]," +
-    "\"graphs\":[\"network\",\"hostLatency\"" +
+    "\"graphs\":[\"network\"" +
+    (m_HostUsageStatsEnabled ? ",\"hostLatency\"" : "") +
     (captureTimingSupported ? ",\"captureTiming\"" : "") + "]," +
     "\"auxiliary\":[\"separatorBeforeFramesMissing\",\"encryptionStatus\"]}";
   PostToJsAsync(layoutMessage);
@@ -2126,8 +2127,9 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
   }
 
   if (collectPerformanceStats && g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-    // Accumulate host processing latency only for the statistics overlay.
-    if (decodeUnit->frameHostProcessingLatency != 0) {
+    // Host processing latency is part of the optional host-usage statistics.
+    if (g_Instance->m_HostUsageStatsEnabled &&
+        decodeUnit->frameHostProcessingLatency != 0) {
       if (m_ActiveWndVideoStats.minHostProcessingLatency != 0) {
         m_ActiveWndVideoStats.minHostProcessingLatency =
           MIN(m_ActiveWndVideoStats.minHostProcessingLatency, decodeUnit->frameHostProcessingLatency);
@@ -2137,9 +2139,11 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
       m_ActiveWndVideoStats.framesWithHostProcessingLatency += 1;
     }
 
-    m_ActiveWndVideoStats.maxHostProcessingLatency =
-      MAX(m_ActiveWndVideoStats.maxHostProcessingLatency, decodeUnit->frameHostProcessingLatency);
-    m_ActiveWndVideoStats.totalHostProcessingLatency += decodeUnit->frameHostProcessingLatency;
+    if (g_Instance->m_HostUsageStatsEnabled) {
+      m_ActiveWndVideoStats.maxHostProcessingLatency =
+        MAX(m_ActiveWndVideoStats.maxHostProcessingLatency, decodeUnit->frameHostProcessingLatency);
+      m_ActiveWndVideoStats.totalHostProcessingLatency += decodeUnit->frameHostProcessingLatency;
+    }
 
     if (captureTimingLatencyValid) {
       if (m_ActiveWndVideoStats.framesWithCaptureTimingLatency == 0 ||
@@ -2643,7 +2647,8 @@ void* MoonlightInstance::PerformanceStatsThreadFunc(void* context) {
     if (!snapshotIsCurrent()) continue;
     if (!postIfCurrent(std::string("StatMsg: ") + s_StatString.data())) continue;
 
-    if (stats.framesWithHostProcessingLatency > 0) {
+    if (instance->m_HostUsageStatsEnabled &&
+        stats.framesWithHostProcessingLatency > 0) {
       char hostLatencyMessage[128];
       const int hostLatencyMessageLength = snprintf(
         hostLatencyMessage, sizeof(hostLatencyMessage),

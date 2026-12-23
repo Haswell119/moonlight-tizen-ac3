@@ -1,11 +1,16 @@
 <Project Sdk="Tizen.NET.Sdk/1.1.6">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>tizen80</TargetFramework>
+    <TargetFramework>tizen50</TargetFramework>
     <AssemblyName>MoonlightHost</AssemblyName>
     <RootNamespace>MoonlightWmpHost</RootNamespace>
-    <TizenNetPackageVersion>8.0.0.15631</TizenNetPackageVersion>
+    <TizenNetPackageVersion>6.0.0.14995</TizenNetPackageVersion>
     <NoWarn>$(NoWarn);CS0649</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
   <ItemGroup>

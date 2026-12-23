@@ -40,12 +40,12 @@ typedef struct {
     void *start;
     void *stop;
     void *submit_packet;
-    void *submit_eos_packet; /* optional */
+    void *submit_eos_packet; /* reserved ABI slot; not a supported capability */
     void *get_size_of_es_packet; /* optional SDK ABI-size query */
     void *get_size_of_es_tz_packet; /* optional; TZ path is not used by WMP video */
 
     /* Display entry points: capabilities, not ABI-generation discriminators. */
-    void *set_display_ecore_subsurface;
+    void *set_display_ecore_subsurface; /* reserved ABI slot; not a supported capability */
     void *set_ecore_display;
     void *set_display_mode;
     void *get_playing_time; /* optional playback clock; available in SET and ADD builds */

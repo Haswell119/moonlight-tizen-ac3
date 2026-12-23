@@ -61,9 +61,11 @@ static void report_audio_sample_metadata_counts(void)
 static void log_audio_sample_metadata(char *sampleData, int sampleLength,
                                       const AUDIO_SAMPLE_METADATA *metadata)
 {
-  const char *origin_name;
   uint32_t origin_index;
+#ifdef MLT_TRACE
+  const char *origin_name;
   uint32_t count;
+#endif
 
   (void)sampleData;
   (void)sampleLength;
@@ -76,22 +78,31 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
   switch (metadata->origin) {
     case AUDIO_SAMPLE_ORIGIN_RECEIVED:
       origin_index = 0;
+#ifdef MLT_TRACE
       origin_name = "received";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_FEC_RECOVERED:
       origin_index = 1;
+#ifdef MLT_TRACE
       origin_name = "fec_recovered";
+#endif
       break;
     case AUDIO_SAMPLE_ORIGIN_PLC:
       origin_index = 2;
+#ifdef MLT_TRACE
       origin_name = "plc";
+#endif
       break;
     default:
       origin_index = 3;
+#ifdef MLT_TRACE
       origin_name = "unknown";
+#endif
       break;
   }
 
+#ifdef MLT_TRACE
   count = __atomic_add_fetch(&g_audio_sample_metadata_counts[origin_index], 1,
                              __ATOMIC_RELAXED);
   /* Normal received packets are counted silently. Only exceptional recovery
@@ -102,6 +113,11 @@ static void log_audio_sample_metadata(char *sampleData, int sampleLength,
         (unsigned long long)metadata->receiveTimeUs,
         (unsigned long long)metadata->recoveryTimeUs);
   }
+#else
+  /* Keep release-build counters without storing an unused trace-only value. */
+  __atomic_fetch_add(&g_audio_sample_metadata_counts[origin_index], 1,
+                     __ATOMIC_RELAXED);
+#endif
 }
 static volatile int g_running;   /* 1 while a session is up */
 static volatile int g_video_ready_latched; /* 1 once ESPlus readiness is confirmed */
@@ -896,6 +912,7 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *gfe_version, const char *rtsp_url,
                             int server_codec_mode_support, const char *video_codec, int hdr,
                             const char *audio_config) {
+  setenv("MLENGINE_DIAGNOSTICS", "0", 1);
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
                             audio_config, 0, 1, 0, 1, 1, 0);
@@ -907,6 +924,7 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
                                int server_codec_mode_support, const char *video_codec, int hdr,
                                const char *audio_config, int full_range, int audio_enabled,
                                int game_mode) {
+  setenv("MLENGINE_DIAGNOSTICS", "0", 1);
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
                             audio_config, full_range, audio_enabled, game_mode, 1, 1, 0);

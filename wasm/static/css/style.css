@@ -1442,6 +1442,19 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     letter-spacing: 0.5px;
 }
 
+#pairingCountdown {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 18px auto 4px;
+    padding: 8px 18px;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    text-align: center;
+    font-size: 1.35rem;
+    line-height: 1.3;
+}
+
 /* Emphasize the pairing PIN as a distinct, easy-to-read element. */
 #pairingDialogText .pairing-pin {
     display: block;
@@ -1552,6 +1565,26 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     font-size: 1.4rem;
     letter-spacing: 0.5px;
 }
+/* Center the title and message within the exit confirmation dialog. */
+#exitAppDialog #exitAppDialogTitle,
+#exitAppDialog #exitAppDialogText {
+    text-align: center;
+}
+
+/* Center the exit actions independently of MDL's default end alignment. */
+#exitAppDialog > .mdl-dialog__actions {
+    display: flex;
+    justify-content: center;
+}
+#exitAppDialog #cancelExitApp,
+#exitAppDialog #continueExitApp {
+    width: 43%;
+    flex: 0 0 43%;
+    box-sizing: border-box;
+    margin: 0 12px 20px;
+    padding-left: 10px;
+    padding-right: 10px;
+}
 /* Warning dialog buttons - side by side when both visible, full width when only closeWarning is visible */
 #warningDialog .mdl-dialog__actions #continueWarning,
 #warningDialog .mdl-dialog__actions #closeWarning {
@@ -1581,6 +1614,22 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     margin: 10px 15px 20px 0;
     font-size: 1.4rem;
     letter-spacing: 0.5px;
+}
+
+/* Host action buttons: larger touch targets with a leading action icon. */
+.host-menu-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 56px;
+    padding: 12px 18px;
+}
+.host-menu-button-icon {
+    flex-shrink: 0;
+    margin-top: -2px;
+    margin-right: 10px;
+    font-size: 22px;
 }
 #continueWarning {
     display: none;
@@ -2118,12 +2167,12 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
     width: 100%;
     min-height: 100px;
     margin-top: 16px;
-    margin-bottom: -8px;
+    margin-bottom: -12px;
     box-sizing: border-box;
 }
 #performance-stats .performance-stats-hardware-metrics-title {
     width: 100%;
-    margin: 0 0 2px;
+    margin: 0 0 4px;
     overflow: hidden;
     color: rgba(255,255,255,0.9);
     font-size: 12px;
@@ -2270,6 +2319,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 #settings-list {
+    background-color: var(--theme-background);
     width: 100%;
     height: 100%;
     min-height: 0;
@@ -2688,9 +2738,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 .mdl-slider {
     width: 74rem;
 }
-.videoBitrateMenu > .mdl-slider__container,
-.leftStickDeadzoneMenu > .mdl-slider__container,
-.rightStickDeadzoneMenu > .mdl-slider__container {
+.videoBitrateMenu > .mdl-slider__container {
     flex: 1 1 0;
     width: auto !important;
     min-width: 0;

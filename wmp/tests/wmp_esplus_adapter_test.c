@@ -131,6 +131,44 @@ static void test_lifecycle_results(void)
     assert(result.status == WMP_ESPLUS_CALL_UNCLASSIFIED && result.raw_status == -38);
 }
 
+static int destroy_call_count;
+static void *destroy_expected_player;
+
+static int fake_destroy(void *player)
+{
+    assert(player == destroy_expected_player);
+    ++destroy_call_count;
+    return 0;
+}
+
+static void test_adapter_destroy(void)
+{
+    wmp_esplus_api_t api = {0};
+    wmp_esplus_adapter_t adapter = {0};
+    int player_token = 0;
+    wmp_esplus_call_result_t result;
+
+    api.selected_family = WMP_ESPLUS_FAMILY_SET;
+    api.destroy = (void *)fake_destroy;
+    adapter.api = &api;
+    adapter.player = &player_token;
+    destroy_expected_player = &player_token;
+    destroy_call_count = 0;
+
+    result = wmp_esplus_adapter_destroy(&adapter);
+    assert(result.status == WMP_ESPLUS_CALL_SUCCESS);
+    assert(result.raw_status == 0);
+    assert(destroy_call_count == 1);
+    assert(adapter.player == NULL);
+
+    api.destroy = NULL;
+    adapter.player = &player_token;
+    result = wmp_esplus_adapter_destroy(&adapter);
+    assert(result.status == WMP_ESPLUS_CALL_MISSING_FUNCTION);
+    assert(destroy_call_count == 1);
+    assert(adapter.player == &player_token);
+}
+
 static void test_submit_results(void)
 {
     const wmp_esplus_family_e families[] = {
@@ -165,6 +203,7 @@ int main(void)
     test_timestamp_conversion();
     test_stream_registration_results();
     test_lifecycle_results();
+    test_adapter_destroy();
     test_submit_results();
     puts("WMP ESPlus typed adapter tests passed.");
     return 0;

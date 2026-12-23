@@ -209,6 +209,17 @@ wmp_esplus_call_result_t wmp_esplus_adapter_close(wmp_esplus_adapter_t *adapter)
     result.raw_status = 0;
     return result;
 }
+wmp_esplus_call_result_t wmp_esplus_adapter_destroy(wmp_esplus_adapter_t *adapter)
+{
+    wmp_esplus_call_result_t result;
+    /* The video-only harness does not create a native ESPlus instance. Keep
+     * the lifecycle boundary inert while matching the production contract. */
+    if (adapter && adapter->player && adapter->api && adapter->api->destroy)
+        adapter->player = NULL;
+    result.status = WMP_ESPLUS_CALL_SUCCESS;
+    result.raw_status = 0;
+    return result;
+}
 void wmp_esplus_adapter_unbind(wmp_esplus_adapter_t *adapter) { (void)adapter; }
 
 /*

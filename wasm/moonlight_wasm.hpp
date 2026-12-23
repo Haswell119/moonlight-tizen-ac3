@@ -102,7 +102,7 @@ struct PerformanceStatsSnapshot {
 };
 
 enum class LoadResult {
-  Success, CertErr, PrivateKeyErr
+  Success, CertErr, PrivateKeyErr, MemoryErr
 };
 
 // Audio backend used to render the decoded Opus stream
@@ -166,7 +166,7 @@ class MoonlightInstance {
   void RecordEmssAppendPacketDuration(uint64_t durationNs, bool accepted) {
     m_EmssAppendPacketTiming.Record(durationNs);
     if (!accepted) {
-      m_EmssAppendPacketFailures.fetch_add(1, std::memory_order_relaxed);
+      SaturatingAtomicAdd(m_EmssAppendPacketFailures, 1);
     }
   }
   MessageResult StopStream();
@@ -196,9 +196,10 @@ class MoonlightInstance {
   void MouseLockLost();
   void DidLockMouse(int32_t result);
 
-  void OnConnectionStopped(uint32_t error, uint64_t generation);
+  void OnConnectionStopped(uint32_t error, uint32_t generation);
   void OnConnectionStarted(uint32_t error);
-  void StopConnection(uint64_t generation = 0);
+  void StopConnection();
+  void StopConnection(uint32_t generation);
   void CancelPendingSetup();
   void CloseMediaSource();
   void ReportUnexpectedEmssSourceClose(const char* trackName, bool trackWasStarted);
@@ -261,7 +262,8 @@ class MoonlightInstance {
   MessageResult MakeCert();
 
   MessageResult HttpInit(std::string cert, std::string privateKey, std::string myUniqueId);
-  void OpenUrl(int callbackId, std::string url, std::string ppk, bool binaryResponse);
+  void OpenUrl(int callbackId, std::string url, std::string ppk, bool binaryResponse,
+               int connectTimeoutMs, int requestTimeoutMs);
 
   LoadResult LoadCert(const char* certStr, const char* keyStr);
 
@@ -312,7 +314,8 @@ class MoonlightInstance {
   bool WaitFor(std::condition_variable* variable, std::function<bool()> condition, std::chrono::milliseconds timeout);
   static int MediaSetupWaitFailed(const char* step);
 
-  void OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse);
+  void OpenUrl_private(int callbackId, std::string url, std::string ppk, bool binaryResponse,
+                       int connectTimeoutMs, int requestTimeoutMs);
   void STUN_private(int callbackId);
   void Pair_private(int callbackId, std::string serverMajorVersion, std::string address, int httpPort, std::string randomNumber);
   void WakeOnLan_private(int callbackId, std::string macAddress);
@@ -342,11 +345,11 @@ class MoonlightInstance {
   std::string m_AudioPlaybackMode {"EMSS_OPUS_HARDWARE"};
   int m_AudioConfig;
   std::string m_DolbyChannelLayout {"Stereo"};
-  std::atomic<uint64_t> m_AudioBytesReceived {0};
-  std::atomic<uint64_t> m_AudioBytesOutput {0};
+  std::atomic<uint32_t> m_AudioBytesReceived {0};
+  std::atomic<uint32_t> m_AudioBytesOutput {0};
   AudioTimingHistogram m_EmssAudioCallbackTiming;
   AudioTimingHistogram m_EmssAppendPacketTiming;
-  std::atomic<uint64_t> m_EmssAppendPacketFailures{0};
+  std::atomic<uint32_t> m_EmssAppendPacketFailures{0};
   bool m_AudioSyncEnabled;
   int m_AudioJitterMs;
   bool m_PlayHostAudioEnabled;
@@ -395,7 +398,8 @@ class MoonlightInstance {
   bool m_Running;
   std::atomic<bool> m_ConnectionEstablished{false};
   std::atomic<bool> m_ConnectionStartInProgress{false};
-  std::atomic<uint64_t> m_ConnectionGeneration{0};
+  // Unsigned modulo-2^32 token; the prior connection worker is reaped before advancing.
+  std::atomic<uint32_t> m_ConnectionGeneration{0};
 
   // A startup failure can request teardown before the connection worker exists.
   pthread_t m_ConnectionThread{0};
@@ -473,13 +477,16 @@ extern MoonlightInstance* g_Instance;
 void PostToJs(std::string msg);
 void PostToJsAsync(std::string msg);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::string& response);
+// Preserve numeric native error codes as JavaScript numbers, not decimal strings.
+void PostPromiseMessage(int callbackId, const std::string& type, int response);
 void PostPromiseMessageAsync(int callbackId, const char* type, const char* response);
 void PostPromiseMessage(int callbackId, const std::string& type, const std::vector<uint8_t>& response);
 
 MessageResult makeCert();
 
 MessageResult httpInit(std::string cert, std::string privateKey, std::string myUniqueId);
-void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse);
+void openUrl(int callbackId, std::string url, emscripten::val ppk, bool binaryResponse,
+             int connectTimeoutMs, int requestTimeoutMs);
 
 MessageResult startStream(emscripten::val args);
 MessageResult stopStream();

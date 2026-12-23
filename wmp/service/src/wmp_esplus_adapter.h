@@ -156,6 +156,7 @@ wmp_esplus_call_result_t wmp_esplus_normalize_lifecycle_result(
     wmp_esplus_family_e family, int raw_status);
 wmp_esplus_call_result_t wmp_esplus_adapter_open(wmp_esplus_adapter_t *adapter);
 wmp_esplus_call_result_t wmp_esplus_adapter_close(wmp_esplus_adapter_t *adapter);
+wmp_esplus_call_result_t wmp_esplus_adapter_destroy(wmp_esplus_adapter_t *adapter);
 wmp_esplus_call_result_t wmp_esplus_adapter_prepare_async(wmp_esplus_adapter_t *adapter);
 wmp_esplus_call_result_t wmp_esplus_adapter_start(wmp_esplus_adapter_t *adapter);
 wmp_esplus_call_result_t wmp_esplus_adapter_stop(wmp_esplus_adapter_t *adapter);

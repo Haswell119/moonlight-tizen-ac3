@@ -160,6 +160,15 @@ function NvHTTP(address, clientUid, userEnteredAddress = '', macAddress) {
   this.clientUid = clientUid;
   this.serverUid = '';
   this.ppkstr = null;
+  // Pairing invalidates the previous server pin immediately. Keep its
+  // lifecycle flags non-enumerable so saveHosts() never persists an
+  // in-progress operation across application restarts.
+  Object.defineProperty(this, '_pairingInProgress', {
+    value: false, writable: true, configurable: true, enumerable: false
+  });
+  Object.defineProperty(this, '_pairingGeneration', {
+    value: 0, writable: true, configurable: true, enumerable: false
+  });
   this._pollCount = 0;
   this._consecutivePollFailures = 0;
   this._pollCompletionCallbacks = [];
@@ -193,6 +202,27 @@ function _arrayBufferToBase64(buffer) {
   return window.btoa(binary);
 }
 
+// Every backend error crosses this boundary without losing its original
+// code, message, payload, cause or backend-specific diagnostic fields.
+function normalizeNativeHttpError(error) {
+  var classifier = window.MoonlightBackendErrors;
+  return Promise.reject(classifier && typeof classifier.normalize === 'function'
+    ? classifier.normalize(error, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url')
+    : error);
+}
+
+// Read the original numeric GS_* identity without depending on the concrete
+// representation (number, Error, or enriched MoonlightBackendError).
+function getMoonlightBackendErrorCode(error) {
+  var classifier = window.MoonlightBackendErrors;
+  if (classifier && typeof classifier.getCode === 'function') {
+    return classifier.getCode(error);
+  }
+  if (typeof error === 'number' && isFinite(error)) return error;
+  if (error && typeof error.code === 'number' && isFinite(error.code)) return error.code;
+  return undefined;
+}
+
 function _base64ToArrayBuffer(base64) {
   var binary_string = window.atob(base64);
   var len = binary_string.length;
@@ -205,18 +235,47 @@ function _base64ToArrayBuffer(base64) {
   return bytes.buffer;
 }
 
+var MAX_BINARY_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+// Apply the same image-response limit after either HTTP backend has delivered
+// its bytes, before JavaScript decodes, stores, or measures the image.
+function validateBinaryHttpResponse(buffer) {
+  var byteLength = buffer && typeof buffer.byteLength === 'number'
+    ? buffer.byteLength
+    : (buffer && typeof buffer.length === 'number' ? buffer.length : -1);
+  if (!isFinite(byteLength) || Math.floor(byteLength) !== byteLength || byteLength < 0) {
+    throw new Error('Invalid binary HTTP response length.');
+  }
+  if (byteLength > MAX_BINARY_HTTP_RESPONSE_BYTES) {
+    throw new Error('Binary HTTP response exceeds the 4 MiB limit.');
+  }
+  return buffer;
+}
+
+function requiresNativeWmpApplicationBackend() {
+  if (!window.MoonlightPlatformProbe ||
+      typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+    throw new Error('The immutable Moonlight application-backend decision is unavailable.');
+  }
+  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
+}
+
+
 NvHTTP.prototype = {
   getUid: function() {
     return this.isNvidiaServerSoftware ? '0123456789ABCDEF' : this.clientUid;
   },
 
-  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched) {
-    // Pre-flight check using native JS fetch to prevent dead IPs (like unreachable external IPs 
-    // or unresolvable .local addresses) from permanently freezing the single-threaded C++ WASM network stack.
+  _openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse, isCancelled) {
+    // Pre-flight check using native JS fetch to reject unreachable hosts before spending
+    // the full shared HTTP request budget in the native transport.
+    var httpProfile = window.MoonlightHttpTimeouts.profileForUrl(url);
+    var nativeTimeoutMs = httpProfile.requestTimeoutMs;
+    var nativeConnectTimeoutMs = httpProfile.connectTimeoutMs;
     var abortCtrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timeoutId = setTimeout(function() {
       if (abortCtrl) abortCtrl.abort();
-    }, 3000); // 3s max wait to see if the IP is a black hole
+    }, nativeConnectTimeoutMs); // bounded reachability preflight
 
     // Use HTTP /serverinfo for the preflight to guarantee a 200 OK response and eliminate ALL console spam (like 404s).
     // We only rewrite the URL if it targets the Sunshine HTTPS port, preserving this function for generic use.
@@ -236,18 +295,101 @@ NvHTTP.prototype = {
 
     // Capture the transport decision while this still refers to the NvHTTP
     // instance. The fetch callback below is not bound to that instance.
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
+    var nativeApplicationBackend = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = (nativeApplicationBackend ||
+      this._useNativeWmpStreamHttp === true ||
       (window._directSmartHubLaunch &&
        typeof window.getSelectedStreamingEngine === 'function' &&
        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
       typeof window.ESPlusPlayerTransport.openUrl === 'function';
 
+    function requestWasCancelled() {
+      return typeof isCancelled === 'function' && isCancelled() === true;
+    }
+
+    function cancelledRequestError() {
+      var error = new Error('HTTP request was cancelled.');
+      error.cancelled = true;
+      return error;
+    }
+
+    function decodeNativeResponse(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.dataBase64 !== 'string') {
+        var nativeError = new Error(
+          payload && typeof payload.message === 'string' ? payload.message :
+          (payload && typeof payload.detail === 'string' ? payload.detail :
+          (payload && typeof payload.error === 'string' ? payload.error : 'Native HTTP request failed.')));
+        nativeError.nativePayload = payload;
+        if (payload && typeof payload.code === 'number' && isFinite(payload.code)) {
+          nativeError.code = payload.code;
+        } else if (payload && typeof payload.code === 'string') {
+          nativeError.symbolicCode = payload.code;
+        }
+        return normalizeNativeHttpError(nativeError);
+      }
+      if (typeof payload.length !== 'number' || !isFinite(payload.length) ||
+          Math.floor(payload.length) !== payload.length || payload.length < 0) {
+        var invalidLengthError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          'Native HTTP response declared an invalid byte length.');
+        invalidLengthError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) invalidLengthError.code = payload.code;
+        return normalizeNativeHttpError(invalidLengthError);
+      }
+      var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
+      if (responseBuffer.byteLength !== payload.length) {
+        var mismatchLengthError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          'Native HTTP response byte length does not match its declaration.');
+        mismatchLengthError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) mismatchLengthError.code = payload.code;
+        return normalizeNativeHttpError(mismatchLengthError);
+      }
+      if (binaryResponse === true) return new Uint8Array(responseBuffer);
+      var responseBytes = new Uint8Array(responseBuffer);
+      var binary = '';
+      for (var i = 0; i < responseBytes.length; i++) {
+        binary += String.fromCharCode(responseBytes[i]);
+      }
+      try {
+        return decodeURIComponent(escape(binary));
+      } catch (decodeError) {
+        return binary;
+      }
+    }
+
+    // On Tizen 5.x even the reachability check belongs to WMP. Do not issue
+    // browser fetch requests alongside the native application's HTTP backend.
+    if (nativeApplicationBackend) {
+      clearTimeout(timeoutId);
+      if (requestWasCancelled()) return Promise.reject(cancelledRequestError());
+      if (!window.ESPlusPlayerTransport ||
+          typeof window.ESPlusPlayerTransport.openUrl !== 'function') {
+        return Promise.reject(new Error('The required native WMP HTTP backend is unavailable.'));
+      }
+      var directNativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs);
+      if (typeof onRequestDispatched === 'function') {
+        try { onRequestDispatched(); } catch (dispatchCallbackError) {
+          console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
+        }
+      }
+      return directNativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError);
+    }
+
     return fetch(preflightUrl, fetchOptions).then(function() {
       clearTimeout(timeoutId);
+      // A pairing cancellation may happen while the browser reachability probe is pending.
+      // Do not dispatch the authenticated/native request after its owner was invalidated.
+      if (requestWasCancelled()) {
+        if (abortCtrl) abortCtrl.abort();
+        throw cancelledRequestError();
+      }
       // Use the captured decision: this callback has no NvHTTP receiver.
       if (useNativeWmpHttp) {
-        var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr);
+        var nativeRequest = window.ESPlusPlayerTransport.openUrl(url, ppkstr, nativeConnectTimeoutMs, nativeTimeoutMs);
         if (typeof onRequestDispatched === 'function') {
           try {
             onRequestDispatched();
@@ -255,33 +397,12 @@ NvHTTP.prototype = {
             console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: gray;', 'Request-dispatched callback failed:', dispatchCallbackError);
           }
         }
-        return nativeRequest.then(function(response) {
-          var payload = response && response.payload ? response.payload : {};
-          if (!response || response.status !== 'ok' ||
-              typeof payload.dataBase64 !== 'string') {
-            return Promise.reject(payload && typeof payload.code === 'number'
-              ? payload.code : -1);
-          }
-
-          var responseBuffer = _base64ToArrayBuffer(payload.dataBase64);
-          var responseBytes = new Uint8Array(responseBuffer);
-          var binary = '';
-          for (var i = 0; i < responseBytes.length; i++) {
-            binary += String.fromCharCode(responseBytes[i]);
-          }
-          try {
-            return decodeURIComponent(escape(binary));
-          } catch (decodeError) {
-            // Preserve the bytes as a binary string if the host response is
-            // not valid UTF-8, matching the legacy bridge's string contract.
-            return binary;
-          }
-        });
+        return nativeRequest.then(decodeNativeResponse).catch(normalizeNativeHttpError);
       }
 
       // EMSS and ordinary UI requests use the original authenticated WASM
       // HTTP bridge. Normal ESPlusPlayer stream requests were routed natively above.
-      var wasmRequest = sendMessage('openUrl', [url, ppkstr, false, 5000]);
+      var wasmRequest = sendMessage('openUrl', [url, ppkstr, binaryResponse === true]);
       if (typeof onRequestDispatched === 'function') {
         try {
           onRequestDispatched();
@@ -295,7 +416,17 @@ NvHTTP.prototype = {
       // A timeout or network-level failure (including DNS and connection refused)
       // means the C++ request cannot succeed. Do not block its HTTP queue.
       console.warn('%c[utils.js, _openUrlWithTimeout]', 'color: orange;', 'Skipping unreachable URL after HTTP preflight failure: ' + url, e);
-      return Promise.reject(-1); // Instantly fail (GS_FAILED), don't pass to C++!
+      // Preserve the browser's original network diagnostic while retaining
+      // GS_FAILED as a numeric code for the host-state decision logic.
+      var preflightError = new Error(
+        e && typeof e.message === 'string' ? e.message : String(e));
+      preflightError.code = -1;
+      preflightError.cause = e;
+      preflightError.originalError = e;
+      var classifier = window.MoonlightBackendErrors;
+      return Promise.reject(classifier && typeof classifier.normalize === 'function'
+        ? classifier.normalize(preflightError, 'HTTP_REQUEST_FAILED', 'WASM', 'http-preflight')
+        : preflightError);
     });
   },
 
@@ -306,11 +437,18 @@ NvHTTP.prototype = {
 
   // Refreshes the server info using a given address. This is useful for testing whether we can successfully ping a host at a given address
   refreshServerInfoAtAddress: function(givenAddress) {
+    if (this._pairingInProgress) {
+      return Promise.reject(new Error('Host status refresh is suspended during pairing.'));
+    }
+    var pairingGeneration = this._pairingGeneration;
     var urlAddr = formatAddressForUrl(givenAddress);
     // Unpaired hosts have no established certificate trust, so HTTP is allowed.
     if (this.ppkstr == null) { // No pinned cert
       // Use HTTP if we have no pinned cert
       return this._openUrlWithTimeout('http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr(), this.ppkstr).then(function(retHttp) {
+        if (this._pairingInProgress || pairingGeneration !== this._pairingGeneration) {
+          return Promise.reject(new Error('Host status refresh was superseded by pairing.'));
+        }
         var parsed = this._parseServerInfo(retHttp);
         if (!parsed) { // If that fails
           return Promise.reject("Failed to parse server info from HTTP");
@@ -320,6 +458,9 @@ NvHTTP.prototype = {
     }
     // Paired hosts must use HTTPS with the pinned certificate. Do not fall back to unauthenticated HTTP for server metadata.
     return this._openUrlWithTimeout('https://' + urlAddr + ':' + this.httpsPort + '/serverinfo?' + this._buildUidStr(), this.ppkstr).then(function(ret) {
+      if (this._pairingInProgress || pairingGeneration !== this._pairingGeneration) {
+        return Promise.reject(new Error('Host status refresh was superseded by pairing.'));
+      }
       var parsed = this._parseServerInfo(ret);
       if (!parsed) { // If that fails
         console.warn('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Warning: Failed to parse server info from HTTPS. Please verify the host is reachable and re-pair the host if necessary!');
@@ -327,7 +468,7 @@ NvHTTP.prototype = {
       }
       return parsed;
     }.bind(this), function(error) {
-      if (error == -101) { // GS_CLIENT_CERT_REJECTED
+      if (getMoonlightBackendErrorCode(error) === -101) { // GS_CLIENT_CERT_REJECTED
         // The host explicitly rejected this client's certificate. This is an
         // authorization result, not a connectivity failure.
         var pairingStateChanged = this.paired !== false;
@@ -338,7 +479,7 @@ NvHTTP.prototype = {
           saveHosts();
         }
         console.error('%c[utils.js, refreshServerInfoAtAddress]', 'color: gray;', 'Error: The host rejected this client certificate. Re-pairing is required!', this);
-      } else if (error == -100) { // GS_CERT_MISMATCH
+      } else if (getMoonlightBackendErrorCode(error) === -100) { // GS_CERT_MISMATCH
         // The server public-key pin changed. This proves reachability, but does
         // not prove that the server revoked this client's pairing credentials.
         this.online = true;
@@ -352,7 +493,14 @@ NvHTTP.prototype = {
   // Called every few seconds to poll the server for updated info
   pollServer: function(onComplete) {
     this._pollCompletionCallbacks.push(onComplete);
+    if (this._pairingInProgress) {
+      this._pollInProgress = false;
+      var pairingCompletion;
+      while ((pairingCompletion = this._pollCompletionCallbacks.pop())) pairingCompletion(this);
+      return;
+    }
     if (this._pollCompletionCallbacks.length > 1) return;
+    var pollPairingGeneration = this._pairingGeneration;
 
     if (typeof hostPollingPausedForNetworkTest !== 'undefined' && hostPollingPausedForNetworkTest === true) {
       this._pollInProgress = false;
@@ -376,6 +524,10 @@ NvHTTP.prototype = {
     }.bind(this);
 
     this.selectServerAddress(function(successfulAddress) {
+      if (this._pairingInProgress || pollPairingGeneration !== this._pairingGeneration) {
+        finishPoll();
+        return;
+      }
       var urlAddr = formatAddressForUrl(successfulAddress);
       this.address = successfulAddress;
       this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
@@ -406,8 +558,16 @@ NvHTTP.prototype = {
       this._consecutivePollFailures = 0;
       this.online = true;
       finishPoll();
-    }.bind(this), function(error, reachableAddress) {
-      if (error == -101 || error == -100) {
+    }.bind(this), function(error, reachableAddress, candidateFailures) {
+      if (this._pairingInProgress || pollPairingGeneration !== this._pairingGeneration) {
+        finishPoll();
+        return;
+      }
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+        console.warn('%c[utils.js, pollServer]', 'color: orange;',
+          'Host address selection failed; original per-address errors are retained:', candidateFailures);
+      }
+      if (getMoonlightBackendErrorCode(error) === -101 || getMoonlightBackendErrorCode(error) === -100) {
         // refreshServerInfoAtAddress() already updated the shared reachability
         // state. Only -101 changes paired=false; -100 is a server-key pin
         // mismatch and must not be mistaken for client-certificate revocation.
@@ -464,19 +624,21 @@ NvHTTP.prototype = {
     addCandidate(this.externalIP);
     addCandidate(this.userEnteredAddress);
 
-    // A rejected client certificate is an authorization result. A server-key
-    // pin mismatch is a separate security condition and must not clear pairing.
-    var rejectedClientCertificateAddress = null;
-    var serverCertificateMismatchAddress = null;
+    // Preserve every candidate failure intact. Authorization and pin-mismatch
+    // failures prove reachability and take precedence for host-state decisions,
+    // but the callback also receives the complete per-address failure list.
+    var rejectedClientCertificate = null;
+    var serverCertificateMismatch = null;
+    var candidateFailures = [];
     var tryNext = function(index) {
       if (index >= candidates.length) {
-        if (rejectedClientCertificateAddress) {
-          onFailure(-101, rejectedClientCertificateAddress); // GS_CLIENT_CERT_REJECTED
-        } else if (serverCertificateMismatchAddress) {
-          onFailure(-100, serverCertificateMismatchAddress); // GS_CERT_MISMATCH
+        var selectedFailure = rejectedClientCertificate || serverCertificateMismatch ||
+          (candidateFailures.length ? candidateFailures[candidateFailures.length - 1] : null);
+        if (selectedFailure) {
+          onFailure(selectedFailure.error, selectedFailure.address, candidateFailures);
         } else {
           console.error('%c[utils.js, selectServerAddress]', 'color: gray;', 'Error: Failed to contact the ' + this.hostname + '!', this);
-          onFailure();
+          onFailure(undefined, undefined, candidateFailures);
         }
         return;
       }
@@ -484,8 +646,11 @@ NvHTTP.prototype = {
       this.refreshServerInfoAtAddress(addr).then(function() {
         onSuccess(addr);
       }.bind(this), function(error) {
-        if (error == -101) rejectedClientCertificateAddress = addr;
-        else if (error == -100) serverCertificateMismatchAddress = addr;
+        var failure = {address: addr, error: error};
+        candidateFailures.push(failure);
+        var code = getMoonlightBackendErrorCode(error);
+        if (code === -101) rejectedClientCertificate = failure;
+        else if (code === -100) serverCertificateMismatch = failure;
         tryNext.call(this, index + 1);
       }.bind(this));
     }.bind(this);
@@ -575,7 +740,12 @@ NvHTTP.prototype = {
     }
 
     // These are present in all supported GFE versions
-    this.paired = $root.find('PairStatus').text().trim() == 1;
+    // Pairing itself is authoritative while a fresh pairing transaction is
+    // running. Do not let a concurrent/stale serverinfo response restore the
+    // previous paired state before the new HTTPS challenge succeeds.
+    if (!this._pairingInProgress) {
+      this.paired = $root.find('PairStatus').text().trim() == 1;
+    }
     this.appVersion = $root.find('appversion').text().trim();
     this.serverMajorVersion = parseInt(this.appVersion.substring(0, 1), 10);
 
@@ -676,192 +846,122 @@ NvHTTP.prototype = {
 
   // Runs an indicative host-to-client download test using the host's existing app assets.
   // The first complete pass establishes the asset set; only subsequent downloads are measured.
+  // The download-test algorithm is implemented once in common/network_test.c.
+  // JavaScript only forwards lifecycle events to the existing dialog.
   runNetworkTest: function(durationMs, onProgress, shouldCancel) {
     var self = this;
-    var duration = Math.max(1000, Number(durationMs) || 30000);
-    var appIds = [];
-    var baselineIds = [];
-    var totalBytes = 0;
-    var successfulRequests = 0;
-    var failedRequests = 0;
-    var passRates = [];
-    var passStartedAt = 0;
-    var passBytes = 0;
-    var passCount = 0;
-    var responseTimeTotalMs = 0;
-    var responseTimeSamples = 0;
-    var startedAt = 0;
-    var deadline = 0;
-    var baselineBytes = 0;
-    var baselineErrors = 0;
+    var duration = Math.floor(Math.max(1000, Number(durationMs) || 30000));
+    var token = 'net-' + Date.now().toString(36) + '-' +
+      (++window._networkTestSequence || (window._networkTestSequence = 1)).toString(36);
+    var cancelTimer = null;
+    var cancelDispatched = false;
+    var lastProgress = null;
+    var handlers = window._networkTestProgressHandlers ||
+      (window._networkTestProgressHandlers = Object.create(null));
 
-    var isCancelled = function() {
-      return typeof shouldCancel === 'function' && shouldCancel();
-    };
-
-    var report = function(extra) {
-      var elapsedMs = startedAt ? Math.max(1, performance.now() - startedAt) : 0;
-      var result = {
-        elapsedMs: elapsedMs,
-        bytes: totalBytes,
-        successfulRequests: successfulRequests,
-        failedRequests: failedRequests,
-        averageMbps: elapsedMs > 0 ? totalBytes * 8 / (elapsedMs * 1000) : 0,
-        averageLatencyMs: responseTimeSamples > 0 ? responseTimeTotalMs / responseTimeSamples : null,
-        minPassMbps: passRates.length ? Math.min.apply(Math, passRates) : 0,
-        maxPassMbps: passRates.length ? Math.max.apply(Math, passRates) : 0,
-        passCount: passCount
+    if (!window.handleNetworkTestProgress) {
+      window.handleNetworkTestProgress = function(progressToken, rawProgress) {
+        var callback = window._networkTestProgressHandlers &&
+          window._networkTestProgressHandlers[String(progressToken)];
+        if (!callback) return;
+        var progress;
+        try {
+          progress = typeof rawProgress === 'string' ? JSON.parse(rawProgress) : rawProgress;
+        } catch (error) {
+          console.warn('[network-test] Ignoring malformed backend progress:', error);
+          return;
+        }
+        progress.started = progress.event === 2;
+        callback(progress);
       };
-      if (extra) Object.keys(extra).forEach(function(key) { result[key] = extra[key]; });
-      if (typeof onProgress === 'function') onProgress(result);
-      return result;
-    };
-
-    // Use the same one-shot HTTP request path as the rest of the application.
-    var requestAsset = function(appId) {
-      var url = self._baseUrlHttps + '/appasset?' + self._buildUidStr() +
-        '&appid=' + encodeURIComponent(appId) + '&AssetType=2&AssetIdx=0';
-      var requestStartedAt = performance.now();
-      return sendMessage('openUrl', [url, self.ppkstr, true, 5000]).then(function(buffer) {
-        var elapsedMs = Math.max(0, performance.now() - requestStartedAt);
-        var byteLength = buffer && typeof buffer.byteLength === 'number'
-          ? buffer.byteLength
-          : (buffer && typeof buffer.length === 'number' ? buffer.length : 0);
-        if (byteLength <= 0) throw new Error('Empty app asset response');
-        return { byteLength: byteLength, elapsedMs: elapsedMs };
-      }).catch(function(error) {
-        if (!error || typeof error !== 'object') error = new Error(String(error));
-        error.elapsedMs = Math.max(0, performance.now() - requestStartedAt);
-        throw error;
-      });
-    };
+    }
 
     if (!self._baseUrlHttps || !self.ppkstr) {
       return Promise.reject(new Error('The host must be online and paired before running the network test.'));
     }
 
-    return self.getAppListWithCacheFlush(true).then(function(apps) {
-      appIds = (Array.isArray(apps) ? apps : []).map(function(app) {
-        return Number(app && app.id);
-      }).filter(function(id, index, ids) {
-        return Number.isInteger(id) && id > 0 && ids.indexOf(id) === index;
-      });
-      // The temporary app-list objects are no longer needed. The shared app-list
-      // cache is deliberately not populated by this request.
-      if (Array.isArray(apps)) apps.length = 0;
+    handlers[token] = function(progress) {
+      lastProgress = progress;
+      if (typeof onProgress === 'function') onProgress(progress);
+    };
 
-      if (!appIds.length) throw new Error('The host did not return any applications to test.');
-
-      var baselineIndex = 0;
-      var downloadBaselineNext = function() {
-        if (isCancelled() || baselineIndex >= appIds.length) return Promise.resolve();
-        var appId = appIds[baselineIndex++];
-        return requestAsset(appId).then(function(response) {
-          baselineIds.push(appId);
-          baselineBytes += response.byteLength;
-        }, function(error) {
-          baselineErrors++;
-          console.warn('%c[utils.js, runNetworkTest]', 'color: gray;', 'Initial app asset download failed for app ID ' + appId + ':', error);
-        }).then(downloadBaselineNext);
-      };
-
-      return downloadBaselineNext().then(function() {
-        if (isCancelled()) {
-          return report({
-            completed: true,
-            cancelled: true,
-            measurementStarted: false,
-            baselineBytes: baselineBytes,
-            baselineAssetCount: baselineIds.length,
-            baselineErrors: baselineErrors
-          });
-        }
-        if (baselineErrors > 0 || !baselineIds.length) {
-          throw new Error('The required data could not be retrieved from the host. The test has been aborted.');
-        }
-
-        // Start the timed measurement only after every baseline asset is available.
-        startedAt = performance.now();
-        deadline = startedAt + duration;
-        passStartedAt = startedAt;
-        report({
-          started: true,
-          measurementStarted: true,
-          baselineBytes: baselineBytes,
-          baselineAssetCount: baselineIds.length,
-          baselineErrors: baselineErrors
-        });
-
-        var assetIndex = 0;
-        var downloadMeasuredNext = function() {
-          if (isCancelled() || performance.now() >= deadline) return Promise.resolve();
-          var appId = baselineIds[assetIndex++];
-
-          return requestAsset(appId).then(function(response) {
-            totalBytes += response.byteLength;
-            passBytes += response.byteLength;
-            successfulRequests++;
-            responseTimeTotalMs += response.elapsedMs;
-            responseTimeSamples++;
-          }, function(error) {
-            failedRequests++;
-            if (Number.isFinite(error.elapsedMs)) {
-              responseTimeTotalMs += error.elapsedMs;
-              responseTimeSamples++;
-            }
-            console.warn('%c[utils.js, runNetworkTest]', 'color: gray;', 'Measured app asset download failed for app ID ' + appId + ':', error);
-          }).then(function() {
-            if (assetIndex >= baselineIds.length) {
-              var passNow = performance.now();
-              var passElapsed = Math.max(1, passNow - passStartedAt);
-              passRates.push(passBytes * 8 / (passElapsed * 1000));
-              passCount++;
-              passBytes = 0;
-              passStartedAt = passNow;
-              assetIndex = 0;
-            }
-            report({
-              currentAsset: assetIndex,
-              totalAssets: baselineIds.length,
-              baselineBytes: baselineBytes,
-              baselineAssetCount: baselineIds.length,
-              baselineErrors: baselineErrors
+    var cancelNativeTest = function() {
+      if (cancelDispatched) return;
+      cancelDispatched = true;
+      try {
+        if (requiresNativeWmpApplicationBackend()) {
+          if (window.ESPlusPlayerTransport &&
+              typeof window.ESPlusPlayerTransport.cancelNetworkTest === 'function') {
+            window.ESPlusPlayerTransport.cancelNetworkTest(token).catch(function(error) {
+              console.warn('[network-test] Native cancellation request failed:', error);
             });
-            return downloadMeasuredNext();
+          }
+        } else {
+          sendMessage('cancelNetworkTest', []).catch(function(error) {
+            console.warn('[network-test] WASM cancellation request failed:', error);
           });
-        };
+        }
+      } catch (error) {
+        console.warn('[network-test] Could not dispatch cancellation:', error);
+      }
+    };
 
-        return downloadMeasuredNext().then(function() {
-          return report({
-            completed: true,
-            cancelled: isCancelled(),
-            measurementStarted: true,
-            baselineBytes: baselineBytes,
-            baselineAssetCount: baselineIds.length,
-            baselineErrors: baselineErrors
-          });
-        });
-      });
+    if (typeof shouldCancel === 'function') {
+      cancelTimer = window.setInterval(function() {
+        var cancelRequested = false;
+        try { cancelRequested = !!shouldCancel(); } catch (error) {}
+        if (cancelRequested) cancelNativeTest();
+      }, 100);
+    }
+
+    var request;
+    try {
+      if (requiresNativeWmpApplicationBackend()) {
+        if (!window.ESPlusPlayerTransport ||
+            typeof window.ESPlusPlayerTransport.networkTest !== 'function') {
+          throw new Error('The native WMP network-test backend is unavailable.');
+        }
+        request = window.ESPlusPlayerTransport.networkTest(
+          token, self._baseUrlHttps, self.getUid(), self.ppkstr, duration
+        );
+      } else {
+        request = sendMessage('networkTest', [
+          token, self._baseUrlHttps, self.getUid(), self.ppkstr, duration
+        ]);
+      }
+    } catch (error) {
+      request = Promise.reject(error);
+    }
+
+    return Promise.resolve(request).then(function(response) {
+      if (typeof response === 'string') {
+        try { response = JSON.parse(response); } catch (error) {}
+      }
+      if (response && response.status === 'error') {
+        var nativeError = response.payload || {};
+        throw new Error(nativeError.message || nativeError.error || 'The network test failed.');
+      }
+      if (response && response.status === 'ok' && response.payload &&
+          typeof response.payload.code === 'number' && response.payload.code < 0) {
+        throw new Error('The network test failed (code ' + response.payload.code + ').');
+      }
+      return lastProgress || response;
+    }).catch(function(error) {
+      if (lastProgress && lastProgress.errorMessage) {
+        throw new Error(lastProgress.errorMessage);
+      }
+      throw error;
     }).finally(function() {
-        // Release all test-only collections and counters on success, cancellation,
-        // or failure. No app-list or image data is persisted by this test.
-        appIds.length = 0;
-        baselineIds.length = 0;
-        passRates.length = 0;
-        totalBytes = 0;
-        successfulRequests = 0;
-        failedRequests = 0;
-        responseTimeTotalMs = 0;
-        responseTimeSamples = 0;
-        passBytes = 0;
-      });
+      if (cancelTimer !== null) window.clearInterval(cancelTimer);
+      delete handlers[token];
+    });
   },
 
   getAppListWithCacheFlush: function(skipMemoryCache) {
     var appListUrl = this._baseUrlHttps + '/applist?' + this._buildUidStr();
-    var appListRequest = this._useNativeWmpStreamHttp === true
-      ? this._openUrlWithTimeout(appListUrl, this.ppkstr)
-      : sendMessage('openUrl', [appListUrl, this.ppkstr, false, 10000]);
+    var appListRequest = (requiresNativeWmpApplicationBackend() || this._useNativeWmpStreamHttp === true)
+      ? this._openUrlWithTimeout(appListUrl, this.ppkstr, null, false)
+      : sendMessage('openUrl', [appListUrl, this.ppkstr, false]);
     return appListRequest.catch(error => {
       throw error;
     }).then(function(ret) {
@@ -917,9 +1017,17 @@ NvHTTP.prototype = {
       
       var fetchBoxArt = function() {
         // Fetch the new box art from the network
-        sendMessage('openUrl', [
-          self._baseUrlHttps + '/appasset?' + self._buildUidStr() + '&appid=' + appId + '&AssetType=2&AssetIdx=0', self.ppkstr, true
-        ]).then(function(boxArtBuffer) {
+        var boxArtUrl = self._baseUrlHttps + '/appasset?' + self._buildUidStr() + '&appid=' + appId + '&AssetType=2&AssetIdx=0';
+        var boxArtRequest = requiresNativeWmpApplicationBackend()
+          ? self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)
+          : sendMessage('openUrl', [boxArtUrl, self.ppkstr, true]);
+        boxArtRequest.then(function(boxArtBuffer) {
+          try {
+            boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);
+          } catch (validationError) {
+            reject(validationError);
+            return;
+          }
           // Convert the binary response into a Blob so it can be converted to a data URL
           var blob = new Blob([boxArtBuffer], { type: 'image/png' });
           var reader = new FileReader();
@@ -1355,12 +1463,15 @@ NvHTTP.prototype = {
 
     // An ESPlusPlayer stream uses the native HTTP client for /launch after its
     // TLS identity has been initialized by WMP httpInit().
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
-      (window._directSmartHubLaunch &&
-       typeof window.getSelectedStreamingEngine === 'function' &&
-       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+    var nativeOnly = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = nativeOnly || (
+      (this._useNativeWmpStreamHttp === true ||
+       (window._directSmartHubLaunch &&
+        typeof window.getSelectedStreamingEngine === 'function' &&
+        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
-      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+      typeof window.ESPlusPlayerTransport.openUrl === 'function'
+    );
 
     return useNativeWmpHttp
       ? this._openUrlWithTimeout(launchUrl, this.ppkstr)
@@ -1375,12 +1486,15 @@ NvHTTP.prototype = {
 
     // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
     // use the authenticated native WMP HTTP client for /resume.
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
-      (window._directSmartHubLaunch &&
-       typeof window.getSelectedStreamingEngine === 'function' &&
-       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+    var nativeOnly = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = nativeOnly || (
+      (this._useNativeWmpStreamHttp === true ||
+       (window._directSmartHubLaunch &&
+        typeof window.getSelectedStreamingEngine === 'function' &&
+        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
-      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+      typeof window.ESPlusPlayerTransport.openUrl === 'function'
+    );
 
     return useNativeWmpHttp
       ? this._openUrlWithTimeout(resumeUrl, this.ppkstr)
@@ -1392,12 +1506,15 @@ NvHTTP.prototype = {
 
     // An active normal ESPlusPlayer stream and a cold Smart Hub launch both
     // use native WMP HTTP for /cancel before the session is released.
-    var useNativeWmpHttp = (this._useNativeWmpStreamHttp === true ||
-      (window._directSmartHubLaunch &&
-       typeof window.getSelectedStreamingEngine === 'function' &&
-       window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
+    var nativeOnly = requiresNativeWmpApplicationBackend();
+    var useNativeWmpHttp = nativeOnly || (
+      (this._useNativeWmpStreamHttp === true ||
+       (window._directSmartHubLaunch &&
+        typeof window.getSelectedStreamingEngine === 'function' &&
+        window.getSelectedStreamingEngine() === 'ESPLUSPLAYER')) &&
       window.ESPlusPlayerTransport &&
-      typeof window.ESPlusPlayerTransport.openUrl === 'function';
+      typeof window.ESPlusPlayerTransport.openUrl === 'function'
+    );
 
     var quitRequest;
     if (useNativeWmpHttp) {
@@ -1425,7 +1542,15 @@ NvHTTP.prototype = {
 
   updateExternalAddressIP4: function() {
     console.log('%c[utils.js, updateExternalAddressIP4]', 'color: gray;', 'Looking for the external IPv4 address of ' + this.hostname + '...');
-    return sendMessage('STUN', []).then(function(addr) {
+    var stunRequest = requiresNativeWmpApplicationBackend()
+      ? (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.stun !== 'function'
+        ? Promise.reject(new Error('The native WMP STUN backend is unavailable.'))
+        : window.ESPlusPlayerTransport.stun()).then(function(response) {
+        var payload = response && response.payload ? response.payload : {};
+        return response && response.status === 'ok' ? payload.address || '' : '';
+      })
+      : sendMessage('STUN', []);
+    return stunRequest.then(function(addr) {
       if (addr) {
         this.externalIP = addr;
         console.log('%c[utils.js, updateExternalAddressIP4]', 'color: gray;', 'External IPv4 address of ' + this.hostname + ' is ' + this.externalIP);
@@ -1436,34 +1561,153 @@ NvHTTP.prototype = {
   },
 
   pair: function(randomNumber) {
-    // Pairing is always a fresh authorization flow. Never present credentials
-    // retained from an earlier pairing, even if a public-key pin is available.
+    if (this._pairingInProgress) {
+      return Promise.reject(new Error('A host pairing operation is already in progress.'));
+    }
+
+    // Re-pairing starts by revoking all trust derived from the previous host
+    // certificate. Persist this immediately so a failed/cancelled attempt
+    // cannot silently restore the old pin after an application restart.
+    this._pairingInProgress = true;
+    this._pairingGeneration++;
+    var pairingOperation = {generation: this._pairingGeneration, cancelled: false};
+    this._pairingOperation = pairingOperation;
+    var ensurePairingActive = function() {
+      if (pairingOperation.cancelled || this._pairingOperation !== pairingOperation ||
+          this._pairingGeneration !== pairingOperation.generation) {
+        var cancelledError = new Error('Host pairing operation was cancelled or superseded.');
+        cancelledError.cancelled = true;
+        throw cancelledError;
+      }
+    };
+    var isPairingOperationCancelled = function() {
+      return pairingOperation.cancelled || this._pairingOperation !== pairingOperation ||
+        this._pairingGeneration !== pairingOperation.generation;
+    }.bind(this);
+    this.ppkstr = null;
+    this.paired = false;
+    this._memCachedApplist = null;
+    var hostTrustInvalidation = typeof saveHosts === 'function'
+      ? saveHosts() : Promise.resolve();
     var urlAddr = formatAddressForUrl(this.address);
     var publicServerInfoUrl = 'http://' + urlAddr + ':' + this.httpPort + '/serverinfo?' + this._buildUidStr();
-    return this._openUrlWithTimeout(publicServerInfoUrl, null).then(function(ret) {
+    return Promise.resolve(hostTrustInvalidation).then(function() {
+      ensurePairingActive.call(this);
+      return this._openUrlWithTimeout(publicServerInfoUrl, null, null, false,
+        isPairingOperationCancelled);
+    }.bind(this)).then(function(ret) {
+      ensurePairingActive.call(this);
       var parsed = this._parseServerInfo(ret);
       if (!parsed) {
         return Promise.reject("Failed to parse server info from HTTP before pairing");
       }
+      ensurePairingActive.call(this);
+      if (requiresNativeWmpApplicationBackend()) {
+        if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.pair !== 'function') {
+          return Promise.reject(new Error('The native WMP pairing backend is unavailable.'));
+        }
+        return window.ESPlusPlayerTransport.pair(
+          this.serverMajorVersion, this.address, this.httpPort, randomNumber
+        ).then(function(response) {
+          var payload = response && response.payload ? response.payload : {};
+          if (!response || response.status !== 'ok' ||
+              typeof payload.serverCertPem !== 'string' || !payload.serverCertPem) {
+            var pairingResponseError = new Error(
+              typeof payload.message === 'string' ? payload.message :
+              (typeof payload.detail === 'string' ? payload.detail :
+              (typeof payload.error === 'string' ? payload.error : 'Native host pairing failed.')));
+            pairingResponseError.nativePayload = payload;
+            if (typeof payload.code === 'number' && isFinite(payload.code)) pairingResponseError.code = payload.code;
+            var classifier = window.MoonlightBackendErrors;
+            throw classifier && typeof classifier.normalize === 'function'
+              ? classifier.normalize(pairingResponseError, 'HTTP_REQUEST_FAILED', 'WMP', 'pair')
+              : pairingResponseError;
+          }
+          return payload.serverCertPem;
+        }).catch(function(error) {
+          var classifier = window.MoonlightBackendErrors;
+          throw classifier && typeof classifier.normalize === 'function'
+            ? classifier.normalize(error, 'HTTP_REQUEST_FAILED', 'WMP', 'pair')
+            : error;
+        });
+      }
+      ensurePairingActive.call(this);
       return sendMessage('pair', [
         this.serverMajorVersion.toString(), this.address, this.httpPort, randomNumber, this.getUid()
       ]);
     }.bind(this)).then(function(newPpkstr) {
-      // Replace the retained pin only with credentials generated for this pairing.
-      this.ppkstr = newPpkstr;
+      ensurePairingActive.call(this);
+      // Keep the new pin local to this transaction until the host confirms
+      // the pairing challenge. A failed challenge must leave the host unpaired.
       this._baseUrlHttps = 'https://' + urlAddr + ':' + this.httpsPort;
-      return sendMessage('openUrl', [
-        this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge', newPpkstr, false, 5000
-      ]).then(function(ret) {
+      var pairingUrl = this._baseUrlHttps + '/pair?uniqueid=' + this.getUid() + '&devicename=roth&updateState=1&phrase=pairchallenge';
+      var pairingRequest = requiresNativeWmpApplicationBackend()
+        ? this._openUrlWithTimeout(pairingUrl, newPpkstr, null, false, isPairingOperationCancelled)
+        : sendMessage('openUrl', [pairingUrl, newPpkstr, false]);
+      return pairingRequest.then(function(ret) {
+        ensurePairingActive.call(this);
         $xml = this._parseXML(ret);
-        this.paired = $xml.find('paired').html() == '1';
-        if (this.paired && typeof saveHosts === 'function') saveHosts();
-        return this.paired;
+        var pairingSucceeded = $xml.find('paired').html() == '1';
+        if (!pairingSucceeded) {
+          throw new Error('Host rejected the new pairing challenge.');
+        }
+        this.ppkstr = newPpkstr;
+        this.paired = true;
+        this._memCachedApplist = null;
+        if (typeof saveHosts === 'function') saveHosts();
+        return true;
       }.bind(this));
+    }.bind(this)).finally(function() {
+      if (this._pairingOperation === pairingOperation) {
+        this._pairingOperation = null;
+        this._pairingInProgress = false;
+      }
     }.bind(this));
   },
 
+  cancelPairing: function() {
+    var operation = this._pairingOperation;
+    if (!operation) return Promise.resolve(false);
+    operation.cancelled = true;
+    this._pairingOperation = null;
+    this._pairingGeneration++;
+    this._pairingInProgress = false;
+    if (requiresNativeWmpApplicationBackend()) {
+      if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.cancelRequest !== 'function') {
+        return Promise.reject(new Error('The native WMP pairing cancellation backend is unavailable.'));
+      }
+      return window.ESPlusPlayerTransport.cancelRequest().then(function() { return true; });
+    }
+    return sendMessage('cancelRequest', []).then(function() { return true; });
+  },
+
   sendWOL: function() {
+    if (requiresNativeWmpApplicationBackend()) {
+      if (!window.ESPlusPlayerTransport || typeof window.ESPlusPlayerTransport.wakeOnLan !== 'function') {
+        return Promise.reject(new Error('The native WMP Wake-on-LAN backend is unavailable.'));
+      }
+      return window.ESPlusPlayerTransport.wakeOnLan(this.macAddress).then(function(response) {
+        if (!response || response.status !== 'ok') {
+          var payload = response && response.payload ? response.payload : {};
+          var wakeError = new Error(
+            typeof payload.message === 'string' ? payload.message :
+            (typeof payload.detail === 'string' ? payload.detail :
+            (typeof payload.error === 'string' ? payload.error : 'Native Wake-on-LAN request failed.')));
+          wakeError.nativePayload = payload;
+          if (typeof payload.code === 'number' && isFinite(payload.code)) wakeError.code = payload.code;
+          var classifier = window.MoonlightBackendErrors;
+          throw classifier && typeof classifier.normalize === 'function'
+            ? classifier.normalize(wakeError, 'BACKEND_UNAVAILABLE', 'WMP', 'wake_on_lan')
+            : wakeError;
+        }
+        return true;
+      }).catch(function(error) {
+        var classifier = window.MoonlightBackendErrors;
+        throw classifier && typeof classifier.normalize === 'function'
+          ? classifier.normalize(error, 'BACKEND_UNAVAILABLE', 'WMP', 'wake_on_lan')
+          : error;
+      });
+    }
     return sendMessage('wakeOnLan', [this.macAddress]);
   },
 

@@ -438,6 +438,7 @@ static int ml_network_test_http_request(void *userdata, const char *url,
   rc = http_request_with_context(url, ppk && *ppk ? ppk : NULL, data, ctx->http,
       strstr(url, "/applist") ? 10000 : 5000);
   response->elapsed_ms = (double)(ml_network_test_now_ms(NULL) - started);
+  if (rc == GS_OUT_OF_MEMORY) response->internal_error = ML_NETWORK_TEST_ERROR_MEMORY;
   response->transport_error = rc;
   response->http_status = rc == 0 ? 200 : 0;
   response->bytes_received = data->size;

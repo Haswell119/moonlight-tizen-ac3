@@ -357,6 +357,12 @@ static int perform_request(test_state *s, const char *url, int want_body,
         response->body = NULL;
         return 1;
     }
+    if (response->internal_error != 0) {
+        if (response->body && s->cb->release_body)
+            s->cb->release_body(s->cb->userdata, response->body);
+        response->body = NULL;
+        return response->internal_error;
+    }
     if (rc != 0 || response->transport_error != 0 || response->http_status < 200 ||
         response->http_status >= 300) {
         if (response->body && s->cb->release_body)

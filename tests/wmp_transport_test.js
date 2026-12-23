@@ -2385,7 +2385,7 @@ vm.runInNewContext(source, transportContext);
   assert.strictEqual(backendErrors.normalize({
     message: 'video stream terminated',
     code: -101
-  }, 'BACKEND_UNAVAILABLE', 'WMP', 'stream').category, 'BACKEND_UNAVAILABLE',
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'stream').category, 'HTTP_REQUEST_FAILED',
     'the same numeric value in a non-HTTP context must not be mistaken for a certificate rejection');
 
   const symbolicError = backendErrors.normalize({

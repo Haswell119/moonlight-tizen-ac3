@@ -2032,10 +2032,20 @@ vm.runInNewContext(source, transportContext);
     nativeHttpMethod.slice(nativeOnlyBranchIndex, fetchCallbackIndex).includes('return Promise.reject(new Error(') &&
     nativeHttpMethod.slice(fetchCallbackIndex).includes('if (useNativeWmpHttp) {'),
     'Tizen 5.x HTTP requests must use native WMP directly, fail closed when unavailable, and never run browser/WASM preflight');
+  const appListRequestBody = extractSourceRange(utilsJs,
+    'getAppListWithCacheFlush: function(', 'getAppList: function(',
+    'application-list HTTP routing');
+  const boxArtRequestBody = extractSourceRange(utilsJs,
+    'getBoxArt: function(', '// Remove one app\'s original and Smart Hub Preview artwork',
+    'box-art HTTP routing');
   assert.ok(utilsJs.includes('function requiresNativeWmpApplicationBackend()') &&
-    utilsJs.includes('self._openUrlWithTimeout(url, self.ppkstr, null, true)') &&
-    utilsJs.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)'),
-    'Tizen 5.x app assets and box art must also use the native HTTP backend with binary responses');
+    appListRequestBody.includes('self._openUrlWithTimeout(appListUrl, this.ppkstr, null, false)') &&
+    appListRequestBody.includes("sendMessage('openUrl', [appListUrl, this.ppkstr, false])'),
+    'Tizen 5.x application-list requests must use native WMP while WASM platforms retain the WASM HTTP bridge');
+  assert.ok(
+    boxArtRequestBody.includes('self._openUrlWithTimeout(boxArtUrl, self.ppkstr, null, true)') &&
+    boxArtRequestBody.includes("sendMessage('openUrl', [boxArtUrl, self.ppkstr, true])"),
+    'box-art downloads must use native WMP on Tizen 5.x and the WASM HTTP bridge on WASM platforms, both as binary responses');
 
   const networkTestBody = extractSourceRange(utilsJs,
     'runNetworkTest: function(', 'getAppListWithCacheFlush: function(',

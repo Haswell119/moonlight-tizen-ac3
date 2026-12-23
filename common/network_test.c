@@ -179,14 +179,19 @@ static int xml_name_char(unsigned char c) {
     return xml_name_start(c) || (c >= '0' && c <= '9') || c == '-' || c == '.';
 }
 static int validate_xml_structure(const char *xml, size_t length) {
-    xml_open_tag *stack = (xml_open_tag *)malloc((length + 1) * sizeof(*stack));
+    xml_open_tag *stack;
+    if (length > (size_t)-1 / sizeof(*stack) - 1) return -1;
+    stack = (xml_open_tag *)malloc((length + 1) * sizeof(*stack));
     size_t depth = 0, roots = 0, i = 0;
     int valid = 0;
     if (!stack) return -1;
     while (i < length) {
         size_t name_start, name_length;
         char quote;
-        if (xml[i] != '<') { ++i; continue; }
+        if (xml[i] != '<') {
+            if (depth == 0 && xml[i] != ' ' && xml[i] != '\t' && xml[i] != '\r' && xml[i] != '\n') goto done;
+            ++i; continue;
+        }
         if (i + 4 <= length && memcmp(xml + i, "<!--", 4) == 0) {
             const char *e = strstr(xml + i + 4, "-->");
             if (!e || (size_t)(e - xml) >= length) goto done;
@@ -265,9 +270,113 @@ static int has_nonempty_text_tag(const char *begin, const char *end, const char 
     return p < q;
 }
 
+
+static void sanitize_non_element_markup(char *xml, size_t length) {
+    size_t i = 0;
+    while (i < length) {
+        size_t start, end, j;
+        if (xml[i] != '<') { ++i; continue; }
+        start = i;
+        if (i + 4 <= length && memcmp(xml + i, "<!--", 4) == 0) {
+            const char *e = strstr(xml + i + 4, "-->");
+            if (!e || (size_t)(e - xml) >= length) return;
+            end = (size_t)(e - xml) + 3;
+            for (j = start; j < end; ++j) if (xml[j] != '\n' && xml[j] != '\r') xml[j] = ' ';
+            i = end; continue;
+        }
+        if (i + 9 <= length && memcmp(xml + i, "<![CDATA[", 9) == 0) {
+            const char *e = strstr(xml + i + 9, "]]>");
+            if (!e || (size_t)(e - xml) >= length) return;
+            end = (size_t)(e - xml);
+            for (j = i + 9; j < end; ++j) if (xml[j] == '<' || xml[j] == '>') xml[j] = ' ';
+            i = end + 3; continue;
+        }
+        if (i + 2 <= length && xml[i + 1] == '?') {
+            const char *e = strstr(xml + i + 2, "?>");
+            if (!e || (size_t)(e - xml) >= length) return;
+            end = (size_t)(e - xml) + 2;
+            for (j = start; j < end; ++j) if (xml[j] != '\n' && xml[j] != '\r') xml[j] = ' ';
+            i = end; continue;
+        }
+        if (i + 2 <= length && xml[i + 1] == '!') {
+            size_t brackets = 0; char quote = 0; i += 2;
+            while (i < length) {
+                char ch = xml[i++];
+                if (quote) { if (ch == quote) quote = 0; continue; }
+                if (ch == '"' || ch == '\'') quote = ch;
+                else if (ch == '[') ++brackets;
+                else if (ch == ']' && brackets) --brackets;
+                else if (ch == '>' && brackets == 0) break;
+            }
+            end = i;
+            for (j = start; j < end; ++j) if (xml[j] != '\n' && xml[j] != '\r') xml[j] = ' ';
+            continue;
+        }
+        ++i;
+    }
+}
+static int root_has_status_200(const char *xml, size_t length) {
+    size_t i = 0, name_start, name_length;
+    char quote;
+    while (i < length) {
+        if (xml[i] != '<') { ++i; continue; }
+        if (i + 4 <= length && memcmp(xml + i, "<!--", 4) == 0) {
+            const char *e = strstr(xml + i + 4, "-->");
+            if (!e || (size_t)(e - xml) >= length) return 0;
+            i = (size_t)(e - xml) + 3; continue;
+        }
+        if (i + 2 <= length && xml[i + 1] == '?') {
+            const char *e = strstr(xml + i + 2, "?>");
+            if (!e || (size_t)(e - xml) >= length) return 0;
+            i = (size_t)(e - xml) + 2; continue;
+        }
+        if (i + 2 <= length && xml[i + 1] == '!') {
+            size_t brackets = 0; quote = 0; i += 2;
+            while (i < length) {
+                char ch = xml[i++];
+                if (quote) { if (ch == quote) quote = 0; continue; }
+                if (ch == '"' || ch == '\'') quote = ch;
+                else if (ch == '[') ++brackets;
+                else if (ch == ']' && brackets) --brackets;
+                else if (ch == '>' && brackets == 0) break;
+            }
+            continue;
+        }
+        ++i;
+        if (i >= length || xml[i] == '/') return 0;
+        name_start = i;
+        if (!xml_name_start((unsigned char)xml[i])) return 0;
+        while (i < length && xml_name_char((unsigned char)xml[i])) ++i;
+        name_length = i - name_start;
+        if (name_length != 4 || memcmp(xml + name_start, "root", 4) != 0) return 0;
+        while (i < length) {
+            size_t attr_start, attr_length, value_start, value_length;
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length || xml[i] == '>' || (xml[i] == '/' && i + 1 < length && xml[i + 1] == '>')) return 0;
+            attr_start = i;
+            if (!xml_name_start((unsigned char)xml[i])) return 0;
+            while (i < length && xml_name_char((unsigned char)xml[i])) ++i;
+            attr_length = i - attr_start;
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length || xml[i++] != '=') return 0;
+            while (i < length && (xml[i] == ' ' || xml[i] == '\t' || xml[i] == '\r' || xml[i] == '\n')) ++i;
+            if (i >= length || (xml[i] != '"' && xml[i] != '\'')) return 0;
+            quote = xml[i++]; value_start = i;
+            while (i < length && xml[i] != quote) ++i;
+            if (i >= length) return 0;
+            value_length = i - value_start;
+            if (attr_length == 11 && memcmp(xml + attr_start, "status_code", 11) == 0)
+                return value_length == 3 && memcmp(xml + value_start, "200", 3) == 0;
+            ++i;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int parse_app_list(test_state *s, const unsigned char *body, size_t length) {
     char *xml;
-    const char *p, *end, *status;
+    const char *p, *end;
     size_t capacity = 0;
     int result = 0;
     if (!body || !length) return ML_NET_ERR_APP_LIST;
@@ -282,27 +391,8 @@ static int parse_app_list(test_state *s, const unsigned char *body, size_t lengt
         if (xml_valid < 0) { result = ML_NET_ERR_MEMORY; goto done; }
         if (!xml_valid) { result = ML_NET_ERR_APP_LIST; goto done; }
     }
-    status = strstr(p, "status_code");
-    if (!status || status >= end) { result = ML_NET_ERR_APP_LIST; goto done; }
-    status = strchr(status, '=');
-    if (!status || status >= end) { result = ML_NET_ERR_APP_LIST; goto done; }
-    ++status;
-    while (status < end && (*status == ' ' || *status == '\t')) ++status;
-    if (status < end && (*status == '"' || *status == '\'')) {
-        char quote = *status++;
-        if ((size_t)(end - status) < 3 || strncmp(status, "200", 3) != 0 ||
-            (status + 3 >= end) || status[3] != quote) {
-            result = ML_NET_ERR_APP_LIST;
-            goto done;
-        }
-    } else {
-        if ((size_t)(end - status) < 3 || strncmp(status, "200", 3) != 0 ||
-            (status + 3 < end && status[3] != '>' && status[3] != '/' &&
-             status[3] != ' ' && status[3] != '\t' && status[3] != '\r' && status[3] != '\n')) {
-            result = ML_NET_ERR_APP_LIST;
-            goto done;
-        }
-    }
+    if (!root_has_status_200(xml, length)) { result = ML_NET_ERR_APP_LIST; goto done; }
+    sanitize_non_element_markup(xml, length);
 
     while (p < end) {
         const char *app = strstr(p, "<App");

@@ -2617,45 +2617,20 @@ var sendMessage = function(method, params) {
       }
     });
   } else if (method === 'openUrl') {
-    // libcurl enforces both deadlines natively; this queued JS watchdog remains a
-    // final guard and cancels the active request if the bridge fails to complete.
-    var timeout_ms = params[4] || window.MoonlightHttpTimeouts.requestMs;
+    // libcurl owns the connect and total request deadlines. Keep this queue locked
+    // until the WASM bridge delivers libcurl's actual resolve/reject callback.
 
     return new Promise(function(resolve, reject) {
       _httpLock = _httpLock.catch(function() {}).then(function() {
-        return new Promise(function(innerResolve, innerReject) {
-          var isFinished = false;
-          var timeoutId = null;
-          var url = params[0];
-
-          if (timeout_ms > 0) {
-            timeoutId = setTimeout(function() {
-              if (!isFinished) {
-                isFinished = true;
-                console.warn('%c[messages.js, sendMessage]', 'color: gray;', 'Warning: HTTPS request timed out, canceling C++ HTTP request for URL:', url);
-                SyncFunctions['cancelRequest']();
-                reject(normalizeMoonlightBackendError(new Error('open_url response timed out'), 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
-                innerResolve();
-              }
-            }, timeout_ms);
-          }
-
+        return new Promise(function(innerResolve) {
           const id = callbacks_ids++;
           callbacks[id] = {
             'resolve': function(msg) {
-              if (!isFinished) {
-                isFinished = true;
-                if (timeoutId) clearTimeout(timeoutId);
-                resolve(msg);
-              }
+              resolve(msg);
               innerResolve();
             },
             'reject': function(err) {
-              if (!isFinished) {
-                isFinished = true;
-                if (timeoutId) clearTimeout(timeoutId);
-                reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
-              }
+              reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
               innerResolve();
             }
           };
@@ -2663,11 +2638,7 @@ var sendMessage = function(method, params) {
           try {
             AsyncFunctions['openUrl'](id, ...params);
           } catch (error) {
-            if (!isFinished) {
-              isFinished = true;
-              if (timeoutId) clearTimeout(timeoutId);
-              reject(normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch'));
-            }
+            reject(normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch'));
             innerResolve();
           }
         });

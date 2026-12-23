@@ -324,7 +324,9 @@ static void sanitize_non_element_markup(char *xml, size_t length) {
             const char *e = strstr(xml + i + 9, "]]>");
             if (!e || (size_t)(e - xml) >= length) return;
             end = (size_t)(e - xml);
+            for (j = start; j < start + 9; ++j) xml[j] = ' ';
             for (j = i + 9; j < end; ++j) if (xml[j] == '<' || xml[j] == '>') xml[j] = ' ';
+            for (j = end; j < end + 3; ++j) xml[j] = ' ';
             i = end + 3; continue;
         }
         if (i + 2 <= length && xml[i + 1] == '?') {

@@ -18,10 +18,12 @@ extern "C" {
 
 #define ML_NETWORK_TEST_DEFAULT_DURATION_MS 30000
 #define ML_NETWORK_TEST_MIN_DURATION_MS 1000
+#define ML_NETWORK_TEST_ERROR_MEMORY -5
 
 typedef struct ml_network_test_response {
     int http_status;
     int transport_error;
+    int internal_error; /* ML_NETWORK_TEST_ERROR_*; never classify as a network failure. */
     size_t bytes_received;
     double elapsed_ms;
     /* Set only for the app-list request. Caller owns body until release_body. */

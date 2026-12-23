@@ -12,7 +12,9 @@ typedef struct fake_host {
     unsigned int asset_requests;
     unsigned int released_bodies;
     uint32_t fail_asset_id;
+    uint32_t fail_on_asset_request;
     uint32_t cancel_after_asset_request;
+    int cancel_after_app_list;
     int cancelled;
     int malformed_status;
     int single_quoted_status;
@@ -62,6 +64,7 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
         response->body = (unsigned char *)body;
         response->body_length = strlen(body);
         response->bytes_received = response->body_length;
+        if (host->cancel_after_app_list) host->cancelled = 1;
         return 0;
     }
 
@@ -71,7 +74,8 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
     asset = strstr(url, "appid=");
     assert(asset != NULL);
     app_id = (uint32_t)strtoul(asset + 6, NULL, 10);
-    if (host->fail_asset_id == app_id) {
+    if (host->fail_asset_id == app_id ||
+        host->fail_on_asset_request == host->asset_requests) {
         response->http_status = 0;
         response->transport_error = 1;
         if (host->cancel_after_asset_request == host->asset_requests)
@@ -179,12 +183,37 @@ int main(void) {
     assert(host.last_progress.measurement_started == 0);
 
     reset_host(&host);
+    host.cancel_after_app_list = 1;
+    result = run_test(&host, 1000);
+    assert(result == 1);
+    assert(host.asset_requests == 0);
+    assert(host.last_progress.cancelled == 1);
+    assert(host.last_progress.measurement_started == 0);
+
+    reset_host(&host);
+    host.cancel_after_asset_request = 1;
+    result = run_test(&host, 1000);
+    assert(result == 1);
+    assert(host.asset_requests == 1);
+    assert(host.last_progress.cancelled == 1);
+    assert(host.last_progress.measurement_started == 0);
+
+    reset_host(&host);
     host.cancel_after_asset_request = 3;
     result = run_test(&host, 1000);
     assert(result == 1);
     assert(host.last_progress.event == ML_NETWORK_TEST_EVENT_COMPLETED);
     assert(host.last_progress.cancelled == 1);
     assert(host.last_progress.successful_requests == 1);
+
+    reset_host(&host);
+    host.fail_on_asset_request = 3;
+    result = run_test(&host, 1000);
+    assert(result == 0);
+    assert(host.last_progress.successful_requests == 9);
+    assert(host.last_progress.failed_requests == 1);
+    assert(host.last_progress.bytes == 1400);
+    assert(host.last_progress.pass_count == 5);
 
     reset_host(&host);
     host.malformed_status = 1;

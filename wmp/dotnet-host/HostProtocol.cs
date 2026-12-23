@@ -104,7 +104,14 @@ namespace MoonlightWmpHost
                             }
                             next = NetworkTestProgressMessages.Dequeue();
                         }
-                        Event(next.AppId, next.RemotePort, next.EventName, next.Detail);
+                        try
+                        {
+                            Event(next.AppId, next.RemotePort, next.EventName, next.Detail);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Error("WMP network-test progress dispatch failed: " + ex.Message);
+                        }
                     }
                 });
             }
@@ -202,7 +209,7 @@ namespace MoonlightWmpHost
                     // Preserve ordering: deliver the final progress/result event
                     // before resolving the request that lets JavaScript dispose
                     // its token callback.
-                    NetworkTestProgressIdle.WaitOne(5000);
+                    NetworkTestProgressIdle.WaitOne();
                     Respond(appId, remotePort, id, code == 0 || code == 1 ? "ok" : "error",
                         "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}");
                 }

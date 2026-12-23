@@ -2158,6 +2158,42 @@ vm.runInNewContext(source, transportContext);
     mdnsBrowserJs.includes('probeSubnetHost(ip, 1000,'),
     'the native engine ABI and WMP protocol must implement STUN, Wake-on-LAN, queued pairing cancellation and Tizen 5.x subnet discovery');
 
+  const pairingStart = utilsJs.indexOf('  pair: function(randomNumber) {');
+  const pairingEnd = utilsJs.indexOf('  sendWOL: function()', pairingStart);
+  const pairingLifecycle = sliceRequired(utilsJs, pairingStart, pairingEnd,
+    'NvHTTP pairing lifecycle');
+  const pairingDialogStart = wasmIndexJs.indexOf('function pairingDialog(nvhttpHost, onSuccess, onFailure) {');
+  const pairingDialogEnd = wasmIndexJs.indexOf('function autoWolDialog(', pairingDialogStart);
+  const pairingDialogLifecycle = sliceRequired(wasmIndexJs, pairingDialogStart, pairingDialogEnd,
+    'pairing dialog lifecycle');
+  assert.ok(pairingLifecycle.includes('var pairingOperation = {generation: this._pairingGeneration, cancelled: false};') &&
+    pairingLifecycle.includes('this._pairingOperation = pairingOperation;') &&
+    pairingLifecycle.includes('isPairingOperationCancelled') &&
+    pairingLifecycle.includes('this._openUrlWithTimeout(publicServerInfoUrl, null, null, false,') &&
+    pairingLifecycle.includes('ensurePairingActive.call(this);') &&
+    pairingLifecycle.includes('cancelPairing: function()') &&
+    pairingLifecycle.includes('operation.cancelled = true;') &&
+    pairingLifecycle.includes('this._pairingInProgress = false;') &&
+    pairingLifecycle.includes('if (this._pairingOperation === pairingOperation)'),
+    'NvHTTP pairing must invalidate its own operation, guard every asynchronous phase and release only its own lock');
+  assert.ok(pairingDialogLifecycle.includes('var currentPairingDialogGeneration = ++pairingDialogGeneration;') &&
+    pairingDialogLifecycle.includes('var pairingRequestActive = true;') &&
+    pairingDialogLifecycle.includes('nvhttpHost.cancelPairing()') &&
+    pairingDialogLifecycle.includes('pairingDialogGeneration++') &&
+    pairingDialogLifecycle.includes('if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;') &&
+    pairingDialogLifecycle.includes('onFailure();'),
+    'the pairing dialog must release host selection immediately on cancellation and ignore stale completion callbacks');
+  assert.ok(utilsJs.includes('_openUrlWithTimeout: function(url, ppkstr, onRequestDispatched, binaryResponse, isCancelled)') &&
+    utilsJs.includes('if (requestWasCancelled()) return Promise.reject(cancelledRequestError());') &&
+    utilsJs.includes('if (requestWasCancelled()) {'),
+    'pairing cancellation must prevent a pending HTTP preflight from dispatching its request');
+  assert.ok(messagesJs.includes('if (method === \'cancelRequest\' && _queuedPairing) {') &&
+    messagesJs.includes('if (pairing.canceled) {') &&
+    wmpTransport.includes('if (queuedNativePairing) queuedNativePairing.cancelled = true;') &&
+    wmpTransport.includes('if (pairing.cancelled) {'),
+    'both WASM and WMP must prevent a queued pairing command from starting after cancellation');
+
+
   const resumeStart = utilsJs.indexOf('resumeApp: function(');
   const resumeEnd = utilsJs.indexOf('quitApp: function(', resumeStart);
   const quitEnd = utilsJs.indexOf('updateExternalAddressIP4: function(', resumeEnd);

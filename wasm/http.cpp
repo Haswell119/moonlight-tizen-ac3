@@ -324,7 +324,7 @@ static void wasm_network_test_progress(void *userdata,
   if (latency) {
     snprintf(json, sizeof(json),
       "{\"event\":%d,\"completed\":%s,\"cancelled\":%s,\"measurementStarted\":%s,"
-      "\"elapsedMs\":%llu,\"bytes\":%llu,\"successfulRequests\":%llu,\"failedRequests\":%llu,"
+      "\"elapsedMs\":%.3f,\"bytes\":%llu,\"successfulRequests\":%llu,\"failedRequests\":%llu,"
       "\"averageMbps\":%.8f,\"averageLatencyMs\":null,\"minPassMbps\":%.8f,\"maxPassMbps\":%.8f,"
       "\"passCount\":%llu,\"baselineBytes\":%llu,\"baselineAssetCount\":%u,\"baselineErrors\":%u,"
       "\"currentAsset\":%u,\"totalAssets\":%u,\"errorCode\":%d}",
@@ -337,7 +337,7 @@ static void wasm_network_test_progress(void *userdata,
   } else {
     snprintf(json, sizeof(json),
       "{\"event\":%d,\"completed\":%s,\"cancelled\":%s,\"measurementStarted\":%s,"
-      "\"elapsedMs\":%llu,\"bytes\":%llu,\"successfulRequests\":%llu,\"failedRequests\":%llu,"
+      "\"elapsedMs\":%.3f,\"bytes\":%llu,\"successfulRequests\":%llu,\"failedRequests\":%llu,"
       "\"averageMbps\":%.8f,\"averageLatencyMs\":%.8f,\"minPassMbps\":%.8f,\"maxPassMbps\":%.8f,"
       "\"passCount\":%llu,\"baselineBytes\":%llu,\"baselineAssetCount\":%u,\"baselineErrors\":%u,"
       "\"currentAsset\":%u,\"totalAssets\":%u,\"errorCode\":%d}",

@@ -2319,6 +2319,7 @@ body[data-color-theme="black-orange"] #background-layer.background-css-fallback-
 }
 
 #settings-list {
+    background-color: var(--theme-background);
     width: 100%;
     height: 100%;
     min-height: 0;

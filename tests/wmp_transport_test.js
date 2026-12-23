@@ -2039,9 +2039,9 @@ vm.runInNewContext(source, transportContext);
     'getBoxArt: function(', '// Remove one app\'s original and Smart Hub Preview artwork',
     'box-art HTTP routing');
   const appListRoutingIsCorrect =
-    /var\\s+appListRequest\\s*=\\s*\\(\\s*requiresNativeWmpApplicationBackend\\(\\)\\s*\\|\\|\\s*this\\._useNativeWmpStreamHttp\\s*===\\s*true\\s*\\)\\s*\\?\\s*this\\._openUrlWithTimeout\\(appListUrl,\\s*this\\.ppkstr,\\s*null,\\s*false\\)\\s*:\\s*sendMessage\\('openUrl',\\s*\\[appListUrl,\\s*this\\.ppkstr,\\s*false\\]\\s*\\)\\s*;/.test(appListRequestBody);
+    /var\s+appListRequest\s*=\s*\(\s*requiresNativeWmpApplicationBackend\(\)\s*\|\|\s*this\._useNativeWmpStreamHttp\s*===\s*true\s*\)\s*\?\s*this\._openUrlWithTimeout\(appListUrl,\s*this\.ppkstr,\s*null,\s*false\)\s*:\s*sendMessage\('openUrl',\s*\[appListUrl,\s*this\.ppkstr,\s*false\]\s*\)\s*;/.test(appListRequestBody);
   const boxArtRoutingIsCorrect =
-    /var\\s+boxArtRequest\\s*=\\s*requiresNativeWmpApplicationBackend\\(\\)\\s*\\?\\s*self\\._openUrlWithTimeout\\(boxArtUrl,\\s*self\\.ppkstr,\\s*null,\\s*true\\)\\s*:\\s*sendMessage\\('openUrl',\\s*\\[boxArtUrl,\\s*self\\.ppkstr,\\s*true\\]\\s*\\)\\s*;/.test(boxArtRequestBody);
+    /var\s+boxArtRequest\s*=\s*requiresNativeWmpApplicationBackend\(\)\s*\?\s*self\._openUrlWithTimeout\(boxArtUrl,\s*self\.ppkstr,\s*null,\s*true\)\s*:\s*sendMessage\('openUrl',\s*\[boxArtUrl,\s*self\.ppkstr,\s*true\]\s*\)\s*;/.test(boxArtRequestBody);
   assert.ok(utilsJs.includes('function requiresNativeWmpApplicationBackend()') &&
     appListRoutingIsCorrect,
     'Tizen 5.x application-list requests must select native WMP in the native-backend branch and retain the WASM bridge in the alternative branch');

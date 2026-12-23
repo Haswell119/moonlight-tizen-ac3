@@ -26,6 +26,7 @@ typedef struct fake_host {
     int single_quoted_status;
     int malformed_xml;
     int missing_app_title;
+    int empty_app_title;
     int comment_fake_app;
     int status_only_in_text;
     ml_network_test_progress last_progress;
@@ -87,6 +88,8 @@ static int fake_request(void *userdata, const char *url, const char *ppk,
             "<root status_code=\"200\"><App><ID>11</ID><AppTitle>One</AppTitle></App><App><ID>22</ID>";
         else if (host->missing_app_title) xml =
             "<root status_code=\"200\"><App><ID>11</ID></App></root>";
+        else if (host->empty_app_title) xml =
+            "<root status_code=\"200\"><App><ID>11</ID><AppTitle></AppTitle></App></root>";
         else if (host->comment_fake_app) xml =
             "<root status_code=\"200\"><!-- <App><ID>99</ID><AppTitle>Fake</AppTitle></App> -->"
             "<App><ID>11</ID><AppTitle>One</AppTitle></App></root>";
@@ -348,6 +351,13 @@ int main(void) {
     result = run_test(&host, 1000);
     assert(result == -2);
     assert(host.asset_requests == 0);
+
+
+    reset_host(&host);
+    host.empty_app_title = 1;
+    result = run_test(&host, 1000);
+    assert(result == 0);
+    assert(host.last_progress.baseline_asset_count == 1);
 
     reset_host(&host);
     host.single_quoted_status = 1;

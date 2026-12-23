@@ -42,7 +42,7 @@ typedef struct ml_network_test_progress {
     int completed;
     int cancelled;
     int measurement_started;
-    uint64_t elapsed_ms;
+    double elapsed_ms;
     uint64_t bytes;
     uint64_t successful_requests;
     uint64_t failed_requests;
@@ -74,7 +74,7 @@ typedef struct ml_network_test_callbacks {
                    int want_body, ml_network_test_response *response);
     void (*release_body)(void *userdata, unsigned char *body);
     int (*random_bytes)(void *userdata, unsigned char *buffer, size_t length);
-    uint64_t (*now_ms)(void *userdata);
+    double (*now_ms)(void *userdata);
     int (*is_cancelled)(void *userdata);
     void (*on_progress)(void *userdata, const ml_network_test_progress *progress);
 } ml_network_test_callbacks;

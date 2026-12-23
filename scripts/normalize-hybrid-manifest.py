@@ -53,7 +53,7 @@ def main():
 
     if root.get("package") != "MoonLightS":
         fail("Hybrid package identity must remain MoonLightS")
-    root.set("api-version", "5.5")
+    root.set("api-version", "5.0")
 
     service_apps = [node for node in root.iter() if local_name(node) == "service-application"]
     ambilight_apps = [node for node in service_apps if node.get("appid") == AMBILIGHT_APPID]
@@ -63,7 +63,7 @@ def main():
 
     ambilight = ambilight_apps[0]
     expected_ambilight = {
-        "api-version": "8",
+        "api-version": "5",
         "exec": "MoonlightAmbilight.dll",
         "type": "dotnet",
     }
@@ -84,7 +84,7 @@ def main():
             fail("Ambilight TPK is missing bin/MoonlightAmbilight.dll")
         if not package.read("bin/MoonlightAmbilight.dll"):
             fail("Ambilight TPK contains an empty MoonlightAmbilight.dll")
-    if ambilight_root.get("package") != "MoonLightS" or ambilight_root.get("api-version") != "6.0":
+    if ambilight_root.get("package") != "MoonLightS" or ambilight_root.get("api-version") != "5.0":
         fail("Ambilight TPK package identity/API target changed")
     ambilight_privileges = {
         (node.text or "").strip()
@@ -135,16 +135,17 @@ def main():
 
     canonical_wmp = wmp_by_id[WMP_APPID]
     canonical_supervisor = wmp_by_id[SUPERVISOR_APPID]
-    if wmp_root.get("package") != "MoonLightS" or wmp_root.get("api-version") != "6.0":
-        fail("WMP .NET TPK must target Tizen 6.0 / API 8")
+    if wmp_root.get("package") != "MoonLightS" or wmp_root.get("api-version") != "5.0":
+        fail("WMP .NET TPK must target Tizen 5.0 / API 5")
     with zipfile.ZipFile(wmp_tpk) as package:
         if "bin/MoonlightHost.dll" not in package.namelist():
             fail("WMP .NET TPK is missing bin/MoonlightHost.dll")
-        if "res/lib/libmlengine.so" not in package.namelist():
-            fail("WMP .NET TPK is missing res/lib/libmlengine.so")
+        for engine_name in ("res/lib/libmlengine_legacy.so", "res/lib/libmlengine_tizen10.so"):
+            if engine_name not in package.namelist():
+                fail("WMP .NET TPK is missing " + engine_name)
     expected_wmp = {
         "exec": "MoonlightHost.dll",
-        "api-version": "8",
+        "api-version": "5",
         "nodisplay": "true",
         "multiple": "false",
         "type": "dotnet",
@@ -154,7 +155,7 @@ def main():
         if canonical_wmp.get(key) != value:
             fail(f"WMP TPK service {key} must be {value!r}")
     expected_supervisor = {
-        "exec": "MoonlightHost.dll", "api-version": "8", "nodisplay": "true",
+        "exec": "MoonlightHost.dll", "api-version": "5", "nodisplay": "true",
         "multiple": "false", "type": "dotnet", "taskmanage": "false",
     }
     for key, value in expected_supervisor.items():

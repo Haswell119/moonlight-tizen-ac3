@@ -163,6 +163,16 @@ var modelName = null;
 var modelGroup = null;
 var startupDeviceInfoInitialized = false;
 
+// Read the backend selected once during startup; this is not the optional
+// streaming-engine selection used by Tizen 6.0 and later.
+function isNativeApplicationBackendRequired() {
+  if (!window.MoonlightPlatformProbe ||
+      typeof window.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+    throw new Error('The immutable Moonlight application-backend decision is unavailable.');
+  }
+  return window.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
+}
+
 function initializeStartupDeviceInfo() {
   if (startupDeviceInfoInitialized) return;
   startupDeviceInfoInitialized = true;
@@ -463,6 +473,7 @@ function streamStartupTimeoutFailure(stage, customMessage) {
   streamStartupFailureHandled = true;
   streamStartupGeneration++;
   window._streamStartupFailureHandled = true;
+  reverseStreamTransitionStarfield();
   console.error('%c[index.js, streamStartupTimeoutFailure]', 'color: red;', message);
 
   normalStreamStartupInProgress = false;
@@ -498,13 +509,16 @@ function streamStartupTimeoutFailure(stage, customMessage) {
         });
       });
     };
-    if (typeof showStreamTransitionBackground === 'function') showStreamTransitionBackground(finishFailure, false, true);
-    else {
+    if (typeof showStreamTransitionBackground === 'function') {
+      showStreamTransitionBackground(finishFailure, false, true);
+      reverseStreamTransitionStarfield();
+    } else {
       var layer = document.getElementById('stream-transition-layer');
       if (layer) {
         layer.classList.add('stream-transition-compositing');
         layer.style.display = 'block';
       }
+      reverseStreamTransitionStarfield();
       finishFailure();
     }
   };
@@ -529,6 +543,7 @@ function streamStartupApiFailure(host, message, errorCode, apiMessage, dialogTit
     directSmartHubLaunchFailure(message);
     return;
   }
+  reverseStreamTransitionStarfield();
   streamStartupFailureHandled = true;
   streamStartupGeneration++;
   window._streamStartupFailureHandled = true;
@@ -1006,6 +1021,7 @@ document.addEventListener('keyup', preventNativeMetaKeyDefault, true);
 var isDialogOpen = false; // Flag indicating whether the dialog is open, initial value is false
 var streamMenuDialogOpening = false;
 var isPairingInProgress = false; // Flag indicating whether a pairing process is in progress, initial value is false
+var pairingDialogGeneration = 0;
 var wasPairingCanceled = false; // Flag indicating whether the current pairing process was canceled by the user, initial value is false
 var isGamepadActive = false; // Flag indicating whether the gamepad input is active, initial value is false
 var isGamepadTestDialogOpen = false;
@@ -1252,6 +1268,12 @@ function attachListeners() {
   }
   changeUiModeForWasmLoad();
 
+  // Lock the engine selector before the normal UI becomes interactive; saved
+  // preferences are loaded later and must never expose EMSS on Tizen 5.0/5.5.
+  if (isNativeApplicationBackendRequired()) {
+    updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
+  }
+
   // System diagnostics are not part of application startup. loadSystemInfo()
   // is called only when the user opens the About view.
 
@@ -1262,6 +1284,11 @@ function attachListeners() {
     : Promise.resolve();
 
   i18nInitPromise.finally(() => {
+    // Reapply after localization so the forced Native label and explanation
+    // use the selected language before the settings view is revealed.
+    if (isNativeApplicationBackendRequired()) {
+      updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
+    }
     if (window.i18n && typeof window.i18n.populateLanguageMenu === 'function') {
       window.i18n.populateLanguageMenu(saveLanguagePreference);
     }
@@ -1630,9 +1657,29 @@ function startDeferredNormalStartup() {
       // HTML launch presentation has completed. Keep it aligned with host recovery.
       restoreUpdateBadgeFromCache();
       loadUserData().then(function() {
+        if (!isNativeApplicationBackendRequired()) return;
+        var transport = window.ESPlusPlayerTransport;
+        if (!transport || typeof transport.startApplicationBackend !== 'function') {
+          throw new Error('The persistent native WMP application backend is unavailable.');
+        }
+        console.info('%c[index.js, startDeferredNormalStartup]', 'color: gray;',
+          'Starting the native backend for the full Moonlight application lifetime.');
+        return withOperationTimeout(
+          transport.startApplicationBackend(),
+          STREAM_OPERATION_TIMEOUTS.streamConnection,
+          'Native application backend initialization'
+        );
+      }).then(function() {
         isStartupUserDataReady = true;
         tryStartPendingNormalSmartHubLaunch();
-        if (typeof window.startNormalStartupWasm === 'function') {
+        if (isNativeApplicationBackendRequired()) {
+          console.info('%c[index.js, startDeferredNormalStartup]', 'color: gray;',
+            'Skipping WebAssembly startup because Tizen 5.0 and 5.5 require the native streaming engine.');
+          // moduleDidLoad() is intentionally never called on native-only
+          // platforms. Start the certificate, HTTP and saved-host restoration
+          // chain explicitly after the persistent WMP backend is ready.
+          loadHTTPCerts();
+        } else if (typeof window.startNormalStartupWasm === 'function') {
           window.startNormalStartupWasm();
         } else {
           console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Deferred WebAssembly startup hook is unavailable.');
@@ -1642,15 +1689,17 @@ function startDeferredNormalStartup() {
         // If it was also delivered as an event, handleDeepLink() de-duplicates it.
         handleDeepLink();
       }).catch(function(error) {
-        console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Normal startup cannot continue without the complete saved preference collection:', error);
-        snackbarLogPersistent(t('Moonlight could not load its saved streaming settings.'));
+        console.error('%c[index.js, startDeferredNormalStartup]', 'color: red;', 'Normal startup could not initialize its required backend:', error);
+        snackbarLogPersistent(isNativeApplicationBackendRequired()
+          ? t('The local device could not prepare the native video playback service.')
+          : t('Moonlight could not load its saved streaming settings.'));
       });
     });
   };
 
   var startStartupWork = function() {
-    // Restore saved hosts locally after WebAssembly initialization.
-    // Keep this step silent until we know whether there are hosts to check.
+    // Restore saved hosts locally after the platform-specific streaming-engine
+    // startup decision. Keep this step silent until we know whether hosts exist.
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(runStartupWork);
     } else {
@@ -1697,7 +1746,10 @@ function startDirectSmartHubHttpInitialization() {
   // start and validate the supervised service before opening IndexedDB for
   // the saved certificate and unique ID.
   var transport = window.ESPlusPlayerTransport;
-  if (!transport || typeof transport.prepare !== 'function') {
+  var nativeOnlyPlatform = isNativeApplicationBackendRequired();
+  if (!transport ||
+      (nativeOnlyPlatform && typeof transport.startApplicationBackend !== 'function') ||
+      (!nativeOnlyPlatform && typeof transport.prepare !== 'function')) {
     directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
     return;
   }
@@ -1705,7 +1757,13 @@ function startDirectSmartHubHttpInitialization() {
   $('#loadingSpinnerMessage').text(t('Preparing native video playback service...'));
   Promise.resolve().then(function() {
     return withOperationTimeout(
-      transport.prepare(),
+      nativeOnlyPlatform
+        ? transport.startApplicationBackend().then(function() {
+            // The persistent WMP process is already running; prepare() reuses
+            // it and activates the lifecycle required by start_session.
+            return transport.prepare();
+          })
+        : transport.prepare(),
       STREAM_OPERATION_TIMEOUTS.streamConnection,
       'Native service preparation'
     );
@@ -1713,6 +1771,7 @@ function startDirectSmartHubHttpInitialization() {
     if (_directSmartHubLaunchFailed) return;
     loadHTTPCerts();
   }).catch(function(error) {
+    error = classifyBackendStartupError(error, 'BACKEND_UNAVAILABLE', 'WMP', 'service-preparation');
     console.error('%c[index.js, startDirectSmartHubHttpInitialization]', 'color: red;', 'Could not prepare the native playback service before loading the saved streaming identity:', error);
     directSmartHubLaunchFailure(t('The local device could not prepare the native video playback service.'));
   });
@@ -1883,7 +1942,10 @@ function beginBackgroundPollingOfHost(host, initialStatusAlreadyVerified) {
     host._statusVerified = true;
   }, function(failedRefreshInfo) {
     if (isCurrentCycle()) {
-      if (failedRefreshInfo == -101 || failedRefreshInfo == -100) {
+      var failedRefreshCode = window.MoonlightBackendErrors &&
+        typeof window.MoonlightBackendErrors.getCode === 'function'
+          ? window.MoonlightBackendErrors.getCode(failedRefreshInfo) : undefined;
+      if (failedRefreshCode === -101 || failedRefreshCode === -100) {
         // The host is reachable. -101 is an explicit client-certificate
         // rejection; -100 is only a server public-key pin mismatch.
         refreshServerInfoSucceeded = true;
@@ -3228,6 +3290,32 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
     );
 
     // Show the dialog and push the view
+    var pairingCountdown = document.querySelector('#pairingCountdown');
+    if (pairingCountdown) pairingCountdown.style.display = 'block';
+    var pairingCountdownInterval = null;
+    var pairingCountdownDeadline = Date.now() + 5 * 60 * 1000;
+
+    function updatePairingCountdown() {
+      var remainingSeconds = Math.max(0, Math.ceil((pairingCountdownDeadline - Date.now()) / 1000));
+      var minutes = Math.floor(remainingSeconds / 60);
+      var seconds = remainingSeconds % 60;
+      var formattedTime = minutes > 0 ? minutes + ':' + String(seconds).padStart(2, '0') : String(seconds);
+      if (pairingCountdown) {
+        pairingCountdown.textContent = t('Remaining time: %1$s', formattedTime);
+      }
+      if (remainingSeconds === 0) stopPairingCountdown();
+    }
+
+    function stopPairingCountdown() {
+      if (pairingCountdownInterval !== null) {
+        window.clearInterval(pairingCountdownInterval);
+        pairingCountdownInterval = null;
+      }
+    }
+
+    updatePairingCountdown();
+    pairingCountdownInterval = window.setInterval(updatePairingCountdown, 1000);
+
     fadeInUiElement(pairingOverlay, 'flex');
     showUiDialog(pairingDialog);
     isDialogOpen = true;
@@ -3235,13 +3323,34 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
 
     isPairingInProgress = true;
     wasPairingCanceled = false;
+    var currentPairingDialogGeneration = ++pairingDialogGeneration;
+    var pairingDialogActive = true;
+    var pairingRequestActive = true;
 
     // Cancel the operation if the Cancel button is pressed
     $('#cancelPairing').off('click');
     $('#cancelPairing').on('click', function() {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
-      sendMessage('cancelRequest', []);
-      wasPairingCanceled = true;
+      if (!pairingDialogActive) return;
+      pairingDialogActive = false;
+      stopPairingCountdown();
+      pairingDialogGeneration++;
+      if (pairingRequestActive) {
+        pairingRequestActive = false;
+        wasPairingCanceled = true;
+        isPairingInProgress = false;
+        var cancellation = typeof nvhttpHost.cancelPairing === 'function'
+          ? nvhttpHost.cancelPairing()
+          : Promise.reject(new Error('Host pairing cancellation is unavailable.'));
+        // Do not allow a retry to enter the native HTTP queue until the WMP
+        // cancellation command has been acknowledged. The old promise is already
+        // invalidated, so its eventual completion cannot own this dialog.
+        Promise.resolve(cancellation).catch(function(error) {
+          console.warn('[pairing] Pairing cancellation failed:', error);
+        }).then(function() {
+          onFailure();
+        });
+      }
       fadeOutUiElement(pairingOverlay);
       closeUiDialog(pairingDialog);
       isDialogOpen = false;
@@ -3250,6 +3359,10 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
 
     console.log('%c[index.js, pairingDialog]', 'color: green;', 'Sending pairing request to ' + nvhttpHost.hostname + ' with PIN ' + randomNumber);
     nvhttpHost.pair(randomNumber).then(function() {
+      if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
+      pairingDialogActive = false;
+      stopPairingCountdown();
+      pairingRequestActive = false;
       isPairingInProgress = false;
       snackbarLog('Successfully paired with %1$s', nvhttpHost.hostname);
       // Close the dialog if the pairing was successful
@@ -3260,6 +3373,10 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
       Navigation.pop();
       onSuccess();
     }, function(failedPairing) {
+      if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
+      stopPairingCountdown();
+      if (pairingCountdown) pairingCountdown.style.display = 'none';
+      pairingRequestActive = false;
       isPairingInProgress = false;
       if (wasPairingCanceled) {
         console.log('%c[index.js, pairingDialog]', 'color: green;', 'Ignored pairing failure due to cancellation.');
@@ -4170,17 +4287,11 @@ function hostNetworkTestDialog(host) {
     } else {
       setProgress(stats.elapsedMs);
       status.text(stats.cancelled ? t('Test stopped.') : t('Test completed.'));
-      var variationPercent = stats.passCount >= 2
-        ? Math.round(((stats.maxPassMbps - stats.minPassMbps) / ((stats.maxPassMbps + stats.minPassMbps) / 2)) * 100)
-        : null;
       var lines = [
         t('Approximate average download speed: %1$s Mbps', stats.averageMbps.toFixed(2))
       ];
       if (Number.isFinite(stats.averageLatencyMs)) {
         lines.push(t('Average network latency:') + ' ' + Math.round(stats.averageLatencyMs) + ' ms');
-      }
-      if (variationPercent !== null) {
-        lines.push(t('Speed variation across complete image-set passes: %1$s–%2$s Mbps', variationPercent + '%'));
       }
       if (stats.failedRequests > 0) {
         lines.push(t('Download errors: %1$s', stats.failedRequests));
@@ -4197,13 +4308,6 @@ function hostNetworkTestDialog(host) {
         verdictSeverity = 2;
       } else if (stats.averageMbps < 1) {
         verdictSeverity = Math.max(verdictSeverity, 1);
-      }
-      if (variationPercent !== null) {
-        if (variationPercent > 30) {
-          verdictSeverity = 2;
-        } else if (variationPercent >= 23) {
-          verdictSeverity = Math.max(verdictSeverity, 1);
-        }
       }
       if (Number.isFinite(stats.averageLatencyMs)) {
         if (stats.averageLatencyMs > 1300) {
@@ -6996,6 +7100,18 @@ var STREAM_TRANSITION_BASE_HEIGHT = window.MoonlightUiRenderResolution
   ? window.MoonlightUiRenderResolution.baseHeight : 1080;
 var STREAM_TRANSITION_MAX_DEPTH = 1500;
 var STREAM_TRANSITION_SPEED = 15;
+var streamTransitionReverse = false;
+
+// Reverse only the already-running starfield. Do not recreate the transition or
+// touch its visibility, timers, callbacks, or the surrounding stream lifecycle.
+function reverseStreamTransitionStarfield() {
+  if (!streamTransitionVisible) return;
+  streamTransitionReverse = true;
+  if (streamTransitionRenderer === 'three' && streamTransitionStarfield) {
+    streamTransitionStarfield.setSpeed(-STREAM_TRANSITION_SPEED);
+  }
+}
+
 var STREAM_TRANSITION_FRAME_INTERVAL_MS = 1000 / 60;
 var STREAM_TRANSITION_MAX_FRAME_SCALE = 2;
 
@@ -7039,13 +7155,14 @@ function releaseStreamTransitionRenderer() {
   streamTransitionFallbackStars = [];
 }
 
-function resetStreamTransitionFallbackStar(star, randomDepth) {
+function resetStreamTransitionFallbackStar(star, randomDepth, reverseDirection) {
   var width = STREAM_TRANSITION_BASE_WIDTH;
   var angle = Math.random() * Math.PI * 2;
   var distance = Math.sqrt(Math.random()) * (width / 2);
   star.x = Math.cos(angle) * distance;
   star.y = Math.sin(angle) * distance;
-  star.z = randomDepth ? Math.random() * STREAM_TRANSITION_MAX_DEPTH : STREAM_TRANSITION_MAX_DEPTH;
+  star.z = randomDepth ? Math.random() * STREAM_TRANSITION_MAX_DEPTH :
+    (reverseDirection ? 1 : STREAM_TRANSITION_MAX_DEPTH);
   star.size = (1 - distance / (width / 2)) * 0.1 + 0.5;
 }
 
@@ -7070,7 +7187,7 @@ function initializeStreamTransitionRenderer(canvas) {
       count: STREAM_TRANSITION_STAR_COUNT, spread: 60, pointSize: 0.15, farBrightness: 0.5,
       width: STREAM_TRANSITION_BASE_WIDTH, height: STREAM_TRANSITION_BASE_HEIGHT, background: 0x000007
     });
-    streamTransitionStarfield.setSpeed(STREAM_TRANSITION_SPEED);
+    streamTransitionStarfield.setSpeed(streamTransitionReverse ? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED);
     streamTransitionRenderer = 'three';
     canvas.removeEventListener('webglcontextlost', handleStreamTransitionWebGLContextLost, false);
     canvas.addEventListener('webglcontextlost', handleStreamTransitionWebGLContextLost, false);
@@ -7151,14 +7268,19 @@ function animateStreamTransitionBackground(timestamp) {
   var workStart = metrics ? performance.now() : 0;
   var updateStart = workStart;
   if (streamTransitionRenderer === 'three') {
-    streamTransitionStarfield.setSpeed(STREAM_TRANSITION_SPEED);
+    streamTransitionStarfield.setSpeed(streamTransitionReverse ? -STREAM_TRANSITION_SPEED : STREAM_TRANSITION_SPEED);
     streamTransitionStarfield.update(frameScale / 60);
   } else {
     for (var i = 0; i < streamTransitionFallbackStars.length; i++) {
       var star = streamTransitionFallbackStars[i];
-      star.z -= STREAM_TRANSITION_SPEED * (frameScale / 60) *
+      var depthStep = STREAM_TRANSITION_SPEED * (frameScale / 60) *
         (2 - star.z / STREAM_TRANSITION_MAX_DEPTH);
-      if (star.z <= 1) resetStreamTransitionFallbackStar(star, false);
+      star.z += (streamTransitionReverse ? depthStep : -depthStep);
+      if (streamTransitionReverse
+          ? star.z >= STREAM_TRANSITION_MAX_DEPTH
+          : star.z <= 1) {
+        resetStreamTransitionFallbackStar(star, false, streamTransitionReverse);
+      }
     }
   }
   var updateEnd = metrics ? performance.now() : 0;
@@ -7402,7 +7524,8 @@ function pollStreamEncryptionStatus() {
   // WMP owns its stream encryption pipeline natively. Do not wait for or poll
   // the WebAssembly module once it is selected, including before startRequest
   // has populated the active-engine state.
-  if ((typeof getSelectedStreamingEngine === 'function' &&
+  if (isNativeApplicationBackendRequired() ||
+      (typeof getSelectedStreamingEngine === 'function' &&
        getSelectedStreamingEngine() === 'ESPLUSPLAYER') ||
       (window.getStreamingEngineState &&
        window.getStreamingEngineState().active === 'ESPLUSPLAYER')) {
@@ -7435,7 +7558,8 @@ function startStreamEncryptionStatusPolling() {
   pollStreamEncryptionStatus();
 }
 
-function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide) {
+function showStreamTransitionBackground(onVisible, showStatusImmediately, restoreBodyBackgroundOnHide, reverseStarfield) {
+  streamTransitionReverse = reverseStarfield === true;
   streamTransitionRestoreBodyBackgroundOnHide = restoreBodyBackgroundOnHide === true && !window._directSmartHubLaunch;
   // A new transition supersedes any delayed hide requested by the previous stream's
   // video-ready callback. In particular, termination must retain the closing layer.
@@ -7749,7 +7873,8 @@ function showStreamMode(streamWidth, streamHeight, startupGeneration) {
     window._normalStreamVideoReady = false;
     if (isDirectLaunch) window._directSmartHubVideoReady = false;
     resetStreamEncryptionStatus();
-    if (getSelectedStreamingEngine() !== 'ESPLUSPLAYER' &&
+    if (!isNativeApplicationBackendRequired() &&
+        getSelectedStreamingEngine() !== 'ESPLUSPLAYER' &&
         typeof Module !== 'undefined' && typeof Module.resetEncryptionStatus === 'function') {
       Module.resetEncryptionStatus();
     }
@@ -8521,7 +8646,7 @@ function stopGame(host, callbackFunction, cachedRunningApp) {
 
 // Route keyboard events through the selected streaming engine.
 function sendKeyboardEventToHost(keyCode, keyAction, modifiers) {
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     var transport = window.ESPlusPlayerTransport;
     if (!transport || typeof transport.sendKey !== 'function') {
       console.error('[stream menu] ESPlusPlayer keyboard transport is unavailable');
@@ -8640,7 +8765,8 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
         disabled: !(surroundStatus & 2) || !!(surroundStatus & 8) || !!(surroundStatus & 16),
         action: function() {
           var enable = !(surroundStatus & 4);
-          var isWmpEngine = window._activeStreamingEngine === 'ESPLUSPLAYER';
+          var isWmpEngine = isNativeApplicationBackendRequired() ||
+            window._activeStreamingEngine === 'ESPLUSPLAYER';
           setSurroundUpmixEnabled(enable).then(function() {
             snackbarLog(enable ? 'Audio upmix enabled' : 'Audio upmix disabled');
           }).catch(function() {
@@ -8668,7 +8794,7 @@ function getStreamMenuOptions(surroundStatus, requestedAudioConfig) {
 }
 
 function getSurroundUpmixStatus() {
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.getSurroundUpmixStatus !== 'function') {
       return Promise.reject(new Error('Native surround upmix status is unavailable.'));
@@ -8695,7 +8821,7 @@ function setSurroundUpmixEnabled(enabled) {
   if (surroundUpmixFailed) {
     return Promise.reject(new Error('Surround upmix has failed for this session.'));
   }
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (!window.ESPlusPlayerTransport ||
         typeof window.ESPlusPlayerTransport.setSurroundUpmixEnabled !== 'function') {
       return Promise.reject(new Error('Native surround upmix control is unavailable.'));
@@ -8726,9 +8852,16 @@ function setSurroundUpmixEnabled(enabled) {
 function requestManualStreamStop() {
   // Both engines use the same visual closing transition. Only the final stop
   // command differs: WMP must stop through its native Common C session owner.
-  var isWmpStream = window.getStreamingEngineState().active === 'ESPLUSPLAYER' &&
+  var nativeOnlyPlatform = isNativeApplicationBackendRequired();
+  var nativeStreamSelected = nativeOnlyPlatform ||
+    window.getStreamingEngineState().active === 'ESPLUSPLAYER';
+  var isWmpStream = nativeStreamSelected &&
     window.ESPlusPlayerTransport &&
     typeof window.ESPlusPlayerTransport.stopStream === 'function';
+  if (nativeStreamSelected && !isWmpStream) {
+    console.error('[stream] Native stream stop is unavailable; refusing to call the WASM stop path.');
+    return;
+  }
   if (isWmpStream && window._manualStreamStopRequested) return;
   if (isWmpStream) window._manualStreamStopRequested = true;
 
@@ -8748,7 +8881,7 @@ function requestManualStreamStop() {
     }
     window._manualStreamStopRequested = true;
     Module.stopStream();
-  });
+  }, false, false, true);
 }
 
 function preloadStreamMenuFonts() {
@@ -8861,7 +8994,7 @@ function createStreamMenuDialog(surroundStatus, requestedAudioConfig) {
     document.exitPointerLock();
   }
   window.addEventListener('mousemove', stopMouseMovePropagation, true);
-  if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+  if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
     if (window.ESPlusPlayerTransport &&
         typeof window.ESPlusPlayerTransport.setStreamMenuInputBlocked === 'function') {
       window.ESPlusPlayerTransport.setStreamMenuInputBlocked(true);
@@ -8904,7 +9037,7 @@ function closeStreamMenuDialog(returnToStream, onClosed) {
     if (!overlayFadeOutComplete || !dialogFadeOutComplete || closedCallbackCalled) return;
     closedCallbackCalled = true;
     streamMenuDialogOverlay.remove();
-    if (window._activeStreamingEngine === 'ESPLUSPLAYER') {
+    if (isNativeApplicationBackendRequired() || window._activeStreamingEngine === 'ESPLUSPLAYER') {
       if (window.ESPlusPlayerTransport &&
           typeof window.ESPlusPlayerTransport.setStreamMenuInputBlocked === 'function') {
         window.ESPlusPlayerTransport.setStreamMenuInputBlocked(false);
@@ -9286,7 +9419,7 @@ function storeData(key, data, callbackFunction) {
 // Unfortunately, objects with function instances (classes) are stripped of their function instances
 // when converted to a raw object, so we cannot forget to revive the object after we load it.
 function saveHosts() {
-  storeData('hosts', hosts, null);
+  return storeData('hosts', hosts, null);
 }
 
 function savePreviewApps() {
@@ -9401,9 +9534,51 @@ function updateFramePacingSettingAvailability(engine) {
     .attr('data-i18n', descriptionKey).text(t(descriptionKey));
   $('#framePacingBtn .mdl-switch__label').attr('data-i18n', switchKey).text(t(switchKey));
   updateLegacyModeSettingAvailability(selectedEngine);
+  updateStreamingEngineSelectorAvailability(selectedEngine);
+}
+
+function updateStreamingEngineSelectorAvailability(engine) {
+  var nativeOnly = isNativeApplicationBackendRequired();
+  var selectedEngine = nativeOnly ? 'ESPLUSPLAYER' : engine;
+  if (selectedEngine !== 'EMSS' && selectedEngine !== 'ESPLUSPLAYER') {
+    selectedEngine = $('#selectStreamingEngine').data('value') || 'EMSS';
+  }
+
+  var option = $('.streamingEngineMenu li').filter(function() {
+    return $(this).data('value') === selectedEngine;
+  }).first();
+  var selector = document.getElementById('selectStreamingEngine');
+  if (selector) {
+    if (option.length) {
+      selector.textContent = option.text();
+      selector.setAttribute('data-value', selectedEngine);
+      $(selector).data('value', selectedEngine);
+      if (selectedEngine === 'ESPLUSPLAYER') {
+        selector.setAttribute('data-i18n', 'Native engine');
+      } else {
+        selector.removeAttribute('data-i18n');
+      }
+    }
+    selector.disabled = nativeOnly;
+    selector.classList.toggle('mdl-button--disabled', nativeOnly);
+    selector.classList.toggle('is-disabled', nativeOnly);
+    selector.setAttribute('aria-disabled', nativeOnly ? 'true' : 'false');
+    selector.setAttribute('tabindex', nativeOnly ? '-1' : '0');
+  }
+
+  if (nativeOnly && typeof closePopupMenu === 'function') {
+    closePopupMenu('selectStreamingEngine');
+  }
+  return selectedEngine;
 }
 
 function saveStreamingEngine() {
+  if (isNativeApplicationBackendRequired()) {
+    updateStreamingEngineSelectorAvailability('ESPLUSPLAYER');
+    return;
+  }
+  var selector = document.getElementById('selectStreamingEngine');
+  if (selector && selector.disabled) return;
   var chosenEngine = $(this).data('value');
   if (chosenEngine !== 'EMSS' && chosenEngine !== 'ESPLUSPLAYER') return;
   var chosenLabel = $(this).text();
@@ -11018,6 +11193,13 @@ function saveDolbyChannelLayout() {
 }
 
 function refreshAudioPlaybackModeAvailability() {
+  if (isNativeApplicationBackendRequired()) {
+    // The native-only platform has no EMSS/WASM capability surface.
+    audioPlaybackCapabilities = { hasEmss: false, hasDecodingMode: false };
+    audioPlaybackCapabilitiesLoaded = true;
+    updateAudioPlaybackModeMenuAvailability();
+    return;
+  }
   try {
     var capabilities = typeof Module !== 'undefined' &&
       typeof Module.getAudioCapabilities === 'function'
@@ -11562,8 +11744,15 @@ function restoreDefaultsSettingsValues() {
   applyUiViewportPreference(UI_VIEWPORT_DEFAULT);
   storeData('uiViewport', UI_VIEWPORT_DEFAULT, null);
 
-  $('#selectStreamingEngine').text('EMSS').attr('data-value', 'EMSS').data('value', 'EMSS');
-  storeData('streamingEngine', 'EMSS', null);
+  const defaultStreamingEngine = isNativeApplicationBackendRequired() ? 'ESPLUSPLAYER' : 'EMSS';
+  var defaultStreamingEngineOption = $('.streamingEngineMenu li').filter(function() {
+    return $(this).data('value') === defaultStreamingEngine;
+  }).first();
+  $('#selectStreamingEngine').text(defaultStreamingEngineOption.length ? defaultStreamingEngineOption.text() : defaultStreamingEngine)
+    .attr('data-value', defaultStreamingEngine).data('value', defaultStreamingEngine);
+  storeData('streamingEngine', defaultStreamingEngine, null);
+  updateStreamingEngineSelectorAvailability(defaultStreamingEngine);
+  updateFramePacingSettingAvailability(defaultStreamingEngine);
 
   const defaultResolution = '1280:720';
   $('#selectResolution').text('1280 x 720 (720p)').attr('data-value', defaultResolution).data('value', defaultResolution);
@@ -11578,8 +11767,9 @@ function restoreDefaultsSettingsValues() {
   $('#bitrateSlider')[0].MaterialSlider.change(defaultBitrate);
   storeData('bitrate', defaultBitrate, null);
 
-  const defaultFramePacing = true;
-  document.querySelector('#framePacingBtn').MaterialSwitch.on();
+  const defaultFramePacing = !isNativeApplicationBackendRequired();
+  if (defaultFramePacing) document.querySelector('#framePacingBtn').MaterialSwitch.on();
+  else document.querySelector('#framePacingBtn').MaterialSwitch.off();
   storeData('framePacing', defaultFramePacing, null);
 
   const defaultIpAddressFieldMode = true;
@@ -11663,7 +11853,8 @@ function restoreDefaultsSettingsValues() {
   const defaultAc3AudioMode = false;
   document.querySelector('#ac3AudioModeBtn').MaterialSwitch.off();
   storeData('ac3AudioMode', defaultAc3AudioMode, null);
-  const defaultAudioPlaybackMode = 'EMSS_OPUS_HARDWARE';
+  const defaultAudioPlaybackMode = isNativeApplicationBackendRequired()
+    ? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE';
   setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', defaultAudioPlaybackMode);
   storeData('audioPlaybackMode', defaultAudioPlaybackMode, null);
   updateAc3AudioModeUI(false);
@@ -11672,8 +11863,9 @@ function restoreDefaultsSettingsValues() {
   $('#selectAudio').text('Stereo').attr('data-value', defaultAudioConfig).data('value', defaultAudioConfig);
   storeData('audioConfig', defaultAudioConfig, null);
 
-  const defaultAudioSync = false;
-  document.querySelector('#audioSyncBtn').MaterialSwitch.off();
+  const defaultAudioSync = isNativeApplicationBackendRequired();
+  if (defaultAudioSync) document.querySelector('#audioSyncBtn').MaterialSwitch.on();
+  else document.querySelector('#audioSyncBtn').MaterialSwitch.off();
   storeData('audioSync', defaultAudioSync, null);
 
   const defaultAudioJitter = '100';
@@ -12330,6 +12522,8 @@ function applyPersistedPreferenceToSnapshot(key, value) {
   preferences[key] = value;
   var engine = preferences.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : preferences.streamingEngine;
   if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+  if (isNativeApplicationBackendRequired()) engine = 'ESPLUSPLAYER';
+  preferences.streamingEngine = engine;
   var ac3Enabled = preferences.ac3AudioMode === true ||
     preferences.ac3AudioMode === 'true' || preferences.ac3AudioMode === 1;
   var mode = preferences.audioPlaybackMode || 'EMSS_OPUS_HARDWARE';
@@ -12353,6 +12547,9 @@ function refreshPersistedSettingDependencies() {
   var preferences = configSummarySnapshot && configSummarySnapshot.preferences;
   if (!preferences) return;
 
+  if (typeof updateStreamingEngineSelectorAvailability === 'function') {
+    updateStreamingEngineSelectorAvailability(preferences.streamingEngine);
+  }
   if (typeof updateAudioPlaybackModeMenuAvailability === 'function') {
     updateAudioPlaybackModeMenuAvailability();
   }
@@ -12447,6 +12644,15 @@ function readStreamingSettingsSnapshot() {
     }
     var engine = values.streamingEngine === 'WMP' ? 'ESPLUSPLAYER' : values.streamingEngine;
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+    if (isNativeApplicationBackendRequired()) {
+      engine = 'ESPLUSPLAYER';
+      if (stored.streamingEngine !== 'ESPLUSPLAYER' && stored.streamingEngine !== 'WMP') {
+        Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
+          console.error('[audio] Could not persist the mandatory native streaming engine:', error);
+        });
+      }
+    }
+    values.streamingEngine = engine;
     var ac3Enabled = boolValue(values.ac3AudioMode, false);
     var mode = values.audioPlaybackMode;
     if (stored.audioPlaybackMode == null) {
@@ -12577,6 +12783,14 @@ function loadUserDataCb() {
     var engine = previousValue && previousValue.streamingEngine;
     if (engine === 'WMP') engine = 'ESPLUSPLAYER';
     if (engine !== 'EMSS' && engine !== 'ESPLUSPLAYER') engine = 'EMSS';
+    if (isNativeApplicationBackendRequired()) {
+      engine = 'ESPLUSPLAYER';
+      if (!previousValue || (previousValue.streamingEngine !== 'ESPLUSPLAYER' && previousValue.streamingEngine !== 'WMP')) {
+        Promise.resolve(storeData('streamingEngine', 'ESPLUSPLAYER', null)).catch(function(error) {
+          console.error('[audio] Could not persist the mandatory native streaming engine:', error);
+        });
+      }
+    }
     var option = $('.streamingEngineMenu li').filter(function() {
       return $(this).data('value') === engine;
     }).first();
@@ -13102,11 +13316,20 @@ function runInitialHostDiscovery(hasConfiguredHosts) {
     });
   });
 }
+function classifyBackendStartupError(error, fallbackCode, backend, stage) {
+  var classifier = window.MoonlightBackendErrors;
+  if (!classifier || typeof classifier.normalize !== 'function') return error;
+  var classified = classifier.normalize(error, fallbackCode, backend, stage);
+  return classifier.record(classified);
+}
+
 function initializeESPlusNativeHttp() {
   var transport = window.ESPlusPlayerTransport;
   if (!transport || typeof transport.makeCert !== 'function' ||
       typeof transport.httpInit !== 'function') {
-    return Promise.reject(new Error('ESPlusPlayer native HTTP transport is unavailable.'));
+    return Promise.reject(classifyBackendStartupError(
+      new Error('ESPlusPlayer native HTTP transport is unavailable.'),
+      'BACKEND_UNAVAILABLE', 'WMP', 'transport-lookup'));
   }
 
   var cert = pairingCert;
@@ -13120,7 +13343,14 @@ function initializeESPlusNativeHttp() {
       if (!response || response.status !== 'ok' ||
           typeof payload.certPem !== 'string' || !payload.certPem ||
           typeof payload.keyPem !== 'string' || !payload.keyPem) {
-        throw new Error('Native WMP certificate generation returned an invalid response.');
+        var certificateResponseError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          (typeof payload.detail === 'string' ? payload.detail :
+          (typeof payload.error === 'string' ? payload.error :
+          'Native WMP certificate generation returned an invalid response.')));
+        certificateResponseError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) certificateResponseError.code = payload.code;
+        throw certificateResponseError;
       }
       return {
         cert: payload.certPem,
@@ -13129,19 +13359,46 @@ function initializeESPlusNativeHttp() {
     });
 
   return certificatePromise.then(function(nativeCert) {
-    return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid).then(function(response) {
-      var payload = response && response.payload ? response.payload : {};
-      if (!response || response.status !== 'ok' ||
-          typeof payload.code !== 'number' || payload.code !== 0) {
-        throw new Error('Native WMP HTTP initialization failed.');
-      }
-
-      if (nativeCert === cert) return nativeCert;
-      return storeData('cert', nativeCert, null).then(function() {
+    var persistCertificate = nativeCert === cert
+      ? Promise.resolve(nativeCert)
+      : storeData('cert', nativeCert, null).then(function() {
         pairingCert = nativeCert;
         return nativeCert;
       });
+    return persistCertificate.then(function() {
+      return transport.httpInit(nativeCert.cert, nativeCert.privateKey, myUniqueid);
+    }).then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.code !== 'number' || payload.code !== 0) {
+        var httpInitializationError = new Error(
+          typeof payload.message === 'string' ? payload.message :
+          (typeof payload.detail === 'string' ? payload.detail :
+          (typeof payload.error === 'string' ? payload.error :
+          'Native WMP HTTP initialization failed.')));
+        httpInitializationError.nativePayload = payload;
+        if (typeof payload.code === 'number' && isFinite(payload.code)) httpInitializationError.code = payload.code;
+        throw httpInitializationError;
+      }
+      return nativeCert;
     });
+  }).catch(function(error) {
+    throw classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'http-initialization');
+  });
+}
+
+function cacheNativeWmpHttpIdentityIfAvailable() {
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.setHttpIdentity !== 'function') {
+    return Promise.resolve(false);
+  }
+  if (!pairingCert || !pairingCert.cert || !pairingCert.privateKey || !myUniqueid) {
+    return Promise.reject(classifyBackendStartupError(
+      new Error('The saved client identity is incomplete.'),
+      'HTTP_IDENTITY_NOT_INITIALIZED', 'WMP', 'identity-cache'));
+  }
+  return transport.setHttpIdentity(pairingCert.cert, pairingCert.privateKey, myUniqueid).catch(function(error) {
+    throw classifyBackendStartupError(error, 'HTTP_IDENTITY_NOT_INITIALIZED', 'WMP', 'identity-cache');
   });
 }
 
@@ -13188,23 +13445,27 @@ function loadHTTPCertsCb() {
         myUniqueid = savedUniqueid.uniqueid;
       } else {
         myUniqueid = uniqueid();
-        if (!_directSmartHubLaunch) storeData('uniqueid', myUniqueid, null);
       }
 
-      var directWmpNativeCredentials = directWmpSelected &&
+      var nativeWmpCredentials = (isNativeApplicationBackendRequired() || directWmpSelected) &&
         window.ESPlusPlayerTransport &&
-        typeof window.ESPlusPlayerTransport.prepare === 'function' &&
+        typeof window.ESPlusPlayerTransport.startApplicationBackend === 'function' &&
         typeof window.ESPlusPlayerTransport.makeCert === 'function' &&
         typeof window.ESPlusPlayerTransport.httpInit === 'function';
 
-      if (directWmpSelected && !directWmpNativeCredentials) {
-        directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
-      } else if (directWmpNativeCredentials) {
-        // Only Smart Hub + WMP uses the native certificate/HTTP API. The
-        // existing WASM path below remains untouched for EMSS and normal launch.
-        // Start and verify the supervised native service now, while the
-        // stream is still idle. prepare() does not create a playback session.
-        var nativeCertificateGenerated = false;
+      if ((isNativeApplicationBackendRequired() || directWmpSelected) && !nativeWmpCredentials) {
+        var nativeBackendError = classifyBackendStartupError(
+          new Error('The native WMP application backend is unavailable.'),
+          'BACKEND_UNAVAILABLE', 'WMP', 'startup-capability-check');
+        console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', nativeBackendError);
+        if (_directSmartHubLaunch) {
+          directSmartHubLaunchFailure(t('The native streaming service is unavailable.'));
+        } else {
+          snackbarLogPersistent(t('The local device could not prepare the native video playback service.'));
+        }
+      } else if (nativeWmpCredentials) {
+        // Tizen 5.0/5.5 and direct Smart Hub WMP launches use native credentials
+        // and HTTP. On Tizen 6+ the ordinary UI continues to use WASM.
         var nativeCredentialPromise = Promise.resolve().then(function() {
           if (_directSmartHubLaunchFailed) return null;
           return savedUniqueid && savedUniqueid.uniqueid != null
@@ -13214,21 +13475,27 @@ function loadHTTPCertsCb() {
           if (_directSmartHubLaunchFailed) return null;
           // startDirectSmartHubHttpInitialization has already prepared and
           // verified WMP before loadHTTPCertsCb began reading this identity.
-          return pairingCert
-            ? pairingCert
-            : window.ESPlusPlayerTransport.makeCert().then(function(response) {
-              var payload = response && response.payload ? response.payload : {};
-              if (!response || response.status !== 'ok' ||
-                  typeof payload.certPem !== 'string' || !payload.certPem ||
-                  typeof payload.keyPem !== 'string' || !payload.keyPem) {
-                throw new Error('Native WMP certificate generation returned an invalid response.');
-              }
-              nativeCertificateGenerated = true;
-              return {
-                cert: payload.certPem,
-                privateKey: payload.keyPem
-              };
+          if (pairingCert) return pairingCert;
+          return window.ESPlusPlayerTransport.makeCert().then(function(response) {
+            var payload = response && response.payload ? response.payload : {};
+            if (!response || response.status !== 'ok' ||
+                typeof payload.certPem !== 'string' || !payload.certPem ||
+                typeof payload.keyPem !== 'string' || !payload.keyPem) {
+              throw new Error('Native WMP certificate generation returned an invalid response.');
+            }
+            var generatedCert = {
+              cert: payload.certPem,
+              privateKey: payload.keyPem
+            };
+            // Persist the client identity before installing it into the
+            // process-local native HTTP state. A service/app restart must be
+            // able to restore exactly the same certificate and private key.
+            return storeData('cert', generatedCert, null).then(function() {
+              pairingCert = generatedCert;
+              console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and persistently stored new certificate through native WMP transport.');
+              return generatedCert;
             });
+          });
         });
 
         nativeCredentialPromise.then(function(cert) {
@@ -13242,13 +13509,7 @@ function loadHTTPCertsCb() {
                 typeof payload.code !== 'number' || payload.code !== 0) {
               throw new Error('Native WMP HTTP initialization failed.');
             }
-            if (!nativeCertificateGenerated || _directSmartHubLaunchFailed) return cert;
-            return storeData('cert', cert, null).then(function() {
-              if (_directSmartHubLaunchFailed) return cert;
-              pairingCert = cert;
-              console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and persistently stored new certificate through native WMP transport.');
-              return cert;
-            });
+            return cert;
           });
         }).then(function() {
           if (_directSmartHubLaunchFailed) return;
@@ -13257,9 +13518,12 @@ function loadHTTPCertsCb() {
           else maybeRestoreUiAfterStartup();
         }).catch(function(error) {
           if (_directSmartHubLaunchFailed) return;
+          error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WMP', 'certificate-or-http-init');
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Native WMP certificate/HTTP initialization failed:', error);
           if (_directSmartHubLaunch) {
             directSmartHubLaunchFailure(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
+          } else {
+            snackbarLogPersistent(t('Moonlight could not initialize its streaming credentials or HTTP connection.'));
           }
         });
       } else if (_directSmartHubLaunch) {
@@ -13294,36 +13558,48 @@ function loadHTTPCertsCb() {
           maybeStartDirectSmartHubLaunch();
         }).catch(function(error) {
           if (_directSmartHubLaunchFailed) return;
+          error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM',
+            directCredentialStage === 'http' ? 'http-init' : 'make-cert');
           console.error('%c[index.js, loadHTTPCertsCb]', 'color: red;', 'Direct EMSS credential/HTTP initialization failed:', error);
           directSmartHubLaunchFailure(directCredentialStage === 'http'
             ? t('Moonlight could not initialize its streaming connection.')
             : t('Moonlight could not initialize its streaming credentials.'));
         });
       } else {
-        if (!pairingCert) { // We couldn't load a cert. Let's attempt to generate a new one.
-          console.warn('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Warning: Local certificate not found! Generating a new one...');
-          sendMessage('makeCert', []).then(function(cert) {
-            storeData('cert', cert, null);
-            pairingCert = cert;
-            console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated new certificate: ', cert);
-          }, function(failedCert) {
-            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error: Failed to generate a new certificate! Returned error was: \n', failedCert + '!');
+        var initializeWasmHttpAndCacheNativeIdentity = function() {
+          var persistUniqueId = savedUniqueid && savedUniqueid.uniqueid != null
+            ? Promise.resolve()
+            : storeData('uniqueid', myUniqueid, null);
+          return persistUniqueId.then(function() {
+            return sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]);
           }).then(function(ret) {
-            sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]).then(function(ret) {
-              isStartupHttpReady = true;
-              maybeRestoreUiAfterStartup();
-              tryStartPendingNormalSmartHubLaunch();
-            }, function(failedInit) {
-              console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error: Failed HTTP initialization! Returned error was: ', failedInit + '!');
-            });
-          });
-        } else {
-          sendMessage('httpInit', [pairingCert.cert, pairingCert.privateKey, myUniqueid]).then(function(ret) {
+            return cacheNativeWmpHttpIdentityIfAvailable();
+          }).then(function() {
             isStartupHttpReady = true;
             maybeRestoreUiAfterStartup();
             tryStartPendingNormalSmartHubLaunch();
-          }, function(failedInit) {
-            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error: Failed HTTP initialization! Returned error was: ', failedInit + '!');
+          });
+        };
+
+        if (!pairingCert) {
+          console.warn('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Warning: Local certificate not found! Generating a new one...');
+          sendMessage('makeCert', []).then(function(cert) {
+            if (!cert || !cert.cert || !cert.privateKey) {
+              throw new Error('WASM certificate generation returned an invalid response.');
+            }
+            return storeData('cert', cert, null).then(function() {
+              pairingCert = cert;
+              console.info('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Generated and stored a new certificate.');
+              return initializeWasmHttpAndCacheNativeIdentity();
+            });
+          }).catch(function(error) {
+            error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM', 'make-cert-or-http-init');
+            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Could not generate or initialize the HTTP client identity:', error);
+          });
+        } else {
+          initializeWasmHttpAndCacheNativeIdentity().catch(function(error) {
+            error = classifyBackendStartupError(error, 'CERTIFICATE_INITIALIZATION_FAILED', 'WASM', 'http-init');
+            console.error('%c[index.js, loadHTTPCertsCb]', 'color: green;', 'Error initializing the HTTP client identity:', error);
           });
         }
       }
@@ -14096,6 +14372,7 @@ function directSmartHubLaunchFailure(message) {
     }
     markErrorVisible();
   }
+  reverseStreamTransitionStarfield();
 
   // The transition's animation/reveal callback is asynchronous. If it never
   // arrives (for example, because the animation frame cannot be scheduled),
@@ -14486,6 +14763,26 @@ function onWindowLoad() {
     return;
   }
 
+  // Resolve the application backend once, before either normal startup or a
+  // direct Smart Hub launch can issue platform-dependent operations. A failed
+  // probe must stop startup; silently falling back to WASM is unsafe on Tizen 5.x.
+  try {
+    if (!window.MoonlightPlatformProbe ||
+        typeof window.MoonlightPlatformProbe.initializeApplicationBackend !== 'function') {
+      throw new Error('The Tizen application-backend probe is unavailable.');
+    }
+    var applicationBackend = window.MoonlightPlatformProbe.initializeApplicationBackend();
+    console.info('[index.js, onWindowLoad] Application backend fixed for this WebApp:', applicationBackend);
+  } catch (backendProbeError) {
+    console.error('[index.js, onWindowLoad] Could not establish the application backend:', backendProbeError);
+    if (_directSmartHubLaunch && typeof directSmartHubLaunchFailure === 'function') {
+      directSmartHubLaunchFailure(t('Moonlight could not initialize the streaming interface.'));
+    } else if (typeof snackbarLogPersistent === 'function') {
+      snackbarLogPersistent(t('Moonlight could not load its saved streaming settings.'));
+    }
+    return;
+  }
+
   if (!_directSmartHubLaunch) {
     // These APIs support normal UI features only. Keep them out of the direct
     // Smart Hub path, which proceeds straight to the requested stream.
@@ -14544,6 +14841,21 @@ function onWindowLoad() {
 }
 
 window.onload = onWindowLoad;
+
+var nativeApplicationBackendShutdownPromise = null;
+function shutdownNativeApplicationBackend() {
+  if (!isNativeApplicationBackendRequired()) return;
+  var transport = window.ESPlusPlayerTransport;
+  if (!transport || typeof transport.shutdownApplicationBackend !== 'function' ||
+      (typeof transport.isApplicationBackendActive === 'function' &&
+       !transport.isApplicationBackendActive())) return;
+  if (nativeApplicationBackendShutdownPromise) return;
+  nativeApplicationBackendShutdownPromise = transport.shutdownApplicationBackend().catch(function(error) {
+    console.warn('[index.js, shutdown]', 'Could not complete native application backend shutdown:', error);
+  });
+}
+window.addEventListener('pagehide', shutdownNativeApplicationBackend);
+window.addEventListener('beforeunload', shutdownNativeApplicationBackend);
 window.addEventListener('pagehide', unregisterMemoryUsageCallback);
 window.addEventListener('beforeunload', unregisterMemoryUsageCallback);
 

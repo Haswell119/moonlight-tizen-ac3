@@ -3,7 +3,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="${WMP_DEPS:-/opt/wmp-tizen-deps}"
-TOOL_BIN="$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin"
+TOOL_BIN="${WMP_ARM_TOOLCHAIN_DIR:-$DEPS/toolchain/data/tools/arm-linux-gnueabi-gcc-6.2/bin}"
+CROSS_PREFIX="${WMP_ARM_CROSS_PREFIX:-$TOOL_BIN/arm-linux-gnueabi-}"
+BUILD_TAG="${FFMPEG_ARM_BUILD_TAG:-tizen50-gcc6.2}"
+SYSROOT="${WMP_ARM_SYSROOT:-$DEPS/sysroot}"
 SOURCE_DIR="$ROOT/ffmpeg"
 WORK_DIR="${FFMPEG_ARM_WORK_DIR:-$ROOT/ffmpeg-arm-build}"
 BUILD_SOURCE_DIR="$WORK_DIR/source"
@@ -14,26 +17,50 @@ CC="${WMP_ARM_CC:-$TOOL_BIN/arm-linux-gnueabi-gcc}"
 CXX="${WMP_ARM_CXX:-$TOOL_BIN/arm-linux-gnueabi-g++}"
 AR="${WMP_ARM_AR:-$TOOL_BIN/arm-linux-gnueabi-ar}"
 NM="${WMP_ARM_NM:-$TOOL_BIN/arm-linux-gnueabi-nm}"
-RANLIB="$TOOL_BIN/arm-linux-gnueabi-ranlib"
+RANLIB="${WMP_ARM_RANLIB:-$TOOL_BIN/arm-linux-gnueabi-ranlib}"
 
 for tool in "$CC" "$CXX" "$AR" "$NM" "$RANLIB"; do
   test -x "$tool" || { echo "Missing ARM toolchain executable: $tool" >&2; exit 1; }
 done
-test -s "$DEPS/sysroot/usr/include/stdio.h"
+REAL_CC="${WMP_ARM_REAL_CC:-$TOOL_BIN/$(basename "$CC")}"
+test -x "$REAL_CC" || REAL_CC="$(readlink -f "$CC")"
+COMPILER_SHA256="$(sha256sum "$REAL_CC" | awk '{print $1}')"
+COMPILER_VERSION="$("$CC" -dumpfullversion -dumpversion)"
+COMPILER_TARGET="$("$CC" -dumpmachine)"
+SYSROOT_REAL="$(readlink -f "$SYSROOT")"
+LIBC_PATH="$SYSROOT/usr/lib/libc.so.6"
+[[ -e "$LIBC_PATH" ]] || LIBC_PATH="$SYSROOT/lib/libc.so.6"
+test -e "$LIBC_PATH"
+SYSROOT_LIBC_SHA256="$(sha256sum "$LIBC_PATH" | awk '{print $1}')"
+OPUS_TREE_SHA="$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD:opus)"
+EXPECTED_MANIFEST="$(printf '%s\n' \
+  "build_tag=$BUILD_TAG" \
+  "compiler=$REAL_CC" \
+  "compiler_sha256=$COMPILER_SHA256" \
+  "compiler_version=$COMPILER_VERSION" \
+  "compiler_target=$COMPILER_TARGET" \
+  "sysroot=$SYSROOT_REAL" \
+  "sysroot_libc_sha256=$SYSROOT_LIBC_SHA256" \
+  "opus_tree=$OPUS_TREE_SHA" \
+  "arch=$ARCH" \
+  "opus_arch=$OPUS_ARCH")"
+test -s "$SYSROOT/usr/include/stdio.h"
 test -s "$SOURCE_DIR/configure" || {
   echo "Vendored FFmpeg source is missing: $SOURCE_DIR/configure" >&2
   exit 1
 }
 
 if [[ -s "$PREFIX/.ffmpeg-version" &&
-      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" &&
+      "$(cat "$PREFIX/.ffmpeg-version")" == "9.0.2-wmp-ac3-eac3-surround-upmix-libopus:$BUILD_TAG" &&
+      -s "$PREFIX/.ffmpeg-build-manifest" &&
+      "$(cat "$PREFIX/.ffmpeg-build-manifest")" == "$EXPECTED_MANIFEST" &&
       -s "$PREFIX/lib/libavcodec.a" &&
       -s "$PREFIX/lib/libavutil.a" &&
       -s "$PREFIX/lib/libswresample.a" &&
       -s "$PREFIX/lib/libavfilter.a" &&
       -s "$PREFIX/include/libavcodec/avcodec.h" &&
       -s "$PREFIX/include/libavfilter/avfilter.h" ]]; then
-  echo "FFmpeg 9.0.2 ARM32 is already installed at $PREFIX."
+  echo "FFmpeg 9.0.2 ARM32 cache matches the exact compiler, sysroot and source inputs at $PREFIX."
   exit 0
 fi
 
@@ -63,8 +90,8 @@ CC="$CC" AR="$AR" RANLIB="$RANLIB" ./configure \
   --enable-static \
   --disable-doc \
   --disable-extra-programs \
-  CFLAGS="$OPUS_ARCH -O2 -fPIC --sysroot=$DEPS/sysroot" \
-  LDFLAGS="--sysroot=$DEPS/sysroot"
+  CFLAGS="$OPUS_ARCH -O2 -fPIC --sysroot=$SYSROOT" \
+  LDFLAGS="--sysroot=$SYSROOT"
 make -j2
 make install
 
@@ -88,14 +115,14 @@ cd "$BUILD_SOURCE_DIR"
   --target-os=linux \
   --arch=arm \
   --cpu=cortex-a53 \
-  --cross-prefix="$TOOL_BIN/arm-linux-gnueabi-" \
+  --cross-prefix="$CROSS_PREFIX" \
   --pkg-config=pkg-config \
   --cc="$CC" \
   --cxx="$CXX" \
   --ar="$AR" \
   --nm="$NM" \
   --ranlib="$RANLIB" \
-  --sysroot="$DEPS/sysroot" \
+  --sysroot="$SYSROOT" \
   --enable-cross-compile \
   --disable-everything \
   --enable-swresample \
@@ -146,5 +173,6 @@ test -s "$PREFIX/lib/libswresample.a"
 test -s "$PREFIX/lib/libavfilter.a"
 test -s "$PREFIX/include/libavcodec/avcodec.h"
 test -s "$PREFIX/include/libavfilter/avfilter.h"
-printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus" > "$PREFIX/.ffmpeg-version"
+printf '%s\n' "9.0.2-wmp-ac3-eac3-surround-upmix-libopus:$BUILD_TAG" > "$PREFIX/.ffmpeg-version"
+printf '%s\n' "$EXPECTED_MANIFEST" > "$PREFIX/.ffmpeg-build-manifest"
 echo "Built native ARM32 FFmpeg 9.0.2 with libopus/AC-3/E-AC-3 codecs and the libavfilter surround upmixer."

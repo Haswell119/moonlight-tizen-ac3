@@ -506,7 +506,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
   if (g_Instance != nullptr && sampleLength > 0 &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed) &&
       g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-    g_Instance->m_AudioBytesReceived.fetch_add(static_cast<uint64_t>(sampleLength), std::memory_order_relaxed);
+    SaturatingAtomicAdd(g_Instance->m_AudioBytesReceived, static_cast<uint32_t>(sampleLength));
   }
 
   // Discard the audio packet without decoding it when the audio output is disabled
@@ -638,8 +638,7 @@ void MoonlightInstance::AudDecDecodeAndPlaySample(char* sampleData, int sampleLe
       deliveredEncodedPacket = true;
       if (collectPerformanceStats &&
           g_Instance->m_PerformanceStatsEnabled.load(std::memory_order_relaxed)) {
-        g_Instance->m_AudioBytesOutput.fetch_add(
-          static_cast<uint64_t>(encodedPacket.size()), std::memory_order_relaxed);
+        SaturatingAtomicAdd(g_Instance->m_AudioBytesOutput, static_cast<uint32_t>(encodedPacket.size()));
       }
       s_pktPts += encodedFrameDuration;
       s_estimatedAudioEnd = std::max(s_estimatedAudioEnd, ntp) + encodedFrameDuration;

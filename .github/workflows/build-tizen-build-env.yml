@@ -1,24 +1,21 @@
-name: Build and publish Tizen build environment
+name: Build and publish Tizen build environment v6
 
 on:
   push:
     branches:
-      - master
+      - build-env-v6
     paths:
-      - 'docker/tizen-build-env/**'
-      - 'wmp/engine/build/fetch-tizen-sources.sh'
-      - 'wmp/engine/build/build-static-crypto.sh'
-      - 'docker/tizen-build-env/Dockerfile'
+      - 'docker/tizen-build-env/Dockerfile.v6'
+      - 'docker/tizen-build-env/fetch-tizen50-sysroot.sh'
       - '.github/workflows/build-tizen-build-env.yml'
-  workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
   packages: write
 
+# Do not let a v6 build cancel or supersede an image build on another branch.
 concurrency:
-  group: tizen-build-env-image
+  group: tizen-build-env-v6-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -34,8 +31,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
-          # The runner's embedded DNS configuration is not being propagated
-          # reliably to BuildKit. Use explicit public resolvers for RUN steps.
           buildkitd-config-inline: |
             [dns]
               nameservers = ["8.8.8.8", "1.1.1.1"]
@@ -47,26 +42,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and publish shared Tizen build environment
+      - name: Build and publish Tizen build environment v6
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: docker/tizen-build-env/Dockerfile
+          file: docker/tizen-build-env/Dockerfile.v6
           push: true
-          # Keep build-time downloads on the runner network namespace as well.
           network: host
           tags: |
-            ghcr.io/${{ github.repository_owner }}/moonlight-tizen-build-env:6.1-v5
+            ghcr.io/${{ github.repository_owner }}/moonlight-tizen-build-env:6.1-v6
             ghcr.io/${{ github.repository_owner }}/moonlight-tizen-build-env:sha-${{ github.sha }}
-          cache-from: type=gha,scope=tizen-build-env
-          cache-to: type=gha,mode=max,scope=tizen-build-env
+          cache-from: type=gha,scope=tizen-build-env-v6
+          cache-to: type=gha,mode=max,scope=tizen-build-env-v6
 
-      - name: Verify the complete shared build image
+      - name: Verify the published v6 image
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
-          # La verificación funcional se ejecuta como RUN dentro de la propia
-          # construcción. Aquí solo comprobamos que la etiqueta publicada existe,
-          # sin descargar y extraer una imagen que llena el disco del runner.
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v6"
           docker buildx imagetools inspect "$image"

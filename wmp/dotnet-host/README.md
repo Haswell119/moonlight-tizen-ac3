@@ -13,7 +13,7 @@ the same `MoonlightHost.dll` assembly in separate processes:
 - `MoonLightS.WmpService`: the short-lived playback host.
 - `MoonLightS.WmpSupervisor`: an independent process-lifecycle observer.
 
-Both are `ServiceApplication` instances, `type="dotnet"`, API 8, with
+Both are `ServiceApplication` instances, `type="dotnet"`, API 5, with
 `background-network`, `on-boot="false"` and `auto-restart="false"`.
 The supervisor is not a thread inside WMP: Tizen launches it under its own
 application ID and process context. The entry point distinguishes the two
@@ -25,7 +25,7 @@ The WMP-to-WebApp protocol is `moonlight-wmp/1`. The supervisor's private
 control port is `MoonlightWmpSupervisorControl`, using the separate control
 protocol `moonlight-wmp-supervisor/1`.
 
-The target is `tizen80` (Tizen 6.0 / API 8). The final installation is one
+The target is `tizen50` (Tizen 5.0 / API 5). The final installation is one
 hybrid WGT containing the WebApp, WMP, the supervisor, and Ambilight. The
 intermediate TPKs are packaging inputs, not separately distributed packages.
 
@@ -215,7 +215,7 @@ independently aborts a session while the native service remains alive.
 
 The following are implementation facts or explicit unknowns, not guarantees:
 
-- The Tizen .NET API 6 documentation exposes
+- The Tizen .NET API 4 reference already exposes
   `ApplicationManager.ApplicationTerminated` and supplies an
   `ApplicationRunningContext`. The target TV must still prove that the
   installed Tizen 6 firmware delivers this event for the WMP service's
@@ -282,3 +282,34 @@ guarantee of crash recovery.
 - WMP session protocol and expected-exit signal: `wmp/dotnet-host/HostProtocol.cs`
 - Independent Tizen process supervisor: `wmp/dotnet-host/WmpSupervisor.cs`
 - Shared engine and ESPlus adapter: `wmp/upstream/` and `wmp/service/src/`
+
+
+## Dual WMP lifecycle modes and persistent-backend recovery
+
+The supervisor receives an explicit `lifecycleMode` and `engineVariant`
+configuration from the WebApp before WMP is launched:
+
+- `session-scoped`: WMP is a playback helper. An unexpected WMP exit is
+  reported to the WebApp and the supervisor exits; WMP is not relaunched.
+- `application-scoped`: WMP is the application's persistent native backend.
+  A stream ending does not end WMP. If the WMP process terminates unexpectedly,
+  the supervisor launches a replacement using an explicit Tizen AppControl
+  request carrying the selected engine variant and a recovery generation.
+  WMP initializes that engine before acknowledging `backend_ready`.
+
+A recovered backend does not resume a failed stream. The WebApp reports an
+active stream's failure through the existing `streamTerminated: -1` path,
+keeps the supervisor channel alive, and reconnects to the replacement WMP
+only after the supervisor reports `wmpBackendReady`. An idle backend restart
+does not create a streaming error.
+
+The WebApp also watches the supervisor process in application-scoped mode.
+If it disappears, the WebApp relaunches it, reapplies the explicit lifecycle
+configuration, and asks it to reconcile the WMP process. This is the available
+second-level recovery while the WebApp itself remains alive; no Tizen
+`auto-restart` behavior is assumed.
+
+Recovery uses five bounded attempts with increasing delays. Exhaustion is
+logged and leaves the supervisor alive; a later WebApp reconciliation can
+request another recovery cycle. The actual AppControl delivery, termination
+events, and recovery timing still require validation on Tizen 5.0/5.5 hardware.

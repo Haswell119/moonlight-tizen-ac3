@@ -23,6 +23,106 @@
   var listenerId = null;
   var connectPromise = null;
   var connectionReady = false;
+  var applicationLifetimeActive = false;
+  var applicationBackendStarting = false;
+  var applicationShutdownInProgress = false;
+  var sessionLifecycleActive = false;
+  var supervisorLifecycleMode = 'session-scoped';
+  var supervisorEngineVariant = null;
+  var supervisorConfiguredResolve = null;
+  var supervisorConfiguredReject = null;
+  var supervisorStatusWasActive = false;
+  var supervisorRecoveryPromise = null;
+  var persistentBackendRecovering = false;
+  var persistentBackendReconnectPromise = null;
+  var applicationBackendStartPromise = null;
+  var applicationShutdownPromise = null;
+  var nativeHttpQueue = Promise.resolve();
+  var nativeHttpIdentity = null;
+  var nativeHttpInitialized = false;
+  var nativeHttpGeneration = 0;
+  var queuedNativePairing = null;
+
+  function invalidateNativeHttpInitialization(reason) {
+    nativeHttpInitialized = false;
+    nativeHttpGeneration++;
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+      debugLog('native HTTP identity initialization invalidated', {
+        reason: reason || 'native service lifecycle changed',
+        generation: nativeHttpGeneration
+      });
+    }
+  }
+
+  function storeNativeHttpIdentity(certPem, keyPem, uniqueId) {
+    if (typeof certPem !== 'string' || !certPem ||
+        typeof keyPem !== 'string' || !keyPem ||
+        typeof uniqueId !== 'string' || !uniqueId) {
+      throw makeError('a complete native HTTP client identity is required');
+    }
+    if (nativeHttpIdentity &&
+        nativeHttpIdentity.certPem === certPem &&
+        nativeHttpIdentity.keyPem === keyPem &&
+        nativeHttpIdentity.uniqueId === uniqueId) {
+      return false;
+    }
+    nativeHttpIdentity = {
+      certPem: certPem,
+      keyPem: keyPem,
+      uniqueId: uniqueId
+    };
+    invalidateNativeHttpInitialization('client identity changed');
+    return true;
+  }
+
+  function ensureNativeHttpInitializedInQueue() {
+    if (nativeHttpInitialized) {
+      return Promise.resolve({status: 'ok', payload: {code: 0, alreadyInitialized: true}});
+    }
+    if (!nativeHttpIdentity) {
+      return Promise.reject(makeError('native HTTP client identity has not been configured'));
+    }
+
+    var identity = nativeHttpIdentity;
+    var generation = nativeHttpGeneration;
+    return request('http_init', {
+      certPem: identity.certPem,
+      keyPem: identity.keyPem,
+      uniqueId: identity.uniqueId
+    }).then(function(response) {
+      var payload = response && response.payload ? response.payload : {};
+      if (!response || response.status !== 'ok' ||
+          typeof payload.code !== 'number' || payload.code !== 0) {
+        throw makeError('native HTTP client identity initialization failed');
+      }
+      if (generation !== nativeHttpGeneration || identity !== nativeHttpIdentity) {
+        throw makeError('native WMP process changed during HTTP identity initialization');
+      }
+      nativeHttpInitialized = true;
+      if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) {
+        debugLog('native HTTP client identity initialized', {
+          generation: generation
+        });
+      }
+      return response;
+    });
+  }
+
+  function ensureNativeHttpInitialized() {
+    if (!nativeHttpIdentity) return Promise.resolve(false);
+    return enqueueNativeHttp(ensureNativeHttpInitializedInQueue);
+  }
+
+  function enqueueNativeHttp(operation) {
+    var result = nativeHttpQueue.catch(function() {}).then(operation);
+    // Keep the queue locked until a timed-out native request has actually drained.
+    nativeHttpQueue = result.then(function(value) {
+      if (value && value.__nativeHttpQueueBarrier) return value.__nativeHttpQueueBarrier;
+    }, function() {}).then(function() {}, function() {});
+    return result.then(function(value) {
+      return value && value.__nativeHttpQueueResult ? value.__nativeHttpQueueResult : value;
+    });
+  }
   var nextRequestId = 0;
   var pending = Object.create(null);
   var startupDiagnosticPollTimer = null;
@@ -62,11 +162,22 @@
   }
 
   function errorDetails(error) {
+    if (typeof error === 'number' && isFinite(error)) {
+      return {name: null, message: String(error), code: error, nativeCode: error};
+    }
     if (!error) return {message: String(error)};
     return {
       name: error.name || null,
-      message: error.message || String(error),
+      message: error.message !== undefined ? error.message : String(error),
       code: error.code !== undefined ? error.code : null,
+      symbolicCode: error.symbolicCode !== undefined ? error.symbolicCode : null,
+      category: error.category !== undefined ? error.category : null,
+      backend: error.backend !== undefined ? error.backend : null,
+      stage: error.stage !== undefined ? error.stage : null,
+      nativeCode: error.nativeCode !== undefined ? error.nativeCode : null,
+      nativePayload: error.nativePayload !== undefined ? error.nativePayload : null,
+      nativeRawPayload: error.nativeRawPayload !== undefined ? error.nativeRawPayload : null,
+      cause: error.cause !== undefined ? error.cause : null,
       domain: error.domain !== undefined ? error.domain : null
     };
   }
@@ -94,6 +205,14 @@
 
   function makeError(message) {
     return new Error('ESPlusPlayer transport: ' + message);
+  }
+
+  function requiresNativeOnlyApplicationBackend() {
+    if (!global.MoonlightPlatformProbe ||
+        typeof global.MoonlightPlatformProbe.getApplicationBackend !== 'function') {
+      throw makeError('The immutable Moonlight application-backend decision is unavailable');
+    }
+    return global.MoonlightPlatformProbe.getApplicationBackend() === 'WMP';
   }
 
   // Every stream starts from a new ServiceApplication process. MessagePort
@@ -225,7 +344,61 @@
     return stopExistingApplication(SUPERVISOR_APP_ID, 'WMP supervisor');
   }
 
-  function launchSupervisorAndWait() {
+  function sendSupervisorControl(command, values) {
+    if (!supervisorRemotePort || supervisorRemotePort.isTrusted !== true || !localPort) {
+      return Promise.reject(makeError('trusted WMP supervisor control channel is unavailable'));
+    }
+    var items = [
+      {key: 'protocol', value: 'moonlight-wmp-supervisor/1'},
+      {key: 'command', value: command}
+    ];
+    Object.keys(values || {}).forEach(function(key) {
+      if (values[key] === undefined || values[key] === null) return;
+      items.push({key: key, value: String(values[key])});
+    });
+    try {
+      supervisorRemotePort.sendMessage(items, localPort);
+      return Promise.resolve(true);
+    } catch (error) {
+      return Promise.reject(makeError('could not send supervisor command: ' +
+        (error && error.message ? error.message : String(error))));
+    }
+  }
+
+  function configureSupervisor(lifecycleMode, engineVariant) {
+    return new Promise(function(resolve, reject) {
+      if (supervisorConfiguredResolve) {
+        reject(makeError('a supervisor configuration request is already pending'));
+        return;
+      }
+      var timeoutId = global.setTimeout(function() {
+        supervisorConfiguredResolve = null;
+        supervisorConfiguredReject = null;
+        reject(makeError('WMP supervisor did not acknowledge its lifecycle configuration'));
+      }, SERVICE_LIFECYCLE_CALLBACK_TIMEOUT_MS);
+      supervisorConfiguredResolve = function() {
+        global.clearTimeout(timeoutId);
+        supervisorConfiguredResolve = null;
+        supervisorConfiguredReject = null;
+        supervisorStatusWasActive = true;
+        resolve(true);
+      };
+      supervisorConfiguredReject = function(error) {
+        global.clearTimeout(timeoutId);
+        supervisorConfiguredResolve = null;
+        supervisorConfiguredReject = null;
+        reject(error);
+      };
+      sendSupervisorControl('configure_mode', {
+        lifecycleMode: lifecycleMode,
+        engineVariant: engineVariant
+      }).catch(function(error) {
+        if (supervisorConfiguredReject) supervisorConfiguredReject(error);
+      });
+    });
+  }
+
+  function launchSupervisorAndWait(lifecycleMode, engineVariant) {
     return new Promise(function(resolve, reject) {
       if (!global.tizen || !tizen.application ||
           typeof tizen.application.launch !== 'function' ||
@@ -252,7 +425,7 @@
             controlPort: SUPERVISOR_CONTROL_PORT,
             attempts: attempt
           });
-          resolve(true);
+          configureSupervisor(lifecycleMode, engineVariant).then(resolve, reject);
         } catch (error) {
           var notReady = error && (error.name === 'NotFoundError' ||
             /port.{0,80}not found|not found.{0,80}port/i.test(error.message || ''));
@@ -293,6 +466,47 @@
   // OS lifecycle notification, not a JavaScript stream watchdog or a session
   // state inference. It lets the UI report a native process that vanished
   // without sending its streamTerminated event.
+  function recoverSupervisorProcess() {
+    if (supervisorRecoveryPromise || supervisorLifecycleMode !== 'application-scoped') {
+      return supervisorRecoveryPromise || Promise.resolve(false);
+    }
+    var attempt = 0;
+    function launchAndReconcile() {
+      attempt++;
+      supervisorRemotePort = null;
+      return launchSupervisorAndWait(
+        supervisorLifecycleMode, supervisorEngineVariant
+      ).then(function() {
+        return getRunningServiceContexts(SERVICE_APP_ID);
+      }).then(function(contexts) {
+        return sendSupervisorControl('ensure_backend', {
+          backendPresent: contexts.length > 0
+        });
+      }).then(function() {
+        supervisorStatusWasActive = true;
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovered and backend state reconciled', {
+          attempt: attempt
+        });
+        return true;
+      }).catch(function(error) {
+        if (attempt >= 5) throw error;
+        if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('WMP supervisor recovery attempt failed; retrying', {
+          attempt: attempt,
+          error: errorDetails(error)
+        });
+        return delay(Math.min(8000, 500 << (attempt - 1))).then(launchAndReconcile);
+      });
+    }
+    supervisorRecoveryPromise = launchAndReconcile().then(function(value) {
+      supervisorRecoveryPromise = null;
+      return value;
+    }, function(error) {
+      supervisorRecoveryPromise = null;
+      throw error;
+    });
+    return supervisorRecoveryPromise;
+  }
+
   function registerServiceStatusListener() {
     if (!global.tizen || !tizen.application ||
         typeof tizen.application.addAppStatusChangeListener !== 'function' ||
@@ -301,6 +515,7 @@
     }
 
     serviceStatusWasActive = false;
+    supervisorStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
     sessionAcceptedForRelease = false;
@@ -312,6 +527,27 @@
 
     appStatusListenerId = tizen.application.addAppStatusChangeListener(
       function(appId, isActive) {
+        if (appId === SUPERVISOR_APP_ID) {
+          if (isActive) {
+            supervisorStatusWasActive = true;
+            return;
+          }
+          if (!supervisorStatusWasActive ||
+              supervisorLifecycleMode !== 'application-scoped') return;
+          supervisorStatusWasActive = false;
+          getRunningServiceContexts(SUPERVISOR_APP_ID).then(function(contexts) {
+            if (!contexts.length && supervisorLifecycleMode === 'application-scoped') {
+              recoverSupervisorProcess().catch(function() {});
+            } else if (contexts.length) {
+              supervisorStatusWasActive = true;
+            }
+          }).catch(function(error) {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('could not verify supervisor process after inactive notification', {
+              error: errorDetails(error)
+            });
+          });
+          return;
+        }
         if (appId !== SERVICE_APP_ID) return;
         if (isActive) {
           serviceStatusWasActive = true;
@@ -345,6 +581,10 @@
               return;
             }
 
+            if (supervisorLifecycleMode === 'application-scoped') {
+              handlePersistentBackendLoss('Tizen confirmed that the persistent WMP process disappeared');
+              return;
+            }
             if (nativeTerminationEventSeen || unexpectedServiceExitReported) return;
             if (startSessionPending) {
               serviceExitObservedDuringStart = true;
@@ -357,6 +597,7 @@
                   global.clearTimeout(pendingRequest.timeoutId);
                 }
                 pendingRequest.reject(startError);
+                if (pendingRequest.complete) pendingRequest.complete();
               });
               return;
             }
@@ -382,6 +623,7 @@
                   global.clearTimeout(pendingRequest.timeoutId);
                 }
                 pendingRequest.reject(verificationError);
+                if (pendingRequest.complete) pendingRequest.complete();
               });
             } else if (startSessionAccepted) {
               reportUnexpectedServiceExit(reason);
@@ -408,18 +650,108 @@
                 global.clearTimeout(pendingRequest.timeoutId);
               }
               pendingRequest.reject(verificationError);
+              if (pendingRequest.complete) pendingRequest.complete();
             });
           } else if (startSessionAccepted) {
             reportUnexpectedServiceExit(reason);
           }
         }
-      },
-      SERVICE_APP_ID
+      }
     );
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('Tizen native service status listener registered', {
       serviceAppId: SERVICE_APP_ID,
       listenerId: appStatusListenerId
     });
+  }
+
+  function handlePersistentBackendLoss(reason) {
+    if (supervisorLifecycleMode !== 'application-scoped' || persistentBackendRecovering)
+      return;
+    persistentBackendRecovering = true;
+    invalidateNativeHttpInitialization('persistent WMP backend process lost');
+    var streamWasActive = startSessionPending || startSessionAccepted;
+    startSessionPending = false;
+    startSessionAccepted = false;
+    sessionAcceptedForRelease = false;
+    serviceStatusWasActive = false;
+    remotePort = null;
+    connectionReady = false;
+    connectPromise = null;
+    Object.keys(pending).forEach(function(id) {
+      var pendingRequest = pending[id];
+      delete pending[id];
+      if (pendingRequest.timeoutId !== null && pendingRequest.timeoutId !== undefined)
+        global.clearTimeout(pendingRequest.timeoutId);
+      pendingRequest.reject(makeError('persistent WMP backend is restarting'));
+      if (pendingRequest.complete) pendingRequest.complete();
+    });
+    if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('persistent_backend_restarting');
+    if (streamWasActive && !nativeTerminationEventSeen) {
+      nativeTerminationEventSeen = true;
+      global.pendingStreamApiMessage = reason ||
+        'The persistent native backend terminated unexpectedly and is being restarted.';
+      if (typeof global.handleMessage === 'function')
+        global.handleMessage('streamTerminated: -1');
+    }
+  }
+
+  function recoverPersistentBackendConnection() {
+    if (supervisorLifecycleMode !== 'application-scoped' || !persistentBackendRecovering)
+      return Promise.resolve(false);
+    if (persistentBackendReconnectPromise) return persistentBackendReconnectPromise;
+    var attempt = 0;
+    function openPort() {
+      attempt++;
+      try {
+        var candidate = tizen.messageport.requestTrustedRemoteMessagePort(
+          SERVICE_APP_ID, CONTROL_PORT
+        );
+        if (!candidate || candidate.isTrusted !== true)
+          throw makeError('recovered WMP control port is not trusted');
+        remotePort = candidate;
+        connectionReady = true;
+        connectPromise = Promise.resolve({
+          serviceAppId: SERVICE_APP_ID,
+          controlPort: CONTROL_PORT,
+          trusted: true
+        });
+        return waitForServiceReady(0).then(function() {
+          return request('probe_esplus');
+        }).then(validatePreflightStatus).then(function(status) {
+          return ensureNativeHttpInitialized().then(function() {
+            return status;
+          });
+        }).then(function(status) {
+          applicationLifetimeActive = true;
+          persistentBackendRecovering = false;
+          supervisorTerminationObserved = false;
+          nativeTerminationEventSeen = false;
+          unexpectedServiceExitReported = false;
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('persistent WMP backend is ready after recovery', {
+            attempts: attempt,
+            engineVariant: supervisorEngineVariant
+          });
+          return status;
+        }).catch(function(error) {
+          remotePort = null;
+          connectionReady = false;
+          connectPromise = null;
+          if (attempt < 50) return delay(200).then(openPort);
+          throw error;
+        });
+      } catch (error) {
+        if (attempt < 50) return delay(200).then(openPort);
+        return Promise.reject(error);
+      }
+    }
+    persistentBackendReconnectPromise = delay(100).then(openPort).then(function(value) {
+      persistentBackendReconnectPromise = null;
+      return value;
+    }, function(error) {
+      persistentBackendReconnectPromise = null;
+      throw error;
+    });
+    return persistentBackendReconnectPromise;
   }
 
   function reportUnexpectedServiceExit(reason) {
@@ -466,7 +798,79 @@
       return;
     }
 
+    if (message.type === 'response_chunk') {
+      var chunkId = String(message.id || '');
+      var chunkRequest = pending[chunkId];
+      if (!chunkRequest) return;
+
+      var chunkIndex = Number(message.chunkIndex);
+      var chunkCount = Number(message.chunkCount);
+      if (!isFinite(chunkIndex) || Math.floor(chunkIndex) !== chunkIndex ||
+          !isFinite(chunkCount) || Math.floor(chunkCount) !== chunkCount ||
+          chunkCount < 1 || chunkCount > 1000000 ||
+          chunkIndex < 0 || chunkIndex >= chunkCount ||
+          typeof message.payloadChunk !== 'string') {
+        delete pending[chunkId];
+        if (chunkRequest.timeoutId !== null && chunkRequest.timeoutId !== undefined)
+          global.clearTimeout(chunkRequest.timeoutId);
+        if (chunkRequest.complete) chunkRequest.complete();
+        var invalidChunkError = makeError('native service returned an invalid response chunk');
+        invalidChunkError.nativeRawPayload = message;
+        chunkRequest.reject(invalidChunkError);
+        return;
+      }
+
+      var assembly = chunkRequest.responseChunks;
+      if (!assembly) {
+        assembly = {
+          status: String(message.status || 'error'),
+          count: chunkCount,
+          parts: new Array(chunkCount),
+          received: 0
+        };
+        chunkRequest.responseChunks = assembly;
+      } else if (assembly.count !== chunkCount ||
+                 assembly.status !== String(message.status || 'error')) {
+        delete pending[chunkId];
+        if (chunkRequest.timeoutId !== null && chunkRequest.timeoutId !== undefined)
+          global.clearTimeout(chunkRequest.timeoutId);
+        if (chunkRequest.complete) chunkRequest.complete();
+        var inconsistentChunksError = makeError('native service returned inconsistent response chunks');
+        inconsistentChunksError.nativeRawPayload = {
+          previousStatus: assembly.status,
+          previousChunkCount: assembly.count,
+          previousChunks: assembly.parts,
+          receivedMessage: message
+        };
+        chunkRequest.reject(inconsistentChunksError);
+        return;
+      }
+
+      if (assembly.parts[chunkIndex] === undefined) {
+        assembly.parts[chunkIndex] = message.payloadChunk;
+        assembly.received++;
+      }
+
+      if (assembly.received === assembly.count) {
+        var completePayload = assembly.parts.join('');
+        handleMessage([
+          {key: 'protocol', value: PROTOCOL},
+          {key: 'id', value: chunkId},
+          {key: 'type', value: 'response'},
+          {key: 'status', value: assembly.status},
+          {key: 'payload', value: completePayload}
+        ]);
+      }
+      return;
+    }
+
     if (message.type === 'event') {
+      if (String(message.event || '').indexOf('networkTestProgress:') === 0) {
+        var networkTestToken = String(message.event).substring('networkTestProgress:'.length);
+        if (typeof global.handleNetworkTestProgress === 'function')
+          global.handleNetworkTestProgress(networkTestToken, message.detail || '');
+        return;
+      }
       if (message.event === 'surroundUpmixFailed') {
         // This is session state, not a response to any pending request. Keep
         // its reason separate from request IDs and forward only to new UI code.
@@ -491,6 +895,20 @@
         nativeTerminationEventSeen = true;
         if (unexpectedServiceExitReported) return;
       }
+      if (message.event === 'wmpSupervisorConfigured') {
+        if (supervisorConfiguredResolve) supervisorConfiguredResolve();
+        return;
+      }
+      if (message.event === 'wmpBackendReady') {
+        if (supervisorLifecycleMode === 'application-scoped') {
+          recoverPersistentBackendConnection().catch(function(error) {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('persistent WMP backend reconnection failed', {
+              error: errorDetails(error)
+            });
+          });
+        }
+        return;
+      }
       if (message.event === 'wmpSupervisorTerminated') {
         supervisorTerminationObserved = true;
         supervisorTerminationDetail = message.detail || 'Tizen ApplicationManager reported WMP termination';
@@ -499,6 +917,11 @@
           startSessionPending: startSessionPending,
           startSessionAccepted: startSessionAccepted
         });
+        if (supervisorLifecycleMode === 'application-scoped') {
+          handlePersistentBackendLoss('Persistent WMP backend terminated: ' +
+            supervisorTerminationDetail);
+          return;
+        }
         if (nativeTerminationEventSeen || unexpectedServiceExitReported) return;
         if (startSessionPending) {
           serviceExitObservedDuringStart = true;
@@ -512,6 +935,7 @@
               global.clearTimeout(supervisorPending.timeoutId);
             }
             supervisorPending.reject(supervisorStartError);
+            if (supervisorPending.complete) supervisorPending.complete();
           });
         } else if (startSessionAccepted) {
           reportUnexpectedServiceExit('Independent Tizen supervisor confirmed native process termination: ' +
@@ -683,16 +1107,22 @@
       payload: {}
     };
 
+    var rawResponsePayload = String(message.payload || '{}');
     try {
-      response.payload = JSON.parse(String(message.payload || '{}'));
+      response.payload = JSON.parse(rawResponsePayload);
     } catch (error) {
+      if (pendingRequest.complete) pendingRequest.complete();
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native response contained invalid JSON', {
         id: id,
         command: pendingRequest.command,
         error: errorDetails(error),
-        rawPayloadLength: String(message.payload || '').length
+        rawPayloadLength: rawResponsePayload.length
       });
-      pendingRequest.reject(makeError('native service returned invalid JSON'));
+      var invalidPayloadError = makeError('native service returned invalid JSON');
+      // Keep the exact wire payload: malformed responses are still diagnostics.
+      invalidPayloadError.nativeRawPayload = rawResponsePayload;
+      invalidPayloadError.cause = error;
+      pendingRequest.reject(invalidPayloadError);
       return;
     }
 
@@ -704,19 +1134,43 @@
       payload: response.payload
     });
 
+    if (pendingRequest.complete) pendingRequest.complete();
+    if (pendingRequest.timedOut) return;
     if (response.status === 'ok') {
       pendingRequest.resolve(response);
     } else {
-      var errorMessage = response.payload.error || 'native command failed';
-      if (response.payload.field) errorMessage += ': ' + String(response.payload.field);
+      // The service payload is authoritative. Do not stringify/coerce its code
+      // or fold fields into a replacement message; retain the complete payload.
+      var errorMessage = typeof response.payload.message === 'string'
+        ? response.payload.message
+        : (typeof response.payload.detail === 'string'
+          ? response.payload.detail
+          : (typeof response.payload.error === 'string'
+            ? response.payload.error : 'native command failed'));
+      // Preserve the rejected argument in the human-readable diagnostic too;
+      // the complete native payload remains attached below for structured use.
+      if (typeof response.payload.field === 'string' && response.payload.field &&
+          errorMessage.indexOf(response.payload.field) === -1) {
+        errorMessage += ': ' + response.payload.field;
+      }
       var error = makeError(errorMessage);
-      if (response.payload.code !== undefined) error.code = Number(response.payload.code);
+      if (typeof response.payload.code === 'number' && isFinite(response.payload.code)) {
+        error.code = response.payload.code;
+      } else if (typeof response.payload.code === 'string') {
+        error.symbolicCode = response.payload.code;
+      }
       error.nativePayload = response.payload;
       pendingRequest.reject(error);
     }
   }
 
-  function connect(forceFreshStart) {
+  function connect(forceFreshStart, lifecycleMode) {
+    if (lifecycleMode === 'application-scoped' || lifecycleMode === 'session-scoped')
+      supervisorLifecycleMode = lifecycleMode;
+    if (global.MoonlightPlatformProbe &&
+        typeof global.MoonlightPlatformProbe.getEngineVariant === 'function') {
+      supervisorEngineVariant = global.MoonlightPlatformProbe.getEngineVariant();
+    }
     if (connectPromise) {
       // Concurrent callers share an in-progress launch. Once a connection is
       // established, a new start_session explicitly requests a fresh process.
@@ -726,11 +1180,11 @@
         });
         return connectPromise;
       }
-      close();
+      close(true);
     } else {
       // Drop all references/listeners from the previous transport before
       // touching the service process. This also rejects stale pending calls.
-      close();
+      close(true);
     }
 
     var connectStartedAt = Date.now();
@@ -765,7 +1219,7 @@
           listenerId = localPort.addMessagePortListener(handleMessage);
           if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('fresh local MessagePort listener registered', {listenerId: listenerId});
 
-          launchSupervisorAndWait().then(function() {
+          launchSupervisorAndWait(supervisorLifecycleMode, supervisorEngineVariant).then(function() {
             if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('launching fresh ESPlusPlayer ServiceApp', {
               serviceAppId: SERVICE_APP_ID,
               supervisorAppId: SUPERVISOR_APP_ID
@@ -903,19 +1357,30 @@
   }
 
   function sendConnectedRequest(command, serializedPayload, payload, timeoutMs) {
-    return new Promise(function(resolve, reject) {
+    var completeNativeOperation;
+    var nativeCompletion = new Promise(function(resolve) { completeNativeOperation = resolve; });
+    var requestPromise = new Promise(function(resolve, reject) {
       var id = String(++nextRequestId);
       var timeoutId = timeoutMs > 0 ? global.setTimeout(function() {
-        if (!pending[id]) return;
-        delete pending[id];
-        reject(makeError(command + ' response timed out'));
+        var entry = pending[id];
+        if (!entry || entry.timedOut) return;
+        entry.timedOut = true;
+        entry.reject(makeError(command + ' response timed out'));
+        if (command === 'open_url') {
+          // Bypass the queue to interrupt the operation that currently owns it.
+          request('cancel_request').catch(function(error) {
+            if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE)
+              debugLog('native HTTP cancellation after timeout failed', errorDetails(error));
+          });
+        } else {
+          delete pending[id];
+          if (entry.complete) entry.complete();
+        }
       }, timeoutMs) : null;
       pending[id] = {
-        resolve: resolve,
-        reject: reject,
-        command: command,
-        startedAt: Date.now(),
-        timeoutId: timeoutId
+        resolve: resolve, reject: reject, command: command,
+        startedAt: Date.now(), timeoutId: timeoutId,
+        timedOut: false, complete: completeNativeOperation, responseChunks: null
       };
 
       try {
@@ -948,8 +1413,11 @@
           error: errorDetails(error)
         });
         reject(makeError('could not send command: ' + error.message));
+        completeNativeOperation();
       }
     });
+    requestPromise.nativeCompletion = nativeCompletion;
+    return requestPromise;
   }
 
   function validatePreflightStatus(response) {
@@ -1105,25 +1573,124 @@
     pollStartupDiagnosticLogs();
   }
 
+  function getCommandAuthorization(command) {
+    if (command === 'pair' || command === 'stun' ||
+        command === 'wake_on_lan' || command === 'probe_host') return 'persistent';
+    if (command === 'make_cert' || command === 'http_init' || command === 'open_url')
+      return 'persistent-or-session';
+    if (command === 'start_session' || command === 'stop_session' ||
+        command === 'toggle_stats' || command === 'get_surround_upmix_status' ||
+        command === 'set_surround_upmix_enabled') return 'session';
+    if (command === 'release_session' || command === 'cancel_request' ||
+        command === 'cancel_network_test') return 'cleanup';
+    if (command === 'network_test') return 'persistent-or-session';
+    if (command === 'ping' || command === 'get_status' ||
+        command === 'get_new_logs' || command === 'probe_esplus') return 'diagnostic';
+    if (command === 'set_app_lifetime') return 'application-startup';
+    if (command === 'shutdown_app') return 'application-shutdown';
+    return null;
+  }
+
+  function authorizeCommand(command) {
+    var authorization = getCommandAuthorization(command);
+    if (!authorization) throw makeError('command is not exposed by the authorized transport contract: ' + command);
+    var connected = connectionReady && !!remotePort && !!localPort;
+    if (!connected) throw makeError(command + ' rejected: WMP is not already connected; implicit service startup is disabled');
+    if (authorization === 'persistent' && !applicationLifetimeActive && !applicationBackendStarting)
+      throw makeError(command + ' rejected: persistent-backend operations require an explicitly started application-lifetime WMP backend');
+    if (authorization === 'persistent-or-session' && !applicationLifetimeActive &&
+        !applicationBackendStarting && !sessionLifecycleActive)
+      throw makeError(command + ' rejected: HTTP is available only through the persistent backend or an authorized WMP session');
+    if (authorization === 'session' && !sessionLifecycleActive)
+      throw makeError(command + ' rejected: no authorized WMP session lifecycle is active');
+    if (authorization === 'diagnostic' && !applicationLifetimeActive && !applicationBackendStarting &&
+        !sessionLifecycleActive && !applicationShutdownInProgress)
+      throw makeError(command + ' rejected: no authorized WMP lifecycle is active');
+    if (authorization === 'application-startup' && !applicationBackendStarting)
+      throw makeError(command + ' rejected: application backend startup was not explicitly requested');
+    if (authorization === 'application-shutdown' && (!applicationShutdownInProgress || !applicationLifetimeActive))
+      throw makeError(command + ' rejected: application backend shutdown was not explicitly requested');
+    if (command === 'release_session' && !sessionAcceptedForRelease)
+      throw makeError(command + ' rejected: there is no accepted WMP session to release');
+    if (command === 'cancel_request' && !applicationLifetimeActive && !sessionLifecycleActive)
+      throw makeError(command + ' rejected: cancellation requires an authorized WMP lifecycle');
+  }
+
+  // Check command authorization before any queued preparation can mutate
+  // HTTP identity state or report a secondary initialization error. request()
+  // repeats the check immediately before dispatch to cover lifecycle changes
+  // while an operation waits in the queue.
+  // One WMP error boundary for both authorization/pre-dispatch failures and
+  // responses returned by the native service. It adds classification metadata
+  // but never changes the original numeric code, message or diagnostic payload.
+  function normalizeWmpCommandError(error, command) {
+    var fallbackCategory = command === 'open_url' || command === 'pair'
+      ? 'HTTP_REQUEST_FAILED'
+      : (command === 'make_cert' || command === 'http_init'
+        ? 'CERTIFICATE_INITIALIZATION_FAILED' : 'BACKEND_UNAVAILABLE');
+    var backendErrors = global.MoonlightBackendErrors;
+    return backendErrors && typeof backendErrors.normalize === 'function'
+      ? backendErrors.normalize(error, fallbackCategory, 'WMP', command)
+      : error;
+  }
+
+  function rejectUnauthorizedCommand(command) {
+    try {
+      authorizeCommand(command);
+      return null;
+    } catch (error) {
+      return Promise.reject(normalizeWmpCommandError(error, command));
+    }
+  }
+
   function request(command, payload) {
     if (typeof command !== 'string' || !command) {
       return Promise.reject(makeError('command must be a non-empty string'));
+    }
+    try {
+      authorizeCommand(command);
+    } catch (authorizationError) {
+      return Promise.reject(normalizeWmpCommandError(authorizationError, command));
+    }
+
+    var engineCommands = command === 'start_session' ||
+      command === 'make_cert' || command === 'http_init' ||
+      command === 'open_url' || command === 'network_test' ||
+      command === 'cancel_network_test' || command === 'pair' ||
+      command === 'cancel_request' || command === 'probe_esplus' ||
+      command === 'stun' || command === 'wake_on_lan' || command === 'probe_host' ||
+      command === 'get_surround_upmix_status' ||
+      command === 'set_surround_upmix_enabled';
+    var requestPayload = payload && typeof payload === 'object' ? Object.assign({}, payload) : {};
+    if (engineCommands) {
+      try {
+        if (!global.MoonlightPlatformProbe ||
+            typeof global.MoonlightPlatformProbe.getEngineVariant !== 'function') {
+          throw new Error('The Tizen native engine platform probe is unavailable.');
+        }
+        requestPayload.engineVariant = global.MoonlightPlatformProbe.getEngineVariant();
+      } catch (platformProbeError) {
+        return Promise.reject(normalizeWmpCommandError(platformProbeError, command));
+      }
     }
 
     var serializedPayload;
     try {
       // http_init carries PEM credentials in dedicated arg_* MessagePort
-      // fields. Keep the generic payload envelope small; embedding both PEM
-      // values here would duplicate them and exceed the control-message limit.
+      // fields. Keep the generic payload envelope small while retaining the
+      // selected engine backend needed by the lazy native loader.
       serializedPayload = command === 'http_init'
-        ? '{}'
-        : JSON.stringify(payload === undefined ? {} : payload);
+        ? JSON.stringify({engineVariant: requestPayload.engineVariant})
+        : JSON.stringify(requestPayload);
     } catch (error) {
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('request payload serialization failed', {
         command: command,
         error: errorDetails(error)
       });
-      return Promise.reject(makeError('payload is not JSON serializable'));
+      var serializationError = makeError('payload is not JSON serializable');
+      serializationError.cause = error;
+      serializationError.originalError = error;
+      return Promise.reject(normalizeWmpCommandError(serializationError, command));
     }
 
     if (serializedPayload.length > 2048) {
@@ -1132,49 +1699,51 @@
         payloadLength: serializedPayload.length,
         maximumLength: 2048
       });
-      return Promise.reject(makeError('control payload exceeds 2048 characters'));
+      return Promise.reject(normalizeWmpCommandError(
+        makeError('control payload exceeds 2048 characters'), command));
     }
 
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command queued', {
       command: command,
       payloadLength: serializedPayload.length,
-      parameters: summarizePayload(command, payload)
+      parameters: summarizePayload(command, requestPayload)
     });
 
     // Network-backed native operations need bounded reply waits. Existing
     // commands retain their previous timeout behavior.
-    var commandTimeoutMs = command === 'open_url' ? 30000 :
+    var commandTimeoutMs = command === 'open_url' ? Number(requestPayload.timeoutMs) :
+      (command === 'network_test' ? Math.min(600000, Math.max(120000, Number(requestPayload.durationMs) + 300000)) :
       (command === 'pair' || command === 'release_session' ? 60000 :
       (command === 'make_cert' || command === 'http_init' ||
-       command === 'cancel_request' ? 10000 : undefined));
+       command === 'cancel_request' || command === 'cancel_network_test' ? 10000 : undefined)));
 
-    return connect(false).then(function() {
+    var completeCommand;
+    var nativeRequestDispatched = false;
+    var nativeCompletion = new Promise(function(resolve) { completeCommand = resolve; });
+    var commandPromise = Promise.resolve().then(function() {
       if (command === 'start_session') {
         startSessionPending = true;
         startSessionAccepted = false;
         sessionAcceptedForRelease = false;
         serviceExitObservedDuringStart = supervisorTerminationObserved;
       }
-      // The service publishes its control port before loading libmlengine.so
-      // and probing ESPlus. Do not submit a stream request until initialization
-      // has explicitly completed.
+      // The service publishes its control port before loading the selected
+      // backend. The command carries the platform probe result; the host loads
+      // that exact image before executing the native operation.
       if (command === 'start_session' && serviceExitObservedDuringStart) {
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));
       }
-      var engineCommands = command === 'start_session' ||
-        command === 'make_cert' || command === 'http_init' ||
-        command === 'open_url' || command === 'pair' ||
-        command === 'cancel_request' ||
-        command === 'get_surround_upmix_status' ||
-        command === 'set_surround_upmix_enabled';
       return engineCommands ? waitForServiceReady(0) : true;
     }).then(function() {
       if (command === 'start_session' && supervisorTerminationObserved) {
         throw makeError('native service process terminated during startup: ' +
           (supervisorTerminationDetail || 'supervisor notification received'));
       }
-      return sendConnectedRequest(command, serializedPayload, payload, commandTimeoutMs);
+      nativeRequestDispatched = true;
+      var sentRequest = sendConnectedRequest(command, serializedPayload, requestPayload, commandTimeoutMs);
+      sentRequest.nativeCompletion.then(completeCommand, completeCommand);
+      return sentRequest;
     }).then(function(response) {
       if (command === 'start_session' && response.status === 'ok' &&
           response.payload && response.payload.accepted === true) {
@@ -1193,8 +1762,14 @@
         startSessionPending = false;
         sessionAcceptedForRelease = false;
         if (serviceExitObservedDuringStart || supervisorTerminationObserved) {
-          error = makeError('native service exited unexpectedly while starting the stream: ' +
+          var originalStartError = error;
+          var serviceExitError = makeError('native service exited unexpectedly while starting the stream: ' +
             (supervisorTerminationDetail || 'Tizen process termination notification received'));
+          // Preserve the command's original error intact when adding the
+          // higher-level process-termination diagnosis.
+          serviceExitError.cause = originalStartError;
+          serviceExitError.originalError = originalStartError;
+          error = serviceExitError;
           serviceExitObservedDuringStart = false;
         }
         if (global.console && typeof global.console.error === 'function') {
@@ -1204,12 +1779,24 @@
           });
         }
       }
+      if (!nativeRequestDispatched) completeCommand();
+      error = normalizeWmpCommandError(error, command);
       if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('native command failed before receiving a response', {
         command: command,
         error: errorDetails(error)
       });
       if (command !== 'start_session') throw error;
 
+      // A failed session start must not tear down the persistent Tizen 5.x
+      // application backend. Only a stream-scoped WMP process is disposable.
+      if (applicationLifetimeActive) {
+        // Keep the persistent application backend and its trusted channel
+        // intact; only this session attempt has failed.
+        sessionLifecycleActive = false;
+        throw error;
+      }
+
+      sessionLifecycleActive = false;
       // A failed readiness check or rejected start request must not leave the
       // just-launched service process behind as a partial startup.
       close();
@@ -1229,6 +1816,10 @@
         throw error;
       });
     });
+    Object.defineProperty(commandPromise, 'nativeCompletion', {
+      get: function() { return nativeCompletion; }
+    });
+    return commandPromise;
   }
 
   // Input is high-frequency and does not need a response. Keep it on the
@@ -1254,12 +1845,10 @@
   function sendInput(command, payload) {
     if (!command || !payload || typeof payload !== 'object') return Promise.resolve(false);
 
-    // Control forwarding depends only on the already-established MessagePort
-    // channel. It must not inspect or decide stream/session lifecycle, and must
-    // never call connect(), which can launch the service and its supervisor.
-    // If the service/port is unavailable, this input simply fails; later input
-    // can succeed once the lifecycle owner has made the service available.
-    if (!remotePort || !localPort) return Promise.resolve(false);
+    // Input forwarding is permitted only after the native service has accepted
+    // the current stream. It never calls connect() or starts a process.
+    // If the session or trusted port is unavailable, input simply fails.
+    if (!remotePort || !localPort || !startSessionAccepted) return Promise.resolve(false);
 
     try {
       return sendInputNow(command, payload);
@@ -1310,9 +1899,12 @@
     });
   }
 
-  function close() {
+  function close(forceFull) {
+    if (forceFull) invalidateNativeHttpInitialization('transport closed with full process teardown');
+    var preserveApplicationSupervisor = !forceFull &&
+      supervisorLifecycleMode === 'application-scoped';
     if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) stopStartupDiagnosticPolling('transport_closed');
-    if (appStatusListenerId !== null && global.tizen && tizen.application &&
+    if (!preserveApplicationSupervisor && appStatusListenerId !== null && global.tizen && tizen.application &&
         typeof tizen.application.removeAppStatusChangeListener === 'function') {
       try {
         tizen.application.removeAppStatusChangeListener(appStatusListenerId);
@@ -1323,7 +1915,7 @@
         });
       }
     }
-    appStatusListenerId = null;
+    if (!preserveApplicationSupervisor) appStatusListenerId = null;
     serviceStatusWasActive = false;
     startSessionPending = false;
     startSessionAccepted = false;
@@ -1345,7 +1937,7 @@
       listenerRegistered: listenerId !== null,
       pendingRequests: pendingCount
     });
-    if (localPort && listenerId !== null) {
+    if (!preserveApplicationSupervisor && localPort && listenerId !== null) {
       try {
         localPort.removeMessagePortListener(listenerId);
       } catch (error) {
@@ -1355,10 +1947,14 @@
         });
       }
     }
-    localPort = null;
+    if (!preserveApplicationSupervisor) {
+      localPort = null;
+      supervisorRemotePort = null;
+      listenerId = null;
+      persistentBackendRecovering = false;
+      persistentBackendReconnectPromise = null;
+    }
     remotePort = null;
-    supervisorRemotePort = null;
-    listenerId = null;
     connectionReady = false;
     connectPromise = null;
 
@@ -1367,6 +1963,7 @@
         global.clearTimeout(pending[id].timeoutId);
       }
       pending[id].reject(makeError('reply channel closed'));
+      if (pending[id].complete) pending[id].complete();
       delete pending[id];
     });
   }
@@ -2042,18 +2639,131 @@
   global.addEventListener('esplusgamepadstate', onGamepadState);
 
   global.ESPlusPlayerTransport = {
-    connect: connect,
-    prepare: function() {
-      // Preflight only: launch the supervised service, then verify its actual
-      // engine/API and idle state. Never create, open, prepare or feed ESPlus here.
-      return connect(true).then(function() {
-        return waitForServiceReady(0);
+    // Public connect is observational: only explicit lifecycle methods launch WMP.
+    connect: function() {
+      if (connectionReady && connectPromise) return connectPromise;
+      return Promise.reject(makeError('connect rejected: use prepare() or startApplicationBackend() to authorize WMP startup'));
+    },
+    startApplicationBackend: function() {
+      try {
+        if (!requiresNativeOnlyApplicationBackend()) {
+          return Promise.reject(makeError('application-lifetime WMP is reserved for Tizen 5.0 and 5.5'));
+        }
+      } catch (platformError) {
+        return Promise.reject(platformError);
+      }
+      if (applicationLifetimeActive) {
+        return connect(false).then(function() {
+          return request('probe_esplus');
+        }).then(validatePreflightStatus);
+      }
+      if (applicationBackendStartPromise) return applicationBackendStartPromise;
+
+      applicationBackendStarting = true;
+      var startOperation = connect(true, 'application-scoped').then(function() {
+        return request('set_app_lifetime', {persistent: true});
       }).then(function() {
-        return sendConnectedRequest('get_status', '{}', {}, SERVICE_LIFECYCLE_CALLBACK_TIMEOUT_MS);
-      }).then(validatePreflightStatus);
+        applicationLifetimeActive = true;
+        return request('probe_esplus');
+      }).then(validatePreflightStatus).then(function(status) {
+        applicationBackendStarting = false;
+        return status;
+      }).catch(function(error) {
+        applicationBackendStarting = false;
+        var cleanup = applicationLifetimeActive
+          ? global.ESPlusPlayerTransport.shutdownApplicationBackend()
+          : global.ESPlusPlayerTransport.abortPreparedStartup();
+        return cleanup.catch(function(cleanupError) {
+          if (typeof DEBUG_MODE !== 'undefined' && DEBUG_MODE) debugLog('application backend cleanup after failed initialization was incomplete', {
+            error: errorDetails(cleanupError)
+          });
+        }).then(function() {
+          throw error;
+        });
+      });
+
+      applicationBackendStartPromise = startOperation.then(function(value) {
+        return value;
+      }, function(error) {
+        applicationBackendStartPromise = null;
+        throw error;
+      });
+      return applicationBackendStartPromise;
+    },
+    prepare: function() {
+      // This explicit lifecycle entry point is the only way to authorize a
+      // stream-scoped WMP process. It never grants application-backend rights.
+      try {
+        if (requiresNativeOnlyApplicationBackend() && !applicationLifetimeActive) {
+          return Promise.reject(makeError('Tizen 5.0 and 5.5 require startApplicationBackend() before stream preparation'));
+        }
+      } catch (platformError) {
+        return Promise.reject(platformError);
+      }
+      sessionLifecycleActive = true;
+      var connection = applicationLifetimeActive
+        ? connect(false, 'application-scoped')
+        : connect(true, 'session-scoped');
+      return connection.then(function() {
+        return request('probe_esplus');
+      }).then(validatePreflightStatus).catch(function(error) {
+        if (!applicationLifetimeActive) sessionLifecycleActive = false;
+        throw error;
+      });
+    },
+    shutdownApplicationBackend: function() {
+      if (applicationShutdownPromise) return applicationShutdownPromise;
+      if (applicationBackendStartPromise && !applicationLifetimeActive) {
+        return applicationBackendStartPromise.then(function() {
+          return global.ESPlusPlayerTransport.shutdownApplicationBackend();
+        }, function() {
+          return global.ESPlusPlayerTransport.abortPreparedStartup();
+        });
+      }
+      if (!applicationLifetimeActive) {
+        return global.ESPlusPlayerTransport.abortPreparedStartup();
+      }
+
+      applicationShutdownInProgress = true;
+      applicationShutdownPromise = request('shutdown_app').then(function() {
+        applicationShutdownInProgress = false;
+        applicationLifetimeActive = false;
+        sessionLifecycleActive = false;
+        applicationBackendStartPromise = null;
+        supervisorLifecycleMode = 'session-scoped';
+        close(true);
+        return global.ESPlusPlayerTransport.waitForTermination(5000);
+      }).then(function() {
+        applicationShutdownPromise = null;
+        return true;
+      }, function(error) {
+        applicationShutdownInProgress = false;
+        applicationLifetimeActive = false;
+        sessionLifecycleActive = false;
+        applicationBackendStartPromise = null;
+        supervisorLifecycleMode = 'session-scoped';
+        close(true);
+        applicationShutdownPromise = null;
+        throw error;
+      });
+      return applicationShutdownPromise;
+    },
+    isApplicationBackendActive: function() {
+      return applicationLifetimeActive;
     },
     abortPreparedStartup: function() {
-      // Stop the watchdog first so killing WMP cannot cause it to be relaunched.
+      // Cleanup never grants permission to start or recover WMP.
+      if (!applicationLifetimeActive) sessionLifecycleActive = false;
+      // A failed stream startup must release only its session when WMP belongs
+      // to the whole app. The process and native engine remain available.
+      if (applicationLifetimeActive) {
+        return global.ESPlusPlayerTransport.releaseSession().then(function() {
+          return true;
+        });
+      }
+
+      // Stop the watchdog first so killing a stream-scoped WMP cannot cause it to be relaunched.
+      applicationShutdownPromise = null;
       close();
       function stopQuietly(stop, label) {
         return stop().catch(function(error) {
@@ -2095,20 +2805,100 @@
     },
     request: request,
     makeCert: function() { return request('make_cert'); },
-    httpInit: function(certPem, keyPem, uniqueId) {
-      return request('http_init', {
-        certPem: certPem, keyPem: keyPem, uniqueId: uniqueId
+    setHttpIdentity: function(certPem, keyPem, uniqueId) {
+      if (!applicationLifetimeActive && !sessionLifecycleActive) {
+        return Promise.reject(makeError('HTTP identity rejected: no authorized WMP lifecycle is active'));
+      }
+      return enqueueNativeHttp(function() {
+        storeNativeHttpIdentity(certPem, keyPem, uniqueId);
+        return true;
       });
     },
-    openUrl: function(url, ppk) {
-      return request('open_url', {url: url, ppk: ppk});
+    httpInit: function(certPem, keyPem, uniqueId) {
+      var authorization = rejectUnauthorizedCommand('http_init');
+      if (authorization) return authorization;
+      return enqueueNativeHttp(function() {
+        var queuedAuthorization = rejectUnauthorizedCommand('http_init');
+        if (queuedAuthorization) return queuedAuthorization;
+        storeNativeHttpIdentity(certPem, keyPem, uniqueId);
+        return ensureNativeHttpInitializedInQueue();
+      });
+    },
+    networkTest: function(token, baseUrlHttps, uniqueId, ppk, durationMs) {
+      var authorization = rejectUnauthorizedCommand('network_test');
+      if (authorization) return authorization;
+      return ensureNativeHttpInitialized().then(function() {
+        return request('network_test', {
+          token: String(token), baseUrlHttps: baseUrlHttps,
+          uniqueId: uniqueId, ppk: ppk, durationMs: durationMs
+        });
+      });
+    },
+    cancelNetworkTest: function(token) {
+      return request('cancel_network_test', {token: String(token || '')});
+    },
+    openUrl: function(url, ppk, connectTimeoutMs, requestTimeoutMs) {
+      var authorization = rejectUnauthorizedCommand('open_url');
+      if (authorization) return authorization;
+      connectTimeoutMs = Number(connectTimeoutMs);
+      requestTimeoutMs = Number(requestTimeoutMs);
+      if (!isFinite(connectTimeoutMs) || !isFinite(requestTimeoutMs) ||
+          connectTimeoutMs <= 0 || requestTimeoutMs <= 0 ||
+          connectTimeoutMs > requestTimeoutMs || requestTimeoutMs > 60000) {
+        return Promise.reject(makeError('invalid centralized native HTTP timeout profile'));
+      }
+      connectTimeoutMs = Math.floor(connectTimeoutMs);
+      requestTimeoutMs = Math.floor(requestTimeoutMs);
+      return enqueueNativeHttp(function() {
+        var queuedAuthorization = rejectUnauthorizedCommand('open_url');
+        if (queuedAuthorization) return queuedAuthorization;
+        return ensureNativeHttpInitializedInQueue().then(function() {
+          var openRequest = request('open_url', {
+            url: url, ppk: ppk,
+            connectTimeoutMs: connectTimeoutMs, timeoutMs: requestTimeoutMs
+          });
+          return {
+            __nativeHttpQueueResult: openRequest,
+            __nativeHttpQueueBarrier: openRequest.nativeCompletion
+          };
+        });
+      });
     },
     pair: function(serverMajor, address, httpPort, pin) {
-      return request('pair', {
-        serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+      var authorization = rejectUnauthorizedCommand('pair');
+      if (authorization) return authorization;
+      var pairing = {cancelled: false};
+      queuedNativePairing = pairing;
+      return enqueueNativeHttp(function() {
+        if (queuedNativePairing === pairing) queuedNativePairing = null;
+        if (pairing.cancelled) {
+          return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
+        }
+        var queuedAuthorization = rejectUnauthorizedCommand('pair');
+        if (queuedAuthorization) return queuedAuthorization;
+        return ensureNativeHttpInitializedInQueue().then(function() {
+          if (pairing.cancelled) {
+            return Promise.reject(new Error('Native host pairing was cancelled before it started.'));
+          }
+          return request('pair', {
+            serverMajor: serverMajor, address: address, httpPort: httpPort, pin: pin
+          });
+        });
       });
     },
-    cancelRequest: function() { return request('cancel_request'); },
+    stun: function() { return request('stun'); },
+    wakeOnLan: function(macAddress) {
+      return request('wake_on_lan', {macAddress: macAddress});
+    },
+    probeHost: function(address, port, timeoutMs) {
+      return request('probe_host', {
+        address: address, port: port || 47989, timeoutMs: timeoutMs || 1000
+      });
+    },
+    cancelRequest: function() {
+      if (queuedNativePairing) queuedNativePairing.cancelled = true;
+      return request('cancel_request');
+    },
     ping: function() { return request('ping'); },
     getStatus: function() { return request('get_status'); },
     getLogs: function() { return request('get_new_logs'); },
@@ -2151,6 +2941,20 @@
       // Every WMP stream must remain alive after its worker terminates so the
       // web client can send /cancel and release the native session explicitly.
       requestParameters.deferExitUntilReleased = true;
+      try {
+        if (!global.MoonlightPlatformProbe ||
+            typeof global.MoonlightPlatformProbe.getEngineVariant !== 'function') {
+          throw new Error('The Tizen native engine platform probe is unavailable.');
+        }
+        requestParameters.engineVariant = global.MoonlightPlatformProbe.getEngineVariant();
+        if (typeof global.DEBUG_MODE !== 'undefined' && global.DEBUG_MODE) {
+          debugLog('selected native WMP engine backend', {
+            engineVariant: requestParameters.engineVariant
+          });
+        }
+      } catch (platformProbeError) {
+        return Promise.reject(platformProbeError);
+      }
       startupDiagnosticTerminalEventSeen = false;
       startupDiagnosticFinalSnapshotRequested = false;
       return request('start_session', requestParameters);
@@ -2165,12 +2969,18 @@
       // A released session must never accept further control input. Do not
       // reconnect or launch WMP when startup failed before a session was accepted.
       startSessionAccepted = false;
-      if (!sessionAcceptedForRelease) return Promise.resolve({
-        status: 'ok',
-        payload: {released: false}
-      });
+      if (!sessionAcceptedForRelease) {
+        sessionLifecycleActive = false;
+        return Promise.resolve({
+          status: 'ok',
+          payload: {released: false}
+        });
+      }
       return request('release_session').then(function(response) {
-        if (response && response.status === 'ok') sessionAcceptedForRelease = false;
+        if (response && response.status === 'ok') {
+          sessionAcceptedForRelease = false;
+          sessionLifecycleActive = false;
+        }
         return response;
       });
     },
@@ -2205,6 +3015,7 @@
     syncGamepads: syncNativeGamepads,
     close: function() {
       resetGamepadShortcutState();
+      sessionLifecycleActive = false;
       close();
     }
   };

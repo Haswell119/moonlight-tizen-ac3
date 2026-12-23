@@ -456,7 +456,7 @@
   "OK": "OK",
   "ONLINE": "EN LIGNE",
   "Obtaining preliminary data...": "Récupération des données préliminaires...",
-  "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "Sur votre ordinateur, ouvrez l’interface Web de votre hôte GameStream et saisissez le code PIN.<br><br>",
+  "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "Sur votre ordinateur, ouvrez l’interface Web de votre hôte et saisissez le code PIN.<br><br>",
   "Open the stream menu by holding Select": "Ouvrir le menu de diffusion en maintenant Select",
   "Optimal": "Optimal",
   "Persistent": "Persistant",
@@ -625,7 +625,7 @@
   "Test stopped.": "Test arrêté.",
   "Testing network connection...": "Test de la connexion réseau...",
   "Testing the download connection from %1$s to this TV for about 30 seconds.": "Test de la connexion de téléchargement de %1$s vers ce téléviseur pendant environ 30 secondes.",
-  "The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.": "Le moteur de lecture EMSS est recommandé et devrait fonctionner sur tous les téléviseurs équipés de Tizen 5.5 ou version ultérieure. Utilisez le moteur de lecture natif si vous souhaitez l’essayer sur votre téléviseur et évaluer son fonctionnement. Son implémentation est encore expérimentale et des résultats optimaux ne sont pas garantis sur tous les modèles.",
+  "Le moteur de lecture EMSS est recommandé et devrait fonctionner sur tous les téléviseurs équipés de TizenOS 6.0 ou version ultérieure. Utilisez le moteur de lecture natif si vous souhaitez l’essayer sur votre téléviseur et évaluer son fonctionnement. Son implémentation est encore expérimentale et des résultats optimaux ne sont pas garantis sur tous les modèles.": "Le moteur de lecture EMSS est recommandé et devrait fonctionner sur tous les téléviseurs équipés de Tizen 5.5 ou version ultérieure. Utilisez le moteur de lecture natif si vous souhaitez l’essayer sur votre téléviseur et évaluer son fonctionnement. Son implémentation est encore expérimentale et des résultats optimaux ne sont pas garantis sur tous les modèles.",
   "The MAC address of %1$s (%2$s) appears to be randomly generated.": "L’adresse MAC de %1$s (%2$s) semble être générée aléatoirement.",
   "The Operating System may be using a random MAC address instead of the physical network card address.": "Le système d’exploitation utilise peut-être une adresse MAC aléatoire plutôt que celle de la carte réseau physique.",
   "The TV could not start the video stream.": "Le téléviseur n’a pas pu démarrer le flux vidéo.",
@@ -802,5 +802,7 @@
   "Left gamepad stick deadzone": "Zone morte du stick gauche de la manette",
   "Right gamepad stick deadzone": "Zone morte du stick droit de la manette",
   "- Ignores small movements of the gamepad stick within the selected radius.": "- Ignore les petits mouvements du stick de la manette dans le rayon sélectionné.",
-  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Active la version précédente du moteur natif. Lorsque ce mode est activé, les paramètres Mode Jeu, synchronisation vidéo et synchronisation audio ne sont pas disponibles. Ce mode peut améliorer la compatibilité avec les appareils plus anciens ou permettre d’essayer des configurations qui ne fonctionnent pas avec la version actuelle du moteur natif."
+  "Enables the previous version of the native engine. Game Mode, Video Sync and Audio Sync settings will not be available while this mode is enabled. This mode may improve compatibility with older devices or help when experimenting with configurations that do not work with the current version of the native engine.": "Active la version précédente du moteur natif. Lorsque ce mode est activé, les paramètres Mode Jeu, synchronisation vidéo et synchronisation audio ne sont pas disponibles. Ce mode peut améliorer la compatibilité avec les appareils plus anciens ou permettre d’essayer des configurations qui ne fonctionnent pas avec la version actuelle du moteur natif.",
+  "The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.": "Le moteur de lecture EMSS est recommandé et devrait fonctionner sur tous les téléviseurs équipés de TizenOS 6.0 ou version ultérieure. Utilisez le moteur de lecture natif si vous souhaitez l’essayer sur votre téléviseur et évaluer son fonctionnement. Son implémentation est encore expérimentale et des résultats optimaux ne sont pas garantis sur tous les modèles.",
+  "Remaining time: %1$s": "Temps restant : %1$s"
 }

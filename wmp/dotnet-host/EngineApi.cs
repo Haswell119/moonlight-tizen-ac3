@@ -287,6 +287,10 @@ namespace MoonlightWmpHost
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         internal delegate int OpenUrlFn(string url, string ppk, out IntPtr output, out int outputLength);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int OpenUrlWithTimeoutsFn(string url, string ppk, int connectTimeoutMs,
+            int requestTimeoutMs, out IntPtr output, out int outputLength);
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate IntPtr HttpRequestContextCreateFn();
 
@@ -303,6 +307,56 @@ namespace MoonlightWmpHost
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void CancelRequestFn();
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NetworkTestProgress
+        {
+            internal int Event;
+            internal int Completed;
+            internal int Cancelled;
+            internal int MeasurementStarted;
+            internal double ElapsedMs;
+            internal ulong Bytes;
+            internal ulong SuccessfulRequests;
+            internal ulong FailedRequests;
+            internal double AverageMbps;
+            internal double AverageLatencyMs;
+            internal double MinPassMbps;
+            internal double MaxPassMbps;
+            internal ulong PassCount;
+            internal ulong BaselineBytes;
+            internal uint BaselineAssetCount;
+            internal uint BaselineErrors;
+            internal uint CurrentAsset;
+            internal uint TotalAssets;
+            internal int ErrorCode;
+            internal IntPtr ErrorMessage;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void NetworkTestProgressFn(IntPtr progress, IntPtr userdata);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int NetworkTestRunFn(string baseUrlHttps, string uniqueId, string ppk,
+            uint durationMs, NetworkTestProgressFn progress, IntPtr userdata);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void NetworkTestCancelFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void NetworkTestPrepareFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate void ResetCancelRequestFn();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int StunFn(out IntPtr externalIpv4);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int WakeOnLanFn(string macAddress);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        internal delegate int ProbeHostFn(string address, int port, int timeoutMs);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void FreeFn(IntPtr pointer);
@@ -370,6 +424,7 @@ namespace MoonlightWmpHost
         internal readonly MakeCertFn MakeCert;
         internal readonly HttpInitFn HttpInit;
         internal readonly OpenUrlFn OpenUrl;
+        internal readonly OpenUrlWithTimeoutsFn OpenUrlWithTimeouts;
         internal readonly HttpRequestContextCreateFn CreateHttpRequestContext;
         internal readonly HttpRequestContextActionFn CancelHttpRequestContext;
         internal readonly HttpRequestContextActionFn ResetHttpRequestContext;
@@ -377,7 +432,14 @@ namespace MoonlightWmpHost
         internal readonly OpenUrlWithContextFn OpenUrlWithContext;
         internal readonly PairFn Pair;
         internal readonly CancelRequestFn CancelRequest;
+        internal readonly ResetCancelRequestFn ResetCancelRequest;
+        internal readonly StunFn Stun;
+        internal readonly WakeOnLanFn WakeOnLan;
+        internal readonly ProbeHostFn ProbeHost;
         internal readonly FreeFn Free;
+        internal readonly NetworkTestRunFn NetworkTestRun;
+        internal readonly NetworkTestPrepareFn NetworkTestPrepare;
+        internal readonly NetworkTestCancelFn NetworkTestCancel;
 
         private readonly EsplusProbeFn _esplusProbe;
         private readonly EsplusNameFn _esplusProbeResultName;
@@ -460,6 +522,7 @@ namespace MoonlightWmpHost
             MakeCert = Bind<MakeCertFn>(resolve, "ml_engine_make_cert");
             HttpInit = Bind<HttpInitFn>(resolve, "ml_engine_http_init");
             OpenUrl = Bind<OpenUrlFn>(resolve, "ml_engine_open_url");
+            OpenUrlWithTimeouts = Bind<OpenUrlWithTimeoutsFn>(resolve, "ml_engine_open_url_with_timeouts");
             CreateHttpRequestContext = BindOptional<HttpRequestContextCreateFn>(
                 resolve, "ml_engine_http_request_context_create");
             CancelHttpRequestContext = BindOptional<HttpRequestContextActionFn>(
@@ -472,7 +535,14 @@ namespace MoonlightWmpHost
                 resolve, "ml_engine_open_url_with_context");
             Pair = Bind<PairFn>(resolve, "ml_engine_pair");
             CancelRequest = Bind<CancelRequestFn>(resolve, "ml_engine_cancel_request");
+            ResetCancelRequest = Bind<ResetCancelRequestFn>(resolve, "ml_engine_reset_cancel_request");
+            Stun = Bind<StunFn>(resolve, "ml_engine_stun");
+            WakeOnLan = Bind<WakeOnLanFn>(resolve, "ml_engine_wake_on_lan");
+            ProbeHost = Bind<ProbeHostFn>(resolve, "ml_engine_probe_host_ipv4");
             Free = Bind<FreeFn>(resolve, "ml_engine_free");
+            NetworkTestRun = Bind<NetworkTestRunFn>(resolve, "ml_engine_network_test_run");
+            NetworkTestPrepare = Bind<NetworkTestPrepareFn>(resolve, "ml_engine_network_test_prepare");
+            NetworkTestCancel = Bind<NetworkTestCancelFn>(resolve, "ml_engine_network_test_cancel");
 
             // ESPlus discovery is deliberately delegated to the existing native
             // implementation. C# never resolves or calls proprietary ESPlus APIs.

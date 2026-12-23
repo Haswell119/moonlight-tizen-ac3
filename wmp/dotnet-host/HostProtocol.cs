@@ -33,6 +33,11 @@ namespace MoonlightWmpHost
         // Native libgamestream HTTP state is process-global. Serialize HTTP
         // operations, while allowing cancel_request to interrupt an active call.
         private static readonly object NativeHttpGate = new object();
+        // Synchronizes global cancellation with the active native open_url call.
+        private static readonly object NativeHttpCancellationGate = new object();
+        private static bool _nativeHttpCancellableOperationActive;
+        // The native TLS identity is process-local and must be restored after every WMP restart.
+        private static bool _httpInitialized;
         private static readonly object NativeHttpActivityGate = new object();
         private static readonly ManualResetEvent NativeHttpIdle = new ManualResetEvent(true);
         private static readonly ManualResetEvent HardwareMetricsEnabled = new ManualResetEvent(false);
@@ -52,6 +57,204 @@ namespace MoonlightWmpHost
             internal string MessageId;
             internal bool Enabled;
         }
+
+        private sealed class NetworkTestRequest
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string MessageId;
+            internal string Token;
+        }
+        private sealed class NetworkTestProgressMessage
+        {
+            internal string AppId;
+            internal string RemotePort;
+            internal string EventName;
+            internal string Detail;
+        }
+        private static readonly object NetworkTestProgressDispatchGate = new object();
+        private static readonly Queue<NetworkTestProgressMessage> NetworkTestProgressMessages =
+            new Queue<NetworkTestProgressMessage>();
+        private static bool _networkTestProgressDispatchScheduled;
+        private static readonly ManualResetEvent NetworkTestProgressIdle = new ManualResetEvent(true);
+        private static void QueueNetworkTestProgress(
+            string appId, string remotePort, string eventName, string detail)
+        {
+            lock (NetworkTestProgressDispatchGate)
+            {
+                NetworkTestProgressIdle.Reset();
+                NetworkTestProgressMessages.Enqueue(new NetworkTestProgressMessage {
+                    AppId = appId, RemotePort = remotePort,
+                    EventName = eventName, Detail = detail
+                });
+                if (_networkTestProgressDispatchScheduled) return;
+                _networkTestProgressDispatchScheduled = true;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    while (true)
+                    {
+                        NetworkTestProgressMessage next;
+                        lock (NetworkTestProgressDispatchGate)
+                        {
+                            if (NetworkTestProgressMessages.Count == 0)
+                            {
+                                _networkTestProgressDispatchScheduled = false;
+                                NetworkTestProgressIdle.Set();
+                                return;
+                            }
+                            next = NetworkTestProgressMessages.Dequeue();
+                        }
+                        try
+                        {
+                            Event(next.AppId, next.RemotePort, next.EventName, next.Detail);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Error("WMP network-test progress dispatch failed: " + ex.Message);
+                        }
+                    }
+                });
+            }
+        }
+
+        private static readonly object NetworkTestGate = new object();
+        private static NetworkTestRequest _networkTestRequest;
+        private static readonly EngineApi.NetworkTestProgressFn NetworkTestProgressCallback =
+            OnNetworkTestProgress;
+
+        private static void OnNetworkTestProgress(IntPtr progressPointer, IntPtr userdata)
+        {
+            try
+            {
+                if (progressPointer == IntPtr.Zero) return;
+                NetworkTestRequest request;
+                lock (NetworkTestGate) request = _networkTestRequest;
+                if (request == null) return;
+                EngineApi.NetworkTestProgress p =
+                    (EngineApi.NetworkTestProgress)Marshal.PtrToStructure(
+                        progressPointer, typeof(EngineApi.NetworkTestProgress));
+                string detail = "{\"event\":" + p.Event.ToString(CultureInfo.InvariantCulture) +
+                    ",\"completed\":" + (p.Completed != 0 ? "true" : "false") +
+                    ",\"cancelled\":" + (p.Cancelled != 0 ? "true" : "false") +
+                    ",\"measurementStarted\":" + (p.MeasurementStarted != 0 ? "true" : "false") +
+                    ",\"elapsedMs\":" + p.ElapsedMs.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"bytes\":" + p.Bytes.ToString(CultureInfo.InvariantCulture) +
+                    ",\"successfulRequests\":" + p.SuccessfulRequests.ToString(CultureInfo.InvariantCulture) +
+                    ",\"failedRequests\":" + p.FailedRequests.ToString(CultureInfo.InvariantCulture) +
+                    ",\"averageMbps\":" + p.AverageMbps.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"averageLatencyMs\":" + (p.AverageLatencyMs < 0 || Double.IsNaN(p.AverageLatencyMs) ? "null" :
+                        p.AverageLatencyMs.ToString("R", CultureInfo.InvariantCulture)) +
+                    ",\"minPassMbps\":" + p.MinPassMbps.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"maxPassMbps\":" + p.MaxPassMbps.ToString("R", CultureInfo.InvariantCulture) +
+                    ",\"passCount\":" + p.PassCount.ToString(CultureInfo.InvariantCulture) +
+                    ",\"baselineBytes\":" + p.BaselineBytes.ToString(CultureInfo.InvariantCulture) +
+                    ",\"baselineAssetCount\":" + p.BaselineAssetCount.ToString(CultureInfo.InvariantCulture) +
+                    ",\"baselineErrors\":" + p.BaselineErrors.ToString(CultureInfo.InvariantCulture) +
+                    ",\"currentAsset\":" + p.CurrentAsset.ToString(CultureInfo.InvariantCulture) +
+                    ",\"totalAssets\":" + p.TotalAssets.ToString(CultureInfo.InvariantCulture) +
+                    ",\"errorCode\":" + p.ErrorCode.ToString(CultureInfo.InvariantCulture);
+                if (p.ErrorMessage != IntPtr.Zero)
+                    detail += ",\"errorMessage\":" + JsonQuote(Marshal.PtrToStringAnsi(p.ErrorMessage));
+                detail += "}";
+                QueueNetworkTestProgress(request.AppId, request.RemotePort,
+                    "networkTestProgress:" + request.Token, detail);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WMP network-test progress callback failed: " + ex.Message);
+            }
+        }
+
+        private static void StartNativeNetworkTest(
+            EngineApi engine, string baseUrl, string uniqueId, string ppk, uint durationMs,
+            string token, string appId, string remotePort, string id)
+        {
+            lock (NetworkTestGate)
+            {
+                if (_networkTestRequest != null)
+                {
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"network_test_already_running\"}");
+                    return;
+                }
+                _networkTestRequest = new NetworkTestRequest {
+                    AppId = appId, RemotePort = remotePort, MessageId = id, Token = token
+                };
+            }
+
+            try { engine.NetworkTestPrepare(); }
+            catch (Exception ex)
+            {
+                lock (NetworkTestGate) _networkTestRequest = null;
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"network_test_prepare_failed\",\"message\":" +
+                    JsonQuote(ex.Message) + "}");
+                return;
+            }
+
+            BeginNativeHttpOperation();
+            Thread worker = new Thread(delegate()
+            {
+                int code = -1;
+                try
+                {
+                    // Keep the host's HTTP operations serialized, but the
+                    // network-test cancellation command bypasses this gate and
+                    // cancels only the test's private HTTP context.
+                    lock (NativeHttpGate)
+                    {
+                        code = engine.NetworkTestRun(baseUrl, uniqueId, ppk, durationMs,
+                            NetworkTestProgressCallback, IntPtr.Zero);
+                    }
+                    // Preserve ordering: deliver the final progress/result event
+                    // before resolving the request that lets JavaScript dispose
+                    // its token callback.
+                    NetworkTestProgressIdle.WaitOne();
+                    Respond(appId, remotePort, id, code == 0 || code == 1 ? "ok" : "error",
+                        "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) + "}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP shared network test failed: " + ex);
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\"error\":\"network_test_failed\",\"message\":" +
+                        JsonQuote(ex.Message) + "}");
+                }
+                finally
+                {
+                    lock (NetworkTestGate) _networkTestRequest = null;
+                    EndNativeHttpOperation();
+                }
+            });
+            worker.IsBackground = true;
+            worker.Name = "WMP-NetworkTest";
+            try { worker.Start(); }
+            catch (Exception ex)
+            {
+                lock (NetworkTestGate) _networkTestRequest = null;
+                EndNativeHttpOperation();
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"network_test_worker_start_failed\",\"message\":" +
+                    JsonQuote(ex.Message) + "}");
+            }
+        }
+
+        private static void CancelNativeNetworkTest(
+            string token, string appId, string remotePort, string id)
+        {
+            EngineApi engine = _engine;
+            bool active;
+            lock (NetworkTestGate) active = _networkTestRequest != null &&
+                String.Equals(_networkTestRequest.Token, token, StringComparison.Ordinal);
+            if (active && engine != null)
+            {
+                try { engine.NetworkTestCancel(); }
+                catch (Exception ex) { Log.Error("WMP network-test cancellation failed: " + ex.Message); }
+            }
+            Respond(appId, remotePort, id, "ok",
+                "{\"cancelled\":" + (active ? "true" : "false") + "}");
+        }
+
         private static readonly object SurroundUpmixRequestGate = new object();
         private static readonly Dictionary<ulong, SurroundUpmixPendingRequest> SurroundUpmixRequests =
             new Dictionary<ulong, SurroundUpmixPendingRequest>();
@@ -193,6 +396,7 @@ namespace MoonlightWmpHost
         private sealed class StartRequest
         {
             internal string Host;
+            internal string EngineVariant;
             internal string Rikey;
             internal string AppVersion;
             internal string GfeVersion;
@@ -309,6 +513,28 @@ namespace MoonlightWmpHost
             }
         }
 
+        internal static void NotifySupervisorBackendReady(string engineVariant, int generation)
+        {
+            try
+            {
+                if (_port == null)
+                    throw new InvalidOperationException("WMP control port is unavailable");
+                var message = new Bundle();
+                message.AddItem("protocol", "moonlight-wmp-supervisor/1");
+                message.AddItem("command", "backend_ready");
+                message.AddItem("engineVariant", engineVariant);
+                message.AddItem("generation", generation.ToString(CultureInfo.InvariantCulture));
+                _port.Send(message, SupervisorAppId, SupervisorControlPortName, true);
+                Log.Info("WMP_LIFECYCLE supervisor_backend_ready_sent generation=" +
+                    generation.ToString(CultureInfo.InvariantCulture) +
+                    " engineVariant=" + engineVariant);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WMP_LIFECYCLE supervisor_backend_ready_send_failed " + ex);
+            }
+        }
+
         internal static string GetLifecycleSnapshot()
         {
             lock (Gate)
@@ -324,6 +550,7 @@ namespace MoonlightWmpHost
         {
             Log.Info("WMP_LIFECYCLE control_port_start_enter");
             _ready = false;
+            _httpInitialized = false;
             _port = new MessagePort(ControlPortName, true);
             _port.MessageReceived += OnMessage;
             _port.Listen();
@@ -336,6 +563,7 @@ namespace MoonlightWmpHost
             lock (Gate)
             {
                 _engine = engine;
+                _httpInitialized = false;
                 _esplusState = esplusState ?? "unknown";
                 _esplusFamily = esplusFamily ?? "none";
                 _loadError = loadError;
@@ -386,6 +614,8 @@ namespace MoonlightWmpHost
 
             if (worker != null && worker.IsAlive)
                 worker.Join();
+
+            lock (NativeHttpGate) _httpInitialized = false;
 
             // RunSession owns engine shutdown on every session exit path.
             // OnTerminate only joins the worker and releases the control port.
@@ -510,6 +740,7 @@ namespace MoonlightWmpHost
             invalidField = null;
             var value = new StartRequest();
             value.Host = Arg(bundle, "host");
+            value.EngineVariant = Arg(bundle, "engineVariant");
             value.Rikey = Arg(bundle, "rikey");
             value.AppVersion = Arg(bundle, "appVer") ?? String.Empty;
             value.GfeVersion = Arg(bundle, "gfeVer") ?? String.Empty;
@@ -541,7 +772,9 @@ namespace MoonlightWmpHost
             value.VideoCodec = Arg(bundle, "videoCodec");
             value.AudioConfig = Arg(bundle, "audioConfig");
 
-            if (!TryUInt(Arg(bundle, "sessionId"), out value.SessionId) || value.SessionId == 0)
+            if (value.EngineVariant != "legacy" && value.EngineVariant != "tizen10")
+                invalidField = "engineVariant";
+            else if (!TryUInt(Arg(bundle, "sessionId"), out value.SessionId) || value.SessionId == 0)
                 invalidField = "sessionId";
             else if (!TryBool(Arg(bundle, "audioEnabled"), out value.AudioEnabled))
                 invalidField = "audioEnabled";
@@ -669,6 +902,36 @@ namespace MoonlightWmpHost
             message.AddItem("status", status ?? "error");
             message.AddItem("payload", payload ?? "{}");
             Send(message, appId, remotePort);
+        }
+
+        // HTTP binary payloads are Base64 ASCII. Keep each MessagePort Bundle
+        // below Tizen's 4 KB message limit, including its protocol metadata.
+        private static void RespondChunked(string appId, string remotePort, string id,
+                                           string status, string payload)
+        {
+            payload = payload ?? "{}";
+            const int chunkPayloadSize = 2800;
+            if (payload.Length <= chunkPayloadSize)
+            {
+                Respond(appId, remotePort, id, status, payload);
+                return;
+            }
+
+            int chunkCount = (payload.Length + chunkPayloadSize - 1) / chunkPayloadSize;
+            for (int chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+            {
+                int offset = chunkIndex * chunkPayloadSize;
+                int length = Math.Min(chunkPayloadSize, payload.Length - offset);
+                var message = new Bundle();
+                message.AddItem("protocol", Protocol);
+                message.AddItem("id", id ?? String.Empty);
+                message.AddItem("type", "response_chunk");
+                message.AddItem("status", status ?? "error");
+                message.AddItem("chunkIndex", chunkIndex.ToString(CultureInfo.InvariantCulture));
+                message.AddItem("chunkCount", chunkCount.ToString(CultureInfo.InvariantCulture));
+                message.AddItem("payloadChunk", payload.Substring(offset, length));
+                Send(message, appId, remotePort);
+            }
         }
 
         private static void Event(string appId, string remotePort, string name, string detail)
@@ -1039,6 +1302,11 @@ namespace MoonlightWmpHost
 
         private static void OnMessage(object sender, MessageReceivedEventArgs e)
         {
+            // Keep the response route outside the try block so dispatcher-level
+            // exceptions can still be returned to the originating JavaScript call.
+            string appId = null;
+            string remotePort = null;
+            string id = null;
             try
             {
                 if (e == null || e.Remote == null ||
@@ -1049,10 +1317,10 @@ namespace MoonlightWmpHost
                 }
 
                 Bundle bundle = e.Message;
-                string appId = e.Remote.AppId;
-                string remotePort = e.Remote.PortName;
+                appId = e.Remote.AppId;
+                remotePort = e.Remote.PortName;
                 string protocol = Item(bundle, "protocol");
-                string id = Item(bundle, "id");
+                id = Item(bundle, "id");
                 string command = Item(bundle, "command");
                 string payload = Item(bundle, "payload");
 
@@ -1108,7 +1376,16 @@ namespace MoonlightWmpHost
                             JsonQuote(_ready ? "ready" : "initializing") + "}");
                         return;
                     case "get_status":
+                        SendStatus(appId, remotePort, id);
+                        return;
                     case "probe_esplus":
+                        if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+                        {
+                            Respond(appId, remotePort, id, "error",
+                                "{\"error\":\"native_engine_unavailable\",\"detail\":" +
+                                JsonQuote(_loadError) + "}");
+                            return;
+                        }
                         SendStatus(appId, remotePort, id);
                         return;
                     case "get_logs":
@@ -1125,7 +1402,7 @@ namespace MoonlightWmpHost
                         ToggleStats(appId, remotePort, id);
                         return;
                     case "get_surround_upmix_status":
-                        GetSurroundUpmixStatus(appId, remotePort, id);
+                        GetSurroundUpmixStatus(bundle, appId, remotePort, id);
                         return;
                     case "set_surround_upmix_enabled":
                         SetSurroundUpmixEnabled(bundle, appId, remotePort, id);
@@ -1133,9 +1410,18 @@ namespace MoonlightWmpHost
                     case "make_cert":
                     case "http_init":
                     case "open_url":
+                    case "network_test":
+                    case "cancel_network_test":
                     case "pair":
                     case "cancel_request":
                         HandleNativeHttpCommand(command, bundle, appId, remotePort, id);
+                        return;
+                    case "stun":
+                    case "wake_on_lan":
+                        HandleNativeUtilityCommand(command, bundle, appId, remotePort, id);
+                        return;
+                    case "probe_host":
+                        HandleNativeHostProbe(bundle, appId, remotePort, id);
                         return;
                     case "start_session":
                         StartSession(bundle, appId, remotePort, id);
@@ -1146,6 +1432,12 @@ namespace MoonlightWmpHost
                     case "release_session":
                         ReleaseSession(appId, remotePort, id);
                         return;
+                    case "set_app_lifetime":
+                        SetApplicationLifetime(bundle, appId, remotePort, id);
+                        return;
+                    case "shutdown_app":
+                        ShutdownApplication(appId, remotePort, id);
+                        return;
                     default:
                         Respond(appId, remotePort, id, "error",
                             "{\"error\":\"unsupported_command\"}");
@@ -1155,16 +1447,66 @@ namespace MoonlightWmpHost
             catch (Exception ex)
             {
                 Log.Error("WMP MessagePort request failed: " + ex);
+                if (!String.IsNullOrEmpty(appId) && !String.IsNullOrEmpty(remotePort) &&
+                    !String.IsNullOrEmpty(id))
+                {
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\"error\":\"message_dispatch_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
+                }
             }
         }
 
         private static void HandleNativeHttpCommand(
             string command, Bundle bundle, string appId, string remotePort, string id)
         {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"native_engine_unavailable\",\"detail\":" +
+                    JsonQuote(_loadError ?? "native engine initialization failed") + "}");
+                return;
+            }
             EngineApi engine = _engine;
             if (engine == null)
             {
-                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"native_engine_unavailable\",\"detail\":" +
+                    JsonQuote(_loadError ?? "native engine is not loaded") + "}");
+                return;
+            }
+
+            if (command == "network_test")
+            {
+                string baseUrl = Arg(bundle, "baseUrlHttps");
+                string uniqueId = Arg(bundle, "uniqueId");
+                string ppk = Arg(bundle, "ppk");
+                string token = Arg(bundle, "token");
+                uint duration = 30000;
+                int parsedDuration;
+                if (String.IsNullOrEmpty(baseUrl) || String.IsNullOrEmpty(uniqueId) ||
+                    String.IsNullOrEmpty(ppk) || String.IsNullOrEmpty(token) || token.Length > 64 || uniqueId.Length > 128 ||
+                    !TryInt(Arg(bundle, "durationMs"), out parsedDuration) ||
+                    parsedDuration < 1000 || parsedDuration > 120000)
+                {
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"invalid_network_test_request\"}");
+                    return;
+                }
+                if (!_httpInitialized)
+                {
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"http_not_initialized\"}");
+                    return;
+                }
+                duration = (uint)parsedDuration;
+                StartNativeNetworkTest(engine, baseUrl, uniqueId, ppk, duration,
+                    token, appId, remotePort, id);
+                return;
+            }
+            if (command == "cancel_network_test")
+            {
+                CancelNativeNetworkTest(Arg(bundle, "token"), appId, remotePort, id);
                 return;
             }
 
@@ -1174,13 +1516,24 @@ namespace MoonlightWmpHost
             {
                 try
                 {
-                    engine.CancelRequest();
-                    Respond(appId, remotePort, id, "ok", "{\"cancelled\":true}");
+                    bool cancelled = false;
+                    lock (NativeHttpCancellationGate)
+                    {
+                        if (_nativeHttpCancellableOperationActive)
+                        {
+                            engine.CancelRequest();
+                            cancelled = true;
+                        }
+                    }
+                    Respond(appId, remotePort, id, "ok",
+                        "{\"cancelled\":" + (cancelled ? "true" : "false") + "}");
                 }
                 catch (Exception ex)
                 {
                     Log.Error("WMP native HTTP cancellation failed: " + ex);
-                    Respond(appId, remotePort, id, "error", "{\"error\":\"native_call_failed\"}");
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\"error\":\"native_call_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
                 }
                 return;
             }
@@ -1195,6 +1548,9 @@ namespace MoonlightWmpHost
             string addressArg = Arg(bundle, "address");
             string pinArg = Arg(bundle, "pin");
             int serverMajorArg = 0, httpPortArg = 0;
+            int connectTimeoutMsArg = 0, requestTimeoutMsArg = 0;
+            TryInt(Arg(bundle, "connectTimeoutMs"), out connectTimeoutMsArg);
+            TryInt(Arg(bundle, "timeoutMs"), out requestTimeoutMsArg);
             bool pairNumbersValid = TryInt(Arg(bundle, "serverMajor"), out serverMajorArg) &&
                 TryInt(Arg(bundle, "httpPort"), out httpPortArg);
 
@@ -1242,6 +1598,7 @@ namespace MoonlightWmpHost
                             string cert = certPemArg;
                             string key = keyPemArg;
                             string uniqueId = uniqueIdArg;
+                            _httpInitialized = false;
                             if (String.IsNullOrEmpty(cert) || String.IsNullOrEmpty(key) ||
                                 String.IsNullOrEmpty(uniqueId) || cert.Length > 32768 ||
                                 key.Length > 32768 || uniqueId.Length > 128)
@@ -1250,7 +1607,9 @@ namespace MoonlightWmpHost
                                     "{\"error\":\"invalid_request\"}");
                                 return;
                             }
+                            _httpInitialized = false;
                             int code = engine.HttpInit(cert, key, uniqueId);
+                            if (code == 0) _httpInitialized = true;
                             Respond(appId, remotePort, id, code == 0 ? "ok" : "error",
                                 "{\"code\":" + code.ToString(CultureInfo.InvariantCulture) +
                                 (code == 0 ? "}" : ",\"error\":\"http_init_failed\"}"));
@@ -1259,10 +1618,18 @@ namespace MoonlightWmpHost
 
                         if (command == "open_url")
                         {
+                            if (!_httpInitialized)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"http_not_initialized\",\"code\":-1}");
+                                return;
+                            }
                             string url = urlArg;
                             string ppk = ppkArg;
                             if (String.IsNullOrEmpty(url) || url.Length > 32768 ||
-                                (ppk != null && ppk.Length > 32768))
+                                (ppk != null && ppk.Length > 32768) ||
+                                connectTimeoutMsArg <= 0 || requestTimeoutMsArg <= 0 ||
+                                connectTimeoutMsArg > requestTimeoutMsArg || requestTimeoutMsArg > 60000)
                             {
                                 Respond(appId, remotePort, id, "error",
                                     "{\"error\":\"invalid_request\"}");
@@ -1270,9 +1637,27 @@ namespace MoonlightWmpHost
                             }
                             IntPtr output = IntPtr.Zero;
                             int outputLength = 0;
+                            int code;
+                            // Reset and publish the active operation atomically with
+                            // respect to cancel_request. libcurl enforces the shared deadline;
+                            // the JS watchdog mirrors it and holds its queue until native completion.
+                            lock (NativeHttpCancellationGate)
+                            {
+                                engine.ResetCancelRequest();
+                                _nativeHttpCancellableOperationActive = true;
+                            }
                             try
                             {
-                                int code = engine.OpenUrl(url, ppk, out output, out outputLength);
+                                code = engine.OpenUrlWithTimeouts(url, ppk, connectTimeoutMsArg,
+                                    requestTimeoutMsArg, out output, out outputLength);
+                            }
+                            finally
+                            {
+                                lock (NativeHttpCancellationGate)
+                                    _nativeHttpCancellableOperationActive = false;
+                            }
+                            try
+                            {
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",
@@ -1280,7 +1665,7 @@ namespace MoonlightWmpHost
                                         code.ToString(CultureInfo.InvariantCulture) + "}");
                                     return;
                                 }
-                                if (outputLength < 0 || outputLength > 4 * 1024 * 1024 ||
+                                if (outputLength < 0 ||
                                     (outputLength > 0 && output == IntPtr.Zero))
                                 {
                                     Respond(appId, remotePort, id, "error",
@@ -1290,7 +1675,7 @@ namespace MoonlightWmpHost
                                 byte[] bytes = new byte[outputLength];
                                 if (outputLength > 0) Marshal.Copy(output, bytes, 0, outputLength);
                                 string encoded = Convert.ToBase64String(bytes);
-                                Respond(appId, remotePort, id, "ok",
+                                RespondChunked(appId, remotePort, id, "ok",
                                     "{\"dataBase64\":" + JsonQuote(encoded) +
                                     ",\"length\":" + outputLength.ToString(CultureInfo.InvariantCulture) + "}");
                             }
@@ -1303,6 +1688,12 @@ namespace MoonlightWmpHost
 
                         if (command == "pair")
                         {
+                            if (!_httpInitialized)
+                            {
+                                Respond(appId, remotePort, id, "error",
+                                    "{\"error\":\"http_not_initialized\",\"code\":-1}");
+                                return;
+                            }
                             int serverMajor = serverMajorArg;
                             int httpPort = httpPortArg;
                             string address = addressArg;
@@ -1319,8 +1710,22 @@ namespace MoonlightWmpHost
                             IntPtr certPointer = IntPtr.Zero;
                             try
                             {
-                                int code = engine.Pair(serverMajor, address, httpPort, pin,
-                                    out certPointer);
+                                int code;
+                                lock (NativeHttpCancellationGate)
+                                {
+                                    engine.ResetCancelRequest();
+                                    _nativeHttpCancellableOperationActive = true;
+                                }
+                                try
+                                {
+                                    code = engine.Pair(serverMajor, address, httpPort, pin,
+                                        out certPointer);
+                                }
+                                finally
+                                {
+                                    lock (NativeHttpCancellationGate)
+                                        _nativeHttpCancellableOperationActive = false;
+                                }
                                 if (code != 0)
                                 {
                                     Respond(appId, remotePort, id, "error",
@@ -1343,7 +1748,74 @@ namespace MoonlightWmpHost
                 catch (Exception ex)
                 {
                     Log.Error("WMP native HTTP command failed command=" + command + ": " + ex);
-                    Respond(appId, remotePort, id, "error",
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\"error\":\"native_call_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
+                }
+                finally
+                {
+                    EndNativeHttpOperation();
+                }
+            });
+        }
+
+        private static void HandleNativeUtilityCommand(
+            string command, Bundle bundle, string appId, string remotePort, string id)
+        {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            string macAddress = Arg(bundle, "macAddress");
+            if (command == "wake_on_lan" &&
+                (String.IsNullOrEmpty(macAddress) || macAddress.Length > 32))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_request\"}");
+                return;
+            }
+
+            BeginNativeHttpOperation();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (command == "stun")
+                    {
+                        IntPtr addressPointer = IntPtr.Zero;
+                        try
+                        {
+                            int code = engine.Stun(out addressPointer);
+                            string address = code == 0 && addressPointer != IntPtr.Zero
+                                ? Marshal.PtrToStringAnsi(addressPointer) : String.Empty;
+                            Respond(appId, remotePort, id, "ok",
+                                "{\"address\":" + JsonQuote(address ?? String.Empty) + "}");
+                        }
+                        finally
+                        {
+                            if (addressPointer != IntPtr.Zero) engine.Free(addressPointer);
+                        }
+                        return;
+                    }
+
+                    int wakeCode = engine.WakeOnLan(macAddress);
+                    Respond(appId, remotePort, id, wakeCode == 0 ? "ok" : "error",
+                        wakeCode == 0 ? "{\"sent\":true}" :
+                        "{\"error\":\"wake_on_lan_failed\",\"code\":" +
+                        wakeCode.ToString(CultureInfo.InvariantCulture) + "}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP native utility command failed command=" + command + ": " + ex);
+                    RespondChunked(appId, remotePort, id, "error",
                         "{\"error\":\"native_call_failed\"}");
                 }
                 finally
@@ -1353,8 +1825,63 @@ namespace MoonlightWmpHost
             });
         }
 
-        private static void GetSurroundUpmixStatus(string appId, string remotePort, string id)
+        private static void HandleNativeHostProbe(
+            Bundle bundle, string appId, string remotePort, string id)
         {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            EngineApi engine = _engine;
+            if (engine == null)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
+
+            string address = Arg(bundle, "address");
+            int port, timeoutMs;
+            if (String.IsNullOrEmpty(address) || address.Length > 64 ||
+                !TryInt(Arg(bundle, "port"), out port) || port <= 0 || port > 65535 ||
+                !TryInt(Arg(bundle, "timeoutMs"), out timeoutMs) ||
+                timeoutMs <= 0 || timeoutMs > 10000)
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"invalid_request\"}");
+                return;
+            }
+
+            BeginNativeHttpOperation();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    int code = engine.ProbeHost(address, port, timeoutMs);
+                    Respond(appId, remotePort, id, "ok",
+                        "{\"reachable\":" + (code == 0 ? "true" : "false") + "}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP native host reachability probe failed: " + ex);
+                    RespondChunked(appId, remotePort, id, "error",
+                        "{\"error\":\"native_probe_failed\",\"message\":" +
+                        JsonQuote(ex.ToString()) + "}");
+                }
+                finally
+                {
+                    EndNativeHttpOperation();
+                }
+            });
+        }
+
+        private static void GetSurroundUpmixStatus(Bundle bundle, string appId, string remotePort, string id)
+        {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
             EngineApi engine = _engine;
             if (engine == null)
             {
@@ -1367,6 +1894,11 @@ namespace MoonlightWmpHost
 
         private static void SetSurroundUpmixEnabled(Bundle bundle, string appId, string remotePort, string id)
         {
+            if (!App.InitializeEngine(Arg(bundle, "engineVariant")))
+            {
+                Respond(appId, remotePort, id, "error", "{\"error\":\"native_engine_unavailable\"}");
+                return;
+            }
             EngineApi engine = _engine;
             if (engine == null)
             {
@@ -1851,6 +2383,7 @@ namespace MoonlightWmpHost
                 ", audioSync=" + DiagnosticArgument(bundle, "audioSync", false) +
                 ", videoSync=" + DiagnosticArgument(bundle, "videoSync", false) +
                 ", opticalOutputEnabled=" + DiagnosticArgument(bundle, "opticalOutputEnabled", false) +
+                ", engineVariant=" + DiagnosticArgument(bundle, "engineVariant", false) +
                 ", audioPlaybackMode=" + DiagnosticArgument(bundle, "audioPlaybackMode", false) +
                 ", debugMode=" + DiagnosticArgument(bundle, "debugMode", false) +
                 ", deferExitUntilReleased=" + DiagnosticArgument(bundle, "deferExitUntilReleased", false));
@@ -1869,20 +2402,6 @@ namespace MoonlightWmpHost
                     "{\"error\":\"service_not_ready\"}");
                 return;
             }
-            if (_engine == null)
-            {
-                Log.Error("WMP_LIFECYCLE start_session_rejected reason=engine_unavailable detail=" + (_loadError ?? "<none>"));
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"engine_unavailable\",\"detail\":" + JsonQuote(_loadError) + "}");
-                return;
-            }
-            if (_esplusState != "symbols_detected")
-            {
-                Log.Error("WMP_LIFECYCLE start_session_rejected reason=esplus_unavailable state=" + _esplusState);
-                Respond(appId, remotePort, id, "error",
-                    "{\"error\":\"esplus_unavailable\"}");
-                return;
-            }
 
             StartRequest request;
             string invalidField;
@@ -1893,6 +2412,44 @@ namespace MoonlightWmpHost
                 Respond(appId, remotePort, id, "error",
                     "{\"error\":\"invalid_start_arguments\",\"field\":" +
                     JsonQuote(invalidField) + "}");
+                return;
+            }
+
+            // The main WebApp selects the ABI from the platform-version probe.
+            // Load exactly that packaged image only after the request reaches the
+            // already-listening service, then keep that image fixed for this process.
+            if (!App.InitializeEngine(request.EngineVariant))
+            {
+                string detail = _loadError ?? "requested backend does not match the loaded engine";
+                Log.Error("WMP_LIFECYCLE start_session_rejected reason=engine_unavailable backend=" +
+                    request.EngineVariant + " detail=" + detail);
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"engine_unavailable\",\"detail\":" + JsonQuote(detail) + "}");
+                return;
+            }
+            if (_engine == null)
+            {
+                Log.Error("WMP_LIFECYCLE start_session_rejected reason=engine_unavailable detail=" + (_loadError ?? "<none>"));
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"engine_unavailable\",\"detail\":" + JsonQuote(_loadError) + "}");
+                return;
+            }
+            lock (NativeHttpGate)
+            {
+                if (!_httpInitialized)
+                {
+                    Log.Error("WMP_LIFECYCLE start_session_rejected reason=http_not_initialized");
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"http_not_initialized\"}");
+                    return;
+                }
+            }
+
+            if (_esplusState != "symbols_detected")
+            {
+                Log.Error("WMP_LIFECYCLE start_session_rejected reason=esplus_unavailable state=" + _esplusState);
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"esplus_unavailable\"}");
                 return;
             }
 
@@ -2007,6 +2564,66 @@ namespace MoonlightWmpHost
                 {
                     Log.Error("WMP_LIFECYCLE deferred_exit_release_failed " + ex);
                     Respond(appId, remotePort, id, "error", "{\"error\":\"release_failed\"}");
+                }
+            });
+        }
+
+        private static void SetApplicationLifetime(
+            Bundle bundle, string appId, string remotePort, string id)
+        {
+            string value = Arg(bundle, "persistent");
+            // Application-lifetime ownership is a one-way promotion. The only
+            // supported downgrade is the explicit shutdown_app teardown path.
+            if (value != "true")
+            {
+                Respond(appId, remotePort, id, "error",
+                    "{\"error\":\"invalid_request\"}");
+                return;
+            }
+
+            App.SetPersistentLifetime(true);
+            Respond(appId, remotePort, id, "ok", "{\"persistent\":true}");
+        }
+
+        private static void ShutdownApplication(string appId, string remotePort, string id)
+        {
+            // This is the explicit WebApp-lifetime teardown path. Stop an active
+            // stream first, then wait for all queued native HTTP work before
+            // allowing the service and its supervisor to terminate.
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Thread worker;
+                    bool sessionWasActive;
+                    lock (Gate)
+                    {
+                        worker = _worker;
+                        sessionWasActive = _workerActive;
+                        if (sessionWasActive) _stopRequested = true;
+                    }
+
+                    if (worker != null && worker != Thread.CurrentThread && worker.IsAlive)
+                        worker.Join();
+
+                    NativeHttpIdle.WaitOne();
+                    // RunSession owns Stop() when it had to terminate an active
+                    // stream. Only stop directly when the service was already idle.
+                    if (!sessionWasActive && _engine != null)
+                    {
+                        try { _engine.Stop(); }
+                        catch (Exception ex) { Log.Error("WMP application shutdown engine stop failed: " + ex); }
+                    }
+
+                    App.SetPersistentLifetime(false);
+                    Respond(appId, remotePort, id, "ok", "{\"shutdown\":true}");
+                    App.RequestExitAfterSession();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("WMP application-lifetime shutdown failed: " + ex);
+                    Respond(appId, remotePort, id, "error",
+                        "{\"error\":\"shutdown_failed\"}");
                 }
             });
         }

@@ -2,12 +2,18 @@
 
 All notable changes to the independently maintained fidoboy Moonlight Tizen fork are recorded here.
 
-## v1.3.7
+## v1.4.0
+
+### Added
+- **Compatibility:** Compatibility has been expanded and improved for all devices running TizenOS 5.0 through TizenOS 10.1
+- **Pairing Dialog:** The dialog box now displays a countdown showing the time remaining to enter the PIN on the host device.
 
 ### Changed
 - **Opus decoder:** Now, when decoding the Opus audio stream in Moonlight, the libopus library linked to FFmpeg is used instead of the stripped-down native version as before.
 - **Statistics Overlay:** Added the video encoder usage meter to the host load indicators block and other minor visual tweaks.
 - **Host Menu:** Added icons to the buttons and made minor adjustments to the buttons' appearance and dimensions.
+- **Network connectivity test:** The network connectivity test per host now runs more efficiently and accurately, offloading the heavy lifting from the JavaScript layer.
+- **Transmission engine selection:** This setting is now fixed and disabled for devices running TizenOS 5.5 or earlier.
 
 ### Fixed
 - **Statistics overlay:** The host processing latency graph is now also hidden if the host metrics toggle is disabled in Moonlight's advanced settings.

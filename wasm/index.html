@@ -798,8 +798,8 @@
               <label><span data-i18n="Streaming engine">Streaming engine</span>
                 <span class="badge badge-experimental" data-i18n="Experimental">Experimental</span>
               </label>
-              <span class="mdl-list__item-text-body" data-i18n="The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.">
-                The EMSS streaming engine is recommended and should work on all TVs running Tizen 5.5 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.
+              <span id="streamingEngineDescription" class="mdl-list__item-text-body" data-i18n="The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.">
+                The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.
               </span>
               <div id="streamingEngineMenu">
                 <button type="button" id="selectStreamingEngine" class="mdl-button mdl-js-button mdl-js-ripple-effect" data-value="EMSS">EMSS</button>
@@ -1112,6 +1112,7 @@
           Alternatively, if your host PC has NVIDIA GameStream (NVIDIA-only), navigate to the GeForce Experience to enter the PIN.<br><br>
           This dialog will close once the pairing is complete.
         </p>
+        <div id="pairingCountdown" aria-live="off"></div>
       </div>
       <div class="mdl-dialog__actions">
         <button type="button" id="cancelPairing" class="mdl-button mdl-js-button mdl-button--raised mdl-button--colored mdl-js-ripple-effect" data-i18n="Cancel">Cancel</button>

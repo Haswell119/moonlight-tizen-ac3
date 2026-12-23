@@ -2,10 +2,26 @@
 #include "surround_upmix.hpp"
 #include "Limelight.h"
 #include <chrono>
+#include <cstdint>
+#include <limits>
 #include <new>
 #include <vector>
 #include <atomic>
 #include <cstring>
+static void SaturatingAdd32(std::atomic<uint32_t>& counter, uint32_t increment) {
+  uint32_t current = counter.load(std::memory_order_relaxed);
+  while (current != std::numeric_limits<uint32_t>::max()) {
+    const uint32_t remaining = std::numeric_limits<uint32_t>::max() - current;
+    const uint32_t next = increment > remaining
+      ? std::numeric_limits<uint32_t>::max()
+      : current + increment;
+    if (counter.compare_exchange_weak(
+          current, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+      return;
+    }
+  }
+}
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
@@ -272,19 +288,21 @@ public:
     samples = static_cast<int>(pcm.size() / static_cast<size_t>(m_Channels));
     if (stats) {
       const auto elapsed = std::chrono::steady_clock::now() - start;
-      m_TimeNs.fetch_add(static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
-        std::memory_order_relaxed);
-      m_Count.fetch_add(1, std::memory_order_relaxed);
+      const uint64_t elapsedUs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+      const uint32_t boundedElapsedUs = elapsedUs > std::numeric_limits<uint32_t>::max()
+        ? std::numeric_limits<uint32_t>::max()
+        : static_cast<uint32_t>(elapsedUs);
+      SaturatingAdd32(m_TimeUs, boundedElapsedUs);
+      SaturatingAdd32(m_Count, 1);
     }
     return true;
   }
 
   uint32_t AverageUs() const {
-    const uint64_t count = m_Count.load(std::memory_order_relaxed);
+    const uint32_t count = m_Count.load(std::memory_order_relaxed);
     if (!count) return 0;
-    const uint64_t value = m_TimeNs.load(std::memory_order_relaxed) / count / 1000ull;
-    return value > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(value);
+    return m_TimeUs.load(std::memory_order_relaxed) / count;
   }
 
   void Cleanup() {
@@ -316,7 +334,7 @@ public:
     m_InputRate = m_BypassInputRate = 0;
     m_IsOpus = false;
     m_OpusInputLayout = 0;
-    m_TimeNs.store(0, std::memory_order_relaxed);
+    m_TimeUs.store(0, std::memory_order_relaxed);
     m_Count.store(0, std::memory_order_relaxed);
   }
 
@@ -541,7 +559,7 @@ private:
   std::vector<int16_t> m_BypassPcmStaging;
   int m_UpmixStagedSamples = 0, m_BypassStagedSamples = 0;
   bool m_BypassStagingOverflow = false;
-  std::atomic<uint64_t> m_TimeNs{0}, m_Count{0};
+  std::atomic<uint32_t> m_TimeUs{0}, m_Count{0};
 };
 /* The manually mapped host does not run C++ global constructors. */
 static DolbyPcmDecoder* s_decoder;

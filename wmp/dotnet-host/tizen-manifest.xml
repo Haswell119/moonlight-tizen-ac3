@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns="http://tizen.org/ns/packages"
-          api-version="6.0"
+          api-version="5.0"
           package="MoonLightS"
           version="0.1.0">
     <profile name="tv"/>
     <service-application appid="MoonLightS.WmpService"
                         exec="MoonlightHost.dll"
                         type="dotnet"
-                        api-version="8"
+                        api-version="5"
                         multiple="false"
                         nodisplay="true"
                         taskmanage="false"
@@ -20,7 +20,7 @@
     <service-application appid="MoonLightS.WmpSupervisor"
                         exec="MoonlightHost.dll"
                         type="dotnet"
-                        api-version="8"
+                        api-version="5"
                         multiple="false"
                         nodisplay="true"
                         taskmanage="false"

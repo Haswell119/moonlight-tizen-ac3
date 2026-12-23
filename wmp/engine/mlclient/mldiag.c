@@ -13,6 +13,7 @@
 #define OUT_MAX 2048
 
 static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;
+static int s_enabled;  /* MLENGINE_DIAGNOSTICS=1: expanded diagnostics are Debug-only */
 static mldiag_cfg s_cfg;
 static char s_appver[64], s_gfever[64], s_rtsp[12] = "-";
 static long long s_t0;
@@ -46,7 +47,8 @@ static long long now_ms(void) {
 }
 
 void mldiag_note_launch(const char *url) {
-  if (!url) return;
+  const char *enabled = getenv("MLENGINE_DIAGNOSTICS");
+  if (!url || !enabled || enabled[0] != '1' || enabled[1] != '\0') return;
   pthread_mutex_lock(&s_mu);
   s_ln_mode = strstr(url, "/resume?") ? 2 : 1;
   s_ln_keyok = s_ln_idok = 0;
@@ -66,6 +68,7 @@ void mldiag_note_launch(const char *url) {
 }
 
 unsigned mldiag_ctl_encrypt(int ok, int ivlen, int verify) {
+  if (!s_enabled) return 0;
   unsigned n = INC(C_CTLENC) + 1;
   if (!ok) INC(C_CTLFAIL);
   __atomic_store_n(&s_ctl_iv, ivlen, __ATOMIC_RELAXED);
@@ -74,12 +77,15 @@ unsigned mldiag_ctl_encrypt(int ok, int ivlen, int verify) {
 }
 
 void mldiag_pad(int arrival, int rc) {
+  if (!s_enabled) return;
   INC(arrival ? C_PADARR : C_PADST);
   if (rc != 0) { INC(C_PADFAIL); __atomic_store_n(&s_pad_rc, rc, __ATOMIC_RELAXED); }
 }
 
 void mldiag_reset(const mldiag_cfg *cfg) {
+  const char *enabled = getenv("MLENGINE_DIAGNOSTICS");
   pthread_mutex_lock(&s_mu);
+  s_enabled = enabled && enabled[0] == '1' && enabled[1] == '\0';
   memset(s_c, 0, sizeof s_c); s_ctl_iv = -1; s_pad_rc = 0;
   memset(s_first, 0, sizeof s_first); memset(s_last, 0, sizeof s_last);
   s_nlines = 0; s_out[0] = 0; s_code = 0;
@@ -106,7 +112,7 @@ void mldiag_reset(const mldiag_cfg *cfg) {
 }
 
 void mldiag_cc_line(const char *line) {
-  if (!line) return;
+  if (!line || !s_enabled) return;
   char b[LINE_MAX_CC + 1];
   size_t n = strlen(line);
   while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) n--;
@@ -137,12 +143,14 @@ void mldiag_cc_line(const char *line) {
 }
 
 void mldiag_video_setup(int fmt, int w, int h, int fps, int rc) {
+  if (!s_enabled) return;
   pthread_mutex_lock(&s_mu);
   s_vfmt = fmt; s_vw = w; s_vh = h; s_vfps = fps; s_vrc = rc; s_vset = 1;
   pthread_mutex_unlock(&s_mu);
 }
 
 void mldiag_video_du(int is_idr) {
+  if (!s_enabled) return;
   INC(C_DU);
   if (is_idr) INC(C_IDR);
   pthread_mutex_lock(&s_mu);   /* once per frame: cheap */
@@ -151,11 +159,13 @@ void mldiag_video_du(int is_idr) {
 }
 
 void mldiag_submit(int is_video, int ok, int status) {
+  if (!s_enabled) return;
   INC(is_video ? C_VSUB : C_ASUB);
   if (!ok) { INC(C_SUBFAIL); __atomic_store_n(&s_sub_last_bad, status, __ATOMIC_RELAXED); }
 }
 
 void mldiag_pulseaudio_error(const char *operation, int error_code, int channels, int sample_rate) {
+  if (!s_enabled) return;
   pthread_mutex_lock(&s_mu);
   snprintf(s_pulse_op, sizeof s_pulse_op, "%s", operation ? operation : "unknown");
   s_pulse_rc = error_code;
@@ -165,6 +175,7 @@ void mldiag_pulseaudio_error(const char *operation, int error_code, int channels
 }
 
 void mldiag_player(const char *what, int rc) {
+  if (!s_enabled) return;
   pthread_mutex_lock(&s_mu);
   if (!strcmp(what, "open")) s_open = rc; else if (!strcmp(what, "pdone")) s_pdone = rc;
   else if (!strcmp(what, "win")) s_win = rc; else if (!strcmp(what, "prep")) s_prep = rc; else if (!strcmp(what, "start")) s_start = rc;
@@ -212,6 +223,14 @@ void mldiag_fail(int code, int stage, const char *stage_name, int host_feature_f
   pthread_mutex_lock(&s_mu);
   int o = 0;
   s_out[0] = 0;
+  if (!s_enabled) {
+    ADD("ML-ERROR code=%d name=%s stage=%s", code, code_name(code), failure_stage_name(code, stage, stage_name));
+    s_code = code ? code : -1;
+    s_out[OUT_MAX - 1] = 0;
+    fprintf(stderr, "[ml] %s\n", s_out);
+    pthread_mutex_unlock(&s_mu);
+    return;
+  }
   ADD("ML-ERROR code=%d name=%s stage=%s", code, code_name(code), failure_stage_name(code, stage, stage_name));
   ADD(" t=%lldms | cfg %dx%d@%d br=%d pkt=%d fmts=0x%x cs=%d cr=%d audio=0x%x scm=0x%x enc=0x%x encf=0x%x/0x%x/0x%x rtsp=%s launch=%s rikey=%s rikeyid=%s app=%s gfe=%s hostflags=0x%x rtt=%d/%d",
       t - s_t0, s_cfg.width, s_cfg.height, s_cfg.fps, s_cfg.bitrate_kbps, s_cfg.packet_size,

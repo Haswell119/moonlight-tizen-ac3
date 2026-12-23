@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include "audio_timing_stats.hpp"
 #include "surround_upmix.hpp"
 #include "surround_upmix_matrix.h"
 #include <cstdint>
@@ -51,6 +52,6 @@ private:
   int m_InputChannels = 0;
   int m_Channels = 0;
   int64_t m_NextEncoderPts = 0;
-  std::atomic<uint64_t> m_ProcessingTimeNs{0};
-  std::atomic<uint64_t> m_ProcessedPackets{0};
+  std::atomic<uint32_t> m_ProcessingTimeUs{0};
+  std::atomic<uint32_t> m_ProcessedPackets{0};
 };

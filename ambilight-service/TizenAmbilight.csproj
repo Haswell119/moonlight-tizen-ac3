@@ -1,7 +1,8 @@
 <Project Sdk="Tizen.NET.Sdk/1.1.6">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>tizen80</TargetFramework>
+    <TargetFramework>tizen50</TargetFramework>
+    <TizenNetPackageVersion>6.0.0.14995</TizenNetPackageVersion>
     <AssemblyName>MoonlightAmbilight</AssemblyName>
     <RootNamespace>MoonlightAmbilight</RootNamespace>
     <NoWarn>$(NoWarn);CS0649</NoWarn>

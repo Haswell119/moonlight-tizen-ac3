@@ -30,14 +30,14 @@ typedef struct test_state {
     double latency_total_ms;
     uint64_t latency_samples;
     uint64_t pass_bytes;
-    uint64_t pass_started_at;
-    uint64_t started_at;
+    double pass_started_at;
+    double started_at;
     int measurement_started;
-    uint64_t deadline;
+    double deadline;
     uint64_t pass_count;
 } test_state;
 
-static uint64_t now_ms(test_state *s) {
+static double now_ms(test_state *s) {
     return s->cb->now_ms ? s->cb->now_ms(s->cb->userdata) : 0;
 }
 
@@ -49,9 +49,9 @@ static void emit(test_state *s, ml_network_test_event_type event,
                  int completed, int was_cancelled, int error_code,
                  const char *error_message, uint32_t current_asset) {
     ml_network_test_progress p;
-    uint64_t now = now_ms(s);
-    uint64_t elapsed = s->measurement_started && now >= s->started_at ? now - s->started_at : 0;
-    if (s->measurement_started && elapsed == 0) elapsed = 1;
+    double now = now_ms(s);
+    double elapsed = s->measurement_started && now >= s->started_at ? now - s->started_at : 0.0;
+    if (s->measurement_started && elapsed < 1.0) elapsed = 1.0;
     memset(&p, 0, sizeof(p));
     p.event = event;
     p.completed = completed;
@@ -269,9 +269,9 @@ static int download_asset(test_state *s, uint32_t app_id,
     return *bytes ? 0 : -1;
 }
 
-static int add_pass_rate(test_state *s, uint64_t now) {
-    uint64_t elapsed = now > s->pass_started_at ? now - s->pass_started_at : 1;
-    double rate = (double)s->pass_bytes * 8.0 / ((double)elapsed * 1000.0);
+static int add_pass_rate(test_state *s, double now) {
+    double elapsed = now > s->pass_started_at ? now - s->pass_started_at : 1.0;
+    double rate = (double)s->pass_bytes * 8.0 / (elapsed * 1000.0);
     if (s->pass_rate_count == s->pass_rate_capacity) {
         size_t next = s->pass_rate_capacity ? s->pass_rate_capacity * 2 : 8;
         double *grown = (double *)realloc(s->pass_rates, next * sizeof(double));

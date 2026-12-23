@@ -11,7 +11,6 @@
 #define ML_NET_ERR_BASELINE       -4
 #define ML_NET_ERR_MEMORY         -5
 #define ML_NET_ERR_URL            -6
-#define ML_NET_MAX_BINARY_RESPONSE_BYTES (4U * 1024U * 1024U)
 
 typedef struct test_state {
     const ml_network_test_config *config;
@@ -527,7 +526,6 @@ static int download_asset(test_state *s, uint32_t app_id,
     *elapsed_ms = response.elapsed_ms;
     if (response.body && s->cb->release_body)
         s->cb->release_body(s->cb->userdata, response.body);
-    if (*bytes > ML_NET_MAX_BINARY_RESPONSE_BYTES) return -1;
     return *bytes ? 0 : -1;
 }
 

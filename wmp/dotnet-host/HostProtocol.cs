@@ -130,7 +130,7 @@ namespace MoonlightWmpHost
                     ",\"completed\":" + (p.Completed != 0 ? "true" : "false") +
                     ",\"cancelled\":" + (p.Cancelled != 0 ? "true" : "false") +
                     ",\"measurementStarted\":" + (p.MeasurementStarted != 0 ? "true" : "false") +
-                    ",\"elapsedMs\":" + p.ElapsedMs.ToString(CultureInfo.InvariantCulture) +
+                    ",\"elapsedMs\":" + p.ElapsedMs.ToString("R", CultureInfo.InvariantCulture) +
                     ",\"bytes\":" + p.Bytes.ToString(CultureInfo.InvariantCulture) +
                     ",\"successfulRequests\":" + p.SuccessfulRequests.ToString(CultureInfo.InvariantCulture) +
                     ",\"failedRequests\":" + p.FailedRequests.ToString(CultureInfo.InvariantCulture) +

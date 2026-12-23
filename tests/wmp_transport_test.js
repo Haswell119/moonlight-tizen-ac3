@@ -2345,7 +2345,7 @@ vm.runInNewContext(source, transportContext);
     'numeric native error codes must never become category strings');
   assert.strictEqual(normalizedError.code, -101);
   assert.strictEqual(normalizedError.nativeCode, -101);
-  assert.strictEqual(normalizedError.category, 'HTTP_REQUEST_FAILED');
+  assert.strictEqual(normalizedError.category, 'CLIENT_CERTIFICATE_REJECTED');
   assert.strictEqual(normalizedError.message, originalError.message,
     'the original descriptive message must be preserved byte-for-byte at the JavaScript string level');
   assert.strictEqual(normalizedError.nativePayload, originalPayload,
@@ -2363,7 +2363,7 @@ vm.runInNewContext(source, transportContext);
   const numericPrimitive = backendErrors.normalize(-100, 'BACKEND_UNAVAILABLE', 'WASM', 'open_url');
   assert.strictEqual(numericPrimitive.code, -100);
   assert.strictEqual(typeof numericPrimitive.code, 'number');
-  assert.strictEqual(numericPrimitive.category, 'HTTP_REQUEST_FAILED');
+  assert.strictEqual(numericPrimitive.category, 'SERVER_CERTIFICATE_MISMATCH');
   assert.strictEqual(backendErrors.getCode(numericPrimitive), -100);
 
   const payloadOnlyCode = backendErrors.normalize({
@@ -2372,6 +2372,21 @@ vm.runInNewContext(source, transportContext);
   }, 'BACKEND_UNAVAILABLE', 'WMP', 'open_url');
   assert.strictEqual(payloadOnlyCode.code, -100);
   assert.strictEqual(payloadOnlyCode.nativePayload.detail, 'peer key mismatch');
+  assert.strictEqual(payloadOnlyCode.category, 'SERVER_CERTIFICATE_MISMATCH');
+
+  assert.strictEqual(backendErrors.normalize({
+    message: 'host rejected the client certificate',
+    code: -101
+  }, 'HTTP_REQUEST_FAILED', 'WMP', 'open_url').category, 'CLIENT_CERTIFICATE_REJECTED');
+  assert.strictEqual(backendErrors.normalize({
+    message: 'host public key mismatch',
+    code: -100
+  }, 'HTTP_REQUEST_FAILED', 'WASM', 'pair').category, 'SERVER_CERTIFICATE_MISMATCH');
+  assert.strictEqual(backendErrors.normalize({
+    message: 'video stream terminated',
+    code: -101
+  }, 'BACKEND_UNAVAILABLE', 'WMP', 'stream').category, 'BACKEND_UNAVAILABLE',
+    'the same numeric value in a non-HTTP context must not be mistaken for a certificate rejection');
 
   const symbolicError = backendErrors.normalize({
     message: 'native engine unavailable: dlopen failed',

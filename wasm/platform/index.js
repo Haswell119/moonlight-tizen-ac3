@@ -1021,6 +1021,7 @@ document.addEventListener('keyup', preventNativeMetaKeyDefault, true);
 var isDialogOpen = false; // Flag indicating whether the dialog is open, initial value is false
 var streamMenuDialogOpening = false;
 var isPairingInProgress = false; // Flag indicating whether a pairing process is in progress, initial value is false
+var pairingDialogGeneration = 0;
 var wasPairingCanceled = false; // Flag indicating whether the current pairing process was canceled by the user, initial value is false
 var isGamepadActive = false; // Flag indicating whether the gamepad input is active, initial value is false
 var isGamepadTestDialogOpen = false;
@@ -3292,24 +3293,28 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
 
     isPairingInProgress = true;
     wasPairingCanceled = false;
+    var currentPairingDialogGeneration = ++pairingDialogGeneration;
+    var pairingDialogActive = true;
 
     // Cancel the operation if the Cancel button is pressed
     $('#cancelPairing').off('click');
     $('#cancelPairing').on('click', function() {
       console.log('%c[index.js, pairingDialog]', 'color: green;', 'Closing app dialog and returning.');
-      if (isNativeApplicationBackendRequired()) {
-        if (window.ESPlusPlayerTransport &&
-            typeof window.ESPlusPlayerTransport.cancelRequest === 'function') {
-          window.ESPlusPlayerTransport.cancelRequest().catch(function(error) {
-            console.warn('[pairing] Native pairing cancellation failed:', error);
-          });
-        } else {
-          console.error('[pairing] Native WMP cancellation backend is unavailable.');
-        }
-      } else {
-        sendMessage('cancelRequest', []);
-      }
+      if (!pairingDialogActive) return;
+      pairingDialogActive = false;
       wasPairingCanceled = true;
+      pairingDialogGeneration++;
+      isPairingInProgress = false;
+      if (typeof nvhttpHost.cancelPairing === 'function') {
+        nvhttpHost.cancelPairing().catch(function(error) {
+          console.warn('[pairing] Pairing cancellation failed:', error);
+        });
+      } else {
+        console.error('[pairing] Host pairing cancellation is unavailable.');
+      }
+      // Release the host-selection flow immediately. The invalidated promise
+      // may settle later, but it no longer owns this dialog or its callbacks.
+      onFailure();
       fadeOutUiElement(pairingOverlay);
       closeUiDialog(pairingDialog);
       isDialogOpen = false;
@@ -3318,6 +3323,8 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
 
     console.log('%c[index.js, pairingDialog]', 'color: green;', 'Sending pairing request to ' + nvhttpHost.hostname + ' with PIN ' + randomNumber);
     nvhttpHost.pair(randomNumber).then(function() {
+      if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
+      pairingDialogActive = false;
       isPairingInProgress = false;
       snackbarLog('Successfully paired with %1$s', nvhttpHost.hostname);
       // Close the dialog if the pairing was successful
@@ -3328,6 +3335,8 @@ function pairingDialog(nvhttpHost, onSuccess, onFailure) {
       Navigation.pop();
       onSuccess();
     }, function(failedPairing) {
+      if (!pairingDialogActive || currentPairingDialogGeneration !== pairingDialogGeneration) return;
+      pairingDialogActive = false;
       isPairingInProgress = false;
       if (wasPairingCanceled) {
         console.log('%c[index.js, pairingDialog]', 'color: green;', 'Ignored pairing failure due to cancellation.');

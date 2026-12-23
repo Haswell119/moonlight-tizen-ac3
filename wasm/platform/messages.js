@@ -2617,19 +2617,34 @@ var sendMessage = function(method, params) {
       }
     });
   } else if (method === 'openUrl') {
-    // libcurl owns the connect and total request deadlines. Keep this queue locked
-    // until the WASM bridge delivers libcurl's actual resolve/reject callback.
+    // Match WMP: the JS watchdog uses the same request deadline as libcurl.
+    // Reject the caller on expiry, cancel the native request, but keep the
+    // HTTP queue locked until the native callback confirms the operation ended.
 
     return new Promise(function(resolve, reject) {
       _httpLock = _httpLock.catch(function() {}).then(function() {
         return new Promise(function(innerResolve) {
           const id = callbacks_ids++;
+          const timeoutMs = Number(params[4]);
+          var timeoutId = timeoutMs > 0 ? window.setTimeout(function() {
+            reject(normalizeMoonlightBackendError(
+              new Error('open_url response timed out'),
+              'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
+            try {
+              SyncFunctions['cancelRequest']();
+            } catch (cancelError) {
+              console.warn('[messages.js, openUrl] HTTP cancellation after timeout failed:', cancelError);
+            }
+          }, timeoutMs) : null;
+
           callbacks[id] = {
             'resolve': function(msg) {
+              if (timeoutId !== null) window.clearTimeout(timeoutId);
               resolve(msg);
               innerResolve();
             },
             'reject': function(err) {
+              if (timeoutId !== null) window.clearTimeout(timeoutId);
               reject(normalizeMoonlightBackendError(err, 'HTTP_REQUEST_FAILED', 'WASM', 'open_url'));
               innerResolve();
             }
@@ -2638,6 +2653,8 @@ var sendMessage = function(method, params) {
           try {
             AsyncFunctions['openUrl'](id, ...params);
           } catch (error) {
+            delete callbacks[id];
+            if (timeoutId !== null) window.clearTimeout(timeoutId);
             reject(normalizeMoonlightBackendError(error, 'ENGINE_LOAD_FAILED', 'WASM', 'open_url-dispatch'));
             innerResolve();
           }

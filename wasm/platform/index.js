@@ -9537,8 +9537,6 @@ function updateFramePacingSettingAvailability(engine) {
   updateStreamingEngineSelectorAvailability(selectedEngine);
 }
 
-var STREAMING_ENGINE_DESCRIPTION_DEFAULT = 'The EMSS streaming engine is recommended and should work on all TVs running TizenOS 6.0 or later. Use the Native streaming engine if you want to try it on your TV and evaluate its performance. Its implementation is still experimental, and optimal results are not guaranteed on all models.';
-
 function updateStreamingEngineSelectorAvailability(engine) {
   var nativeOnly = isNativeApplicationBackendRequired();
   var selectedEngine = nativeOnly ? 'ESPLUSPLAYER' : engine;
@@ -9566,14 +9564,6 @@ function updateStreamingEngineSelectorAvailability(engine) {
     selector.classList.toggle('is-disabled', nativeOnly);
     selector.setAttribute('aria-disabled', nativeOnly ? 'true' : 'false');
     selector.setAttribute('tabindex', nativeOnly ? '-1' : '0');
-  }
-
-  var description = document.getElementById('streamingEngineDescription');
-  if (description) {
-    description.setAttribute('data-i18n', STREAMING_ENGINE_DESCRIPTION_DEFAULT);
-    description.textContent = typeof t === 'function'
-      ? t(STREAMING_ENGINE_DESCRIPTION_DEFAULT)
-      : STREAMING_ENGINE_DESCRIPTION_DEFAULT;
   }
 
   if (nativeOnly && typeof closePopupMenu === 'function') {

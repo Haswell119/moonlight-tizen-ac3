@@ -90,7 +90,7 @@ static void emit(test_state *s, ml_network_test_event_type event,
 static char *make_uid_query(test_state *s) {
     static const char uuid_pattern[] = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx";
     static const char hex[] = "0123456789abcdef";
-    unsigned char random_values[30];
+    unsigned char random_values[31];
     char uuid[37];
     char *query;
     size_t i, random_index = 0;

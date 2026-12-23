@@ -409,11 +409,11 @@ static pthread_mutex_t g_network_test_gate = PTHREAD_MUTEX_INITIALIZER;
 static HTTP_REQUEST_CONTEXT *g_network_test_active_http = NULL;
 static volatile int g_network_test_cancelled = 0;
 
-static uint64_t ml_network_test_now_ms(void *userdata) {
+static double ml_network_test_now_ms(void *userdata) {
   struct timespec ts;
   (void)userdata;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
 }
 static int ml_network_test_random_bytes(void *userdata, unsigned char *buffer, size_t length) {
   (void)userdata;

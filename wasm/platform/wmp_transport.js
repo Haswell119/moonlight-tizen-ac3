@@ -1147,6 +1147,12 @@
           ? response.payload.detail
           : (typeof response.payload.error === 'string'
             ? response.payload.error : 'native command failed'));
+      // Preserve the rejected argument in the human-readable diagnostic too;
+      // the complete native payload remains attached below for structured use.
+      if (typeof response.payload.field === 'string' && response.payload.field &&
+          errorMessage.indexOf(response.payload.field) === -1) {
+        errorMessage += ': ' + response.payload.field;
+      }
       var error = makeError(errorMessage);
       if (typeof response.payload.code === 'number' && isFinite(response.payload.code)) {
         error.code = response.payload.code;

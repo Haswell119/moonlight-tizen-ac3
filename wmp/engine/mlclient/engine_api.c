@@ -912,6 +912,7 @@ int ml_engine_start_session(const char *host, int width, int height, int fps, in
                             const char *gfe_version, const char *rtsp_url,
                             int server_codec_mode_support, const char *video_codec, int hdr,
                             const char *audio_config) {
+  setenv("MLENGINE_DIAGNOSTICS", "0", 1);
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
                             audio_config, 0, 1, 0, 1, 1, 0);
@@ -923,6 +924,7 @@ int ml_engine_start_session_v2(const char *host, int width, int height, int fps,
                                int server_codec_mode_support, const char *video_codec, int hdr,
                                const char *audio_config, int full_range, int audio_enabled,
                                int game_mode) {
+  setenv("MLENGINE_DIAGNOSTICS", "0", 1);
   return start_session_impl(host, width, height, fps, bitrate_kbps, rikey_hex, rikeyid, app_version,
                             gfe_version, rtsp_url, server_codec_mode_support, video_codec, hdr,
                             audio_config, full_range, audio_enabled, game_mode, 1, 1, 0);

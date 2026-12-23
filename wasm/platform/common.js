@@ -23,7 +23,9 @@ var common = (function() {
       HTTP_IDENTITY_NOT_INITIALIZED: 'HTTP_IDENTITY_NOT_INITIALIZED',
       ENGINE_LOAD_FAILED: 'ENGINE_LOAD_FAILED',
       CERTIFICATE_INITIALIZATION_FAILED: 'CERTIFICATE_INITIALIZATION_FAILED',
-      HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED'
+      HTTP_REQUEST_FAILED: 'HTTP_REQUEST_FAILED',
+      CLIENT_CERTIFICATE_REJECTED: 'CLIENT_CERTIFICATE_REJECTED',
+      SERVER_CERTIFICATE_MISMATCH: 'SERVER_CERTIFICATE_MISMATCH'
     };
 
     function getCode(error) {
@@ -75,10 +77,18 @@ var common = (function() {
         category = 'ENGINE_LOAD_FAILED';
       } else if (/http_not_initialized|http_identity_not_initialized|identity.*not.*initial|client identity has not/.test(text)) {
         category = 'HTTP_IDENTITY_NOT_INITIALIZED';
+      } else if ((stage === 'open_url' || stage === 'pair') && sourceCode === -101) {
+        // GS_CLIENT_CERT_REJECTED: the host rejected Moonlight's client certificate.
+        category = 'CLIENT_CERTIFICATE_REJECTED';
+      } else if ((stage === 'open_url' || stage === 'pair') && sourceCode === -100) {
+        // GS_CERT_MISMATCH: the host's public key no longer matches the saved pin.
+        category = 'SERVER_CERTIFICATE_MISMATCH';
       } else if (nativeError === 'http_init_failed' && typeof payload.code === 'number' &&
                  payload.code < 0 && payload.code !== -3) {
         category = 'BACKEND_UNAVAILABLE';
-      } else if (/make_cert_failed|http_init_failed|certificate|private key|certificat/.test(text)) {
+      } else if (/make_cert_failed|http_init_failed/.test(text) ||
+                 ((stage === 'make_cert' || stage === 'http_init') &&
+                  /certificate|private key|certificat/.test(text))) {
         category = 'CERTIFICATE_INITIALIZATION_FAILED';
       } else if (/open_url_failed|http request|https request/.test(text) ||
                  sourceCode !== undefined) {

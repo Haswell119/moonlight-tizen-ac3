@@ -126,10 +126,8 @@ assert.strictEqual(getPlatformProbeInfo('6.0.0').getApplicationBackend(), 'WASM'
   'Tizen 6.0 must permanently select WASM as the application backend');
 assert.strictEqual(getPlatformProbeInfo('11.0.0').getApplicationBackend(), 'WASM',
   'newer Tizen versions must retain the WASM application backend even without a known optional WMP ABI');
-assert.throws(function() {
-  getPlatformProbeInfo('11.0.0').getEngineVariant();
-}, /native WMP engine ABI is not supported/,
-  'an unsupported optional WMP ABI must not prevent the WASM application backend from starting');
+assert.strictEqual(getPlatformProbeInfo('11.0.0').getEngineVariant(), 'tizen10',
+  'Tizen 11.0 must select the Tizen 10 native engine');
 
 var mutablePlatformVersion = '5.5.0';
 var capabilityReadCount = 0;
@@ -211,10 +209,8 @@ assert.throws(function() {
   getPlatformProbeInfo('4.0.0').getEngineVariant();
 }, /Unsupported Tizen platform version/,
   'platforms older than the supported range must not select an arbitrary backend');
-assert.throws(function() {
-  getPlatformProbeInfo('10.1.0').getEngineVariant();
-}, /native WMP engine ABI is not supported/,
-  'unverified Tizen minor releases must fail closed');
+assert.strictEqual(getPlatformProbeInfo('10.1.0').getEngineVariant(), 'tizen10',
+  'Tizen 10.1 must select the Tizen 10 native engine');
 assert.ok(wmpTransport.includes('requestParameters.engineVariant = global.MoonlightPlatformProbe.getEngineVariant()') &&
   hostProtocol.includes('value.EngineVariant = Arg(bundle, "engineVariant")') &&
   hostProtocol.includes('App.InitializeEngine(request.EngineVariant)') &&

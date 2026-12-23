@@ -54,7 +54,7 @@ typedef struct ml_network_test_progress {
     uint64_t baseline_bytes;
     uint32_t baseline_asset_count;
     uint32_t baseline_errors;
-    uint32_t current_asset; /* zero-based */
+    uint32_t current_asset; /* zero-based next asset; wraps to zero after a full pass */
     uint32_t total_assets;
     int error_code;
     const char *error_message; /* static string; valid during callback */

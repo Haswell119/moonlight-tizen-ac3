@@ -456,7 +456,7 @@
   "OK": "OK",
   "ONLINE": "ONLINE",
   "Obtaining preliminary data...": "Vorläufige Daten werden abgerufen...",
-  "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "Öffnen Sie auf Ihrem Desktop-Computer die Weboberfläche Ihres GameStream-Rechner und geben Sie die PIN ein.<br><br>",
+  "On your desktop computer, open your GameStream host’s web interface and enter the PIN.<br><br>": "Öffnen Sie auf Ihrem Desktop-Computer die Weboberfläche Ihres Hosts und geben Sie die PIN ein.<br><br>",
   "Open the stream menu by holding Select": "Stream-Menü durch Gedrückthalten von Select öffnen",
   "Optimal": "Optimal",
   "Persistent": "Anhaltend",

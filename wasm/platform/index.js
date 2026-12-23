@@ -4287,17 +4287,11 @@ function hostNetworkTestDialog(host) {
     } else {
       setProgress(stats.elapsedMs);
       status.text(stats.cancelled ? t('Test stopped.') : t('Test completed.'));
-      var variationPercent = stats.passCount >= 2
-        ? Math.round(((stats.maxPassMbps - stats.minPassMbps) / ((stats.maxPassMbps + stats.minPassMbps) / 2)) * 100)
-        : null;
       var lines = [
         t('Approximate average download speed: %1$s Mbps', stats.averageMbps.toFixed(2))
       ];
       if (Number.isFinite(stats.averageLatencyMs)) {
         lines.push(t('Average network latency:') + ' ' + Math.round(stats.averageLatencyMs) + ' ms');
-      }
-      if (variationPercent !== null) {
-        lines.push(t('Speed variation across complete image-set passes: %1$s–%2$s Mbps', variationPercent + '%'));
       }
       if (stats.failedRequests > 0) {
         lines.push(t('Download errors: %1$s', stats.failedRequests));
@@ -4314,13 +4308,6 @@ function hostNetworkTestDialog(host) {
         verdictSeverity = 2;
       } else if (stats.averageMbps < 1) {
         verdictSeverity = Math.max(verdictSeverity, 1);
-      }
-      if (variationPercent !== null) {
-        if (variationPercent > 30) {
-          verdictSeverity = 2;
-        } else if (variationPercent >= 23) {
-          verdictSeverity = Math.max(verdictSeverity, 1);
-        }
       }
       if (Number.isFinite(stats.averageLatencyMs)) {
         if (stats.averageLatencyMs > 1300) {

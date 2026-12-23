@@ -2462,7 +2462,7 @@ vm.runInNewContext(source, transportContext);
   const boxArtConsumerBody = extractSourceRange(utilsJs,
     'getBoxArt: function(', 'launchApp: function(',
     'box-art image consumer');
-  const binaryImageValidatorCalls = utilsJs.match(/validateBinaryHttpResponse\\s*\\(/g) || [];
+  const binaryImageValidatorCalls = utilsJs.match(/validateBinaryHttpResponse\s*\(/g) || [];
   assert.ok(utilsJs.includes('var MAX_BINARY_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;') &&
     utilsJs.includes('function validateBinaryHttpResponse(buffer)') &&
     utilsJs.includes('byteLength > MAX_BINARY_HTTP_RESPONSE_BYTES') &&

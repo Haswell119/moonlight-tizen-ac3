@@ -96,7 +96,7 @@ jobs:
             libopus-dev
 
       - name: Cache FFmpeg 9.0.2 host build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/surround-upmix-ffmpeg
           key: ${{ runner.os }}-ffmpeg-9.0.2-host-${{ hashFiles('ffmpeg/**', 'scripts/test-surround-upmix.sh') }}

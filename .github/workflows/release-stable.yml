@@ -262,12 +262,29 @@ jobs:
             moonlight-web-ccache-${{ runner.os }}-
 
 
-      - name: Restore native ARM32 FFmpeg build cache
-        id: restore-ffmpeg-arm-cache
+      - name: Restore native ARM32 FFmpeg legacy build cache
+        id: restore-ffmpeg-arm-legacy-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-5.0-gcc6.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+
+      - name: Restore native ARM32 FFmpeg Tizen 10 build cache
+        id: restore-ffmpeg-arm-tizen10-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ffmpeg-arm-tizen10-install
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-10-gcc14.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+
+      - name: Restore native ARM static crypto dependency cache
+        id: restore-wmp-crypto-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/wmp-crypto-cache
+          key: wmp-static-crypto-${{ runner.os }}-${{ github.ref_name }}-tizen5-gcc6.2-tizen10-gcc14.2-v1-${{ github.sha }}
+          restore-keys: |
+            wmp-static-crypto-${{ runner.os }}-${{ github.ref_name }}-tizen5-gcc6.2-tizen10-gcc14.2-v1-
+            wmp-static-crypto-${{ runner.os }}-tizen5-gcc6.2-tizen10-gcc14.2-v1-
 
       - name: Build WMP engine and .NET ServiceApp inside optimized v6 image
         shell: bash
@@ -363,12 +380,26 @@ jobs:
               cp /runner-temp/wmp-engine-tizen10/libmlengine_tizen10.so wmp/dotnet-host/lib/
               echo "Both legacy Tizen 5-9 and Tizen 10 native WMP engines built."
             '
-      - name: Save native ARM32 FFmpeg build cache
-        if: success() && steps.restore-ffmpeg-arm-cache.outputs.cache-hit != 'true'
+      - name: Save native ARM static crypto dependency cache
+        if: success() && steps.restore-wmp-crypto-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/wmp-crypto-cache
+          key: wmp-static-crypto-${{ runner.os }}-${{ github.ref_name }}-tizen5-gcc6.2-tizen10-gcc14.2-v1-${{ github.sha }}
+
+      - name: Save native ARM32 FFmpeg legacy build cache
+        if: success() && steps.restore-ffmpeg-arm-legacy-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ffmpeg-arm-install
-          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-6.1-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-5.0-gcc6.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
+
+      - name: Save native ARM32 FFmpeg Tizen 10 build cache
+        if: success() && steps.restore-ffmpeg-arm-tizen10-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ffmpeg-arm-tizen10-install
+          key: ffmpeg-arm-9.0.2-${{ runner.os }}-tizen-10-gcc14.2-v6-${{ hashFiles('ffmpeg/**', 'scripts/build-ffmpeg-arm.sh') }}
 
       - name: Restore compiler cache ownership after WMP build
         if: always()

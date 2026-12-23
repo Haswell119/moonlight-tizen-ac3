@@ -2459,13 +2459,28 @@ vm.runInNewContext(source, transportContext);
   assert.ok(utilsJs.includes("if (binaryResponse === true) return new Uint8Array(responseBuffer);"),
     'native WMP binary HTTP responses must expose Uint8Array, matching the WASM contract');
 
+  const boxArtConsumerBody = extractSourceRange(utilsJs,
+    'getBoxArt: function(', 'launchApp: function(',
+    'box-art image consumer');
+  const binaryImageValidatorCalls = utilsJs.match(/validateBinaryHttpResponse\\s*\\(/g) || [];
   assert.ok(utilsJs.includes('var MAX_BINARY_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024;') &&
     utilsJs.includes('function validateBinaryHttpResponse(buffer)') &&
     utilsJs.includes('byteLength > MAX_BINARY_HTTP_RESPONSE_BYTES') &&
-    utilsJs.includes('boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);') &&
-    utilsJs.includes('reject(validationError);') &&
-    utilsJs.includes('validateBinaryHttpResponse(buffer);'),
-    'the shared JavaScript image consumers must enforce the same 4 MiB limit for WASM and WMP responses');
+    boxArtConsumerBody.includes('boxArtBuffer = validateBinaryHttpResponse(boxArtBuffer);') &&
+    boxArtConsumerBody.includes('reject(validationError);') &&
+    boxArtConsumerBody.includes('new Blob([boxArtBuffer]') &&
+    binaryImageValidatorCalls.length === 2,
+    'the 4 MiB JavaScript binary-response limit must be applied only to box art before image decoding and caching');
+  assert.ok(
+    networkTestBody.includes('window.ESPlusPlayerTransport.networkTest(') &&
+    networkTestBody.includes("sendMessage('networkTest', [") &&
+    !networkTestBody.includes('validateBinaryHttpResponse') &&
+    !networkTestBody.includes('MAX_BINARY_HTTP_RESPONSE_BYTES') &&
+    !networkTestBody.includes('appasset?') &&
+    !networkTestBody.includes('new Blob') &&
+    !networkTestBody.includes('FileReader') &&
+    !networkTestBody.includes('Uint8Array'),
+    'the network test must transfer no image data to JavaScript or apply the box-art response-size limit');
   assert.ok(utilsJs.includes("typeof payload.length !== 'number'") &&
     utilsJs.includes('responseBuffer.byteLength !== payload.length') &&
     utilsJs.includes('Native HTTP response byte length does not match its declaration.'),

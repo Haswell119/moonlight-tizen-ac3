@@ -22,6 +22,9 @@ def main() -> int:
             "max_display_mastering_luminance must be converted from nits to 0.0001 cd/m2")
     require("AppendBigEndian32(rbsp, metadata.minDisplayLuminance);" in source,
             "min_display_mastering_luminance is already in 0.0001 cd/m2")
+    native = (ROOT / "wmp/engine/mlclient/video_esplus.c").read_text(encoding="utf-8")
+    require("(uint32_t)metadata->maxDisplayLuminance * 10000u" in native,
+            "the native engine must convert the mastering peak too")
     print("PASS: the mastering display SEI uses 0.0001 cd/m2 units")
     return 0
 

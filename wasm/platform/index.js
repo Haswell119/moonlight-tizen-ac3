@@ -11854,7 +11854,7 @@ function restoreDefaultsSettingsValues() {
   document.querySelector('#ac3AudioModeBtn').MaterialSwitch.off();
   storeData('ac3AudioMode', defaultAc3AudioMode, null);
   const defaultAudioPlaybackMode = isNativeApplicationBackendRequired()
-    ? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE';
+    ? 'WMP_DIRECT' : getDefaultEmssOpusMode();
   setAudioSelectorValue('#selectAudioBackend', '.audioBackendMenu', defaultAudioPlaybackMode);
   storeData('audioPlaybackMode', defaultAudioPlaybackMode, null);
   updateAc3AudioModeUI(false);
@@ -12568,6 +12568,31 @@ function refreshPersistedSettingDependencies() {
   }
 }
 
+// Tizen 10 accepts an Opus EMSS track but plays no sound from it, and the second
+// session that opens one in the same process kills the whole application.
+function isTvOpusDecodingBroken() {
+  return parseFloat(platformVer) >= 10;
+}
+
+function getDefaultEmssOpusMode() {
+  return isTvOpusDecodingBroken() ? 'EMSS_OPUS_SOFTWARE' : 'EMSS_OPUS_HARDWARE';
+}
+
+// Move the former default away from the broken route once. The marker keeps a
+// later deliberate return to Direct mode untouched.
+function migrateTvOpusDecodingMode(mode, stored) {
+  if (!isTvOpusDecodingBroken() || stored.tvOpusModeReviewed === true) return mode;
+  var migratedMode = mode === 'EMSS_OPUS_HARDWARE' ? 'EMSS_OPUS_SOFTWARE' : mode;
+  var write = migratedMode === mode
+    ? Promise.resolve() : Promise.resolve(storeData('audioPlaybackMode', migratedMode, null));
+  write.then(function() {
+    return storeData('tvOpusModeReviewed', true, null);
+  }).catch(function(error) {
+    console.error('[audio] Could not persist the Tizen 10 Opus playback mode:', error);
+  });
+  return migratedMode;
+}
+
 function readStreamingSettingsSnapshot() {
   return withOperationTimeout(
     ensurePersistedPreferencesLoaded(),
@@ -12581,7 +12606,7 @@ function readStreamingSettingsSnapshot() {
       mouseEmulation: false, mouseEmulationStick: 'right',
       leftStickDeadzone: 0, rightStickDeadzone: 0,
       selectHoldStreamMenu: true, flipABfaceButtons: false,
-      flipXYfaceButtons: false, audioPlaybackMode: 'EMSS_OPUS_HARDWARE', audioConfig: 'Stereo',
+      flipXYfaceButtons: false, audioPlaybackMode: getDefaultEmssOpusMode(), audioConfig: 'Stereo',
       ac3AudioMode: false, audioSync: false, audioJitter: 100,
       playHostAudio: false, decryptHostAudio: false, videoCodec: 'H264',
       hdrMode: false, fullRange: false, gameMode: gameModeDefault, legacyMode: false,
@@ -12665,6 +12690,8 @@ function readStreamingSettingsSnapshot() {
       values.audioPlaybackMode = mode;
       storeData('audioPlaybackMode', mode, null);
     }
+    mode = migrateTvOpusDecodingMode(mode, stored);
+    values.audioPlaybackMode = mode;
     var backend = mode === 'DISABLED' ? 'Disabled' :
       (engine === 'ESPLUSPLAYER' ? 'ESPLUSPLAYER' :
         (mode === 'WEBAUDIO' ? 'WebAudio' : 'EMSS'));

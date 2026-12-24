@@ -302,7 +302,7 @@ assert.ok(emssStopWorker.indexOf('LiStopConnection()') <
   'EMSS terminal notification must follow connection and media-source teardown');
 assert.ok(emssCloseSource.includes('m_SourceClosedCV.wait(') &&
   !emssCloseSource.includes('wait_for(') &&
-  emssCloseSource.includes('m_MediaElement.SetSrc(nullptr)') &&
+  emssCloseSource.includes("element.removeAttribute('src')") &&
   emssCloseSource.includes('m_Source.reset()') &&
   emssCloseSource.includes('m_SourceCloseCallbackCompleted.load') &&
   emssCloseSource.includes('m_SourceClosed.load') &&

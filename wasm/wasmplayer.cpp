@@ -45,6 +45,8 @@ using TimeStamp = samsung::wasm::Seconds;
 static constexpr TimeStamp kFrameTimeMargin = 0.5ms;
 static constexpr TimeStamp kPacingSpinTime = 1ms;
 static constexpr TimeStamp kTimeWindow = 1s;
+// One queued frame is normal while the pacer waits; more is a standing delay.
+static constexpr int kMaxPacedBacklogFrames = 1;
 static constexpr uint32_t kSampleRate = 48000;
 
 // Codec identifiers describe the ElementaryAudioTrack successfully registered with EMSS.
@@ -2029,6 +2031,12 @@ int MoonlightInstance::VidDecSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
   if (s_FramePacingEnabled) {
     // Calculate the time elapsed since the first frame
     TimeStamp fromStart = now - s_firstAppend;
+    // Frames released at exactly the stream rate can never absorb a backlog, so
+    // frames queued during startup would delay the whole session. Rebase the
+    // pacing clock on this frame, which submits it now, until the queue drains.
+    if (LiGetPendingVideoFrames() > kMaxPacedBacklogFrames) {
+      s_ptsDiff = fromStart - s_pktPts;
+    }
     // Wait until the packet timestamp is within the frame time margin
     while (s_pktPts > fromStart - s_ptsDiff + kFrameTimeMargin) {
       // Calculate the remaining wait time until the packet timestamp is within the frame time margin

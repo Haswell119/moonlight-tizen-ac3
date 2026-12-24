@@ -42,6 +42,37 @@ Samsung's glue implements `SetSrc(nullptr)` as `element.src = null`, which loads
 the URL "null". Each normal stop then raised `MEDIA_ELEMENT_ERROR` and showed an
 error dialog. This is a separate defect and does **not** fix the crash above.
 
+### Frame pacing keeps a startup backlog (`fix/emss-pacing-backlog`)
+
+Symptom: a high "Average decoding time" (94 ms reported, 132 ms reproduced) in
+some sessions and about 0.1 to 13 ms in others.
+
+That statistic is the time a frame waits inside Moonlight, not TV decoding time.
+With frame pacing on, frames are released at exactly the stream rate, so frames
+queued during startup are never caught up. In the reproduced session 116 ms was
+standing backlog, shrinking by about 0.5 ms per second, the pacer's margin. The
+fix submits frames immediately while more than one is queued.
+
+## Measurements on 1.3.6 with "Process in Moonlight"
+
+Animated content, 3840x2160 HEVC, Game Mode reported active, Wi-Fi:
+
+| Session | Received and accepted | Lost | Moonlight delay |
+|---|---|---|---|
+| 60 FPS SDR, pacing on | 60.0 | 0 % | 12 to 13 ms |
+| 60 FPS SDR, pacing off | 60.0 | 0 % | 0.1 to 0.2 ms |
+| 120 FPS SDR, pacing on | 119.2 to 120.0 | 0 % | 4 to 7 ms |
+| 120 FPS SDR, pacing off | up to 120.0 | 0 % | 0.1 ms |
+| 60 FPS HDR10, pacing on | 60.0 | 0 % | 132 ms (backlog) |
+
+These are short sessions. "Accepted" means the TV player took the frame; it does
+not prove that the panel displayed it, nor measure the TV's own latency.
+
+Reconnects in one process: 5 of 5 sessions ran, with 306 to 318 MB available on
+the TV after each. The sixth launch failed with "Could not prepare the streaming
+screen". The test script may have clicked while the interface was still locked,
+so this is open, not confirmed as a user-facing bug.
+
 ## Known test failures inherited from upstream
 
 `tests/surround_upmix_ui_test.js` and `tests/wmp_transport_test.js` already fail

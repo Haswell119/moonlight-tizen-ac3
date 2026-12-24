@@ -1,6 +1,9 @@
 # v6 extends the immutable v5 build environment. Keeping v5 as the base
 # preserves every tool already used by the existing build workflows.
-FROM ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v5
+# Forks override BASE_IMAGE with the v5 image built from ./Dockerfile, so the
+# whole toolchain can be rebuilt without access to a private upstream package.
+ARG BASE_IMAGE=ghcr.io/fidoboy/moonlight-tizen-build-env:6.1-v5
+FROM ${BASE_IMAGE}
 
 USER root
 COPY docker/tizen-build-env/fetch-tizen50-sysroot.sh /opt/tizen-build/fetch-tizen50-sysroot.sh

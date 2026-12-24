@@ -230,7 +230,7 @@ assert.ok(settingsJs.includes('function updateStreamingEngineSelectorAvailabilit
   settingsJs.includes('if (isNativeApplicationBackendRequired()) {\n    updateStreamingEngineSelectorAvailability'),
   'the streaming-engine selector must be disabled and protected against manual changes on native-only platforms');
 assert.ok(settingsJs.includes("const defaultStreamingEngine = isNativeApplicationBackendRequired() ? 'ESPLUSPLAYER' : 'EMSS'") &&
-  settingsJs.includes("? 'WMP_DIRECT' : 'EMSS_OPUS_HARDWARE'"),
+  settingsJs.includes("? 'WMP_DIRECT' : getDefaultEmssOpusMode()"),
   'restoring defaults on native-only platforms must retain the native engine and its compatible audio route');
 assert.ok(indexHtml.includes('id="streamingEngineDescription"'),
   'the streaming-engine description must be addressable for platform-specific localization');

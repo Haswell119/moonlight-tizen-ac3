@@ -1258,7 +1258,8 @@ static size_t build_hevc_hdr_sei(const SS_HDR_METADATA *metadata,
         }
         sei_append_be16(rbsp, &rbsp_len, metadata->whitePoint.x);
         sei_append_be16(rbsp, &rbsp_len, metadata->whitePoint.y);
-        sei_append_be32(rbsp, &rbsp_len, metadata->maxDisplayLuminance);
+        /* SEI unit: 0.0001 cd/m2. The host reports this maximum in nits. */
+        sei_append_be32(rbsp, &rbsp_len, (uint32_t)metadata->maxDisplayLuminance * 10000u);
         sei_append_be32(rbsp, &rbsp_len, metadata->minDisplayLuminance);
     }
     if (add_cll) {

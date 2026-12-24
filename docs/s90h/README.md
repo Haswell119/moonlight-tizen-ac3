@@ -73,10 +73,11 @@ the TV after each. The sixth launch failed with "Could not prepare the streaming
 screen". The test script may have clicked while the interface was still locked,
 so this is open, not confirmed as a user-facing bug.
 
-## Known test failures inherited from upstream
+## Script tests
 
-`tests/surround_upmix_ui_test.js` and `tests/wmp_transport_test.js` already fail
-on upstream `master` a5432f627.
+`tests/surround_upmix_ui_test.js` already fails on upstream `master` a5432f627.
+Several tests match source text including line feeds, so they fail on a Windows
+checkout with CRLF endings. Run them from an LF export before pushing.
 
 ## Build
 

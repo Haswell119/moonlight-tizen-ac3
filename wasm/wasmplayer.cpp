@@ -248,7 +248,9 @@ static std::vector<unsigned char> BuildHevcHdrSeiNal(
 
     AppendBigEndian16(rbsp, metadata.whitePoint.x);
     AppendBigEndian16(rbsp, metadata.whitePoint.y);
-    AppendBigEndian32(rbsp, metadata.maxDisplayLuminance);
+    // The SEI counts both luminances in 0.0001 cd/m2. The host reports the
+    // minimum in that unit already, but the maximum in whole nits.
+    AppendBigEndian32(rbsp, static_cast<uint32_t>(metadata.maxDisplayLuminance) * 10000u);
     AppendBigEndian32(rbsp, metadata.minDisplayLuminance);
   }
 

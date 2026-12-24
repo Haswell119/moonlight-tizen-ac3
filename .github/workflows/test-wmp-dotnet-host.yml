@@ -30,13 +30,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull "ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          docker pull "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/moonlight-tizen-build-env:6.1-v5"
 
       - name: Run .NET host harness in the v5 image
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER}/moonlight-tizen-build-env:6.1-v5"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/moonlight-tizen-build-env:6.1-v5"
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \

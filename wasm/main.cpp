@@ -362,8 +362,21 @@ void MoonlightInstance::CloseMediaSource() {
   });
   lock.unlock();
 
-  // Detach before releasing the C++ source object.
-  m_MediaElement.SetSrc(nullptr);
+  // From here on an element error can only come from the detach itself.
+  m_SourceAttached.store(false, std::memory_order_release);
+
+  // Detach before releasing the C++ source object. SetSrc(nullptr) cannot be
+  // used: Samsung's glue assigns `element.src = null`, which HTML converts to
+  // the URL "null". The element then tries to load it and reports a format
+  // error after every normal stop. Removing the attribute and calling load()
+  // is the standard way to release the element's media resources.
+  MAIN_THREAD_EM_ASM({
+    const element = document.getElementById('wasm_module');
+    if (element) {
+      element.removeAttribute('src');
+      element.load();
+    }
+  });
   m_Source.reset();
   ClLogMessage("EMSS source object destroyed successfully\n");
 
@@ -372,7 +385,6 @@ void MoonlightInstance::CloseMediaSource() {
   m_VideoStarted = false;
   m_AudioSessionId = 0;
   m_VideoSessionId = 0;
-  m_SourceAttached = false;
 }
 
 void* MoonlightInstance::InputThreadFunc(void* context) {
